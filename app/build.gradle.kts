@@ -10,7 +10,8 @@ android {
     namespace = "com.macedonga.visor"
 
     defaultConfig {
-        applicationId = "com.macedonga.visor"
+        // Super Twila's own id, so it installs beside Visor; the code keeps Visor's namespace.
+        applicationId = "com.hectrvictorious.momsglasses"
         // A release build takes both from its tag (.github/workflows/release.yml).
         versionCode = providers.environmentVariable("VISOR_VERSION_CODE").orNull?.toInt() ?: 1
         versionName = providers.environmentVariable("VISOR_VERSION_NAME").orNull ?: "0.1"
@@ -96,4 +97,7 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     ksp(libs.hilt.compiler)
+
+    // Keep it on's rules, played out against made-up glasses.
+    testImplementation(libs.junit)
 }

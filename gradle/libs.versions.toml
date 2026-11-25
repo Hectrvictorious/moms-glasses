@@ -52,6 +52,8 @@ commonsLang3 = "3.21.0"
 httpcomponents = "4.5.14"
 # Guava, pinned the same way: media3 brings an old one into the app too. The -jre version carries the Android jar.
 guava = "33.7.2-jre"
+# Super Twila: the unit tests of Keep it on.
+junit = "4.13.2"
 
 
 # minSdk 31: every Bluetooth path needs BLUETOOTH_CONNECT and BLUETOOTH_SCAN.
@@ -60,6 +62,7 @@ targetSdk = "37"
 minSdk = "31"
 
 [libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }

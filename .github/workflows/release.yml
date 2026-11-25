@@ -1,4 +1,5 @@
-# Builds the signed release APK for a version tag (v1.2.3) and publishes it as a GitHub release.
+# Builds Super Twila's signed release APK for a version tag (v1.2.3) and publishes it as a GitHub release.
+# The app checks this repository's latest release twice a day and offers it on the phone.
 # Run it by hand for a draft release of the branch it runs on.
 #
 # Secrets: VISOR_KEYSTORE_BASE64 (the PKCS12 keystore, base64), VISOR_KEYSTORE_PASSWORD, VISOR_KEY_ALIAS,
@@ -110,13 +111,13 @@ jobs:
           apk=app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep "certificate SHA-256"
           mkdir -p dist
-          cp "$apk" "dist/visor-$NAME.apk"
-          (cd dist && sha256sum "visor-$NAME.apk" > "visor-$NAME.apk.sha256")
+          cp "$apk" "dist/super-twila-$NAME.apk"
+          (cd dist && sha256sum "super-twila-$NAME.apk" > "super-twila-$NAME.apk.sha256")
 
-      # Ties the APK to this workflow and commit: gh attestation verify visor-1.2.3.apk -R macedonga/visor
+      # Ties the APK to this workflow and commit: gh attestation verify super-twila-1.2.3.apk -R Hectrvictorious/moms-glasses
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/visor-*.apk
+          subject-path: dist/super-twila-*.apk
 
       - name: Publish the release
         env:
@@ -125,10 +126,10 @@ jobs:
           DRAFT: ${{ steps.version.outputs.draft }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          flags=(--title "Visor $NAME" --generate-notes)
+          flags=(--title "Super Twila $NAME" --generate-notes)
           if [ "$DRAFT" = "true" ]; then flags+=(--draft --target "$GITHUB_SHA"); fi
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "v$NAME" "dist/visor-$NAME.apk" "dist/visor-$NAME.apk.sha256" "${flags[@]}"
+          gh release create "v$NAME" "dist/super-twila-$NAME.apk" "dist/super-twila-$NAME.apk.sha256" "${flags[@]}"
 
       - name: Remove the release key
         if: always()

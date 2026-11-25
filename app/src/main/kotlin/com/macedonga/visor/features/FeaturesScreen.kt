@@ -74,6 +74,7 @@ class FeaturesModel @Inject constructor(
     val config: GlassesConfig,
     val settings: GlassesSettings,
     val hearing: Hearing,
+    val keeper: FocusKeeper,
 ) : ViewModel()
 
 /** [topic]'s hidden features as rows; a long press opens the switches Visor writes. */

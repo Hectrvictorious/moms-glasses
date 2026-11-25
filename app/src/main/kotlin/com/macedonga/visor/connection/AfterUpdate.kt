@@ -13,7 +13,8 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * MY_PACKAGE_REPLACED: an update kills the service, and the glasses already in reach raise no presence event for it.
- * Starts the connection again, as [GlassesPresence] does, and asks Android for the presence once more.
+ * BOOT_COMPLETED: a restart of the phone does the same. Starts the connection again, as [GlassesPresence] does, and asks
+ * Android for the presence once more.
  */
 @AndroidEntryPoint
 class AfterUpdate : BroadcastReceiver() {
@@ -23,7 +24,7 @@ class AfterUpdate : BroadcastReceiver() {
     @Inject lateinit var log: EventLog
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED && intent.action != Intent.ACTION_BOOT_COMPLETED) return
         observeCompanions(context, log)
         val paired = runBlocking(Dispatchers.IO) { store.all().isNotEmpty() }
         if (paired) GlassesService.reconnect(context)

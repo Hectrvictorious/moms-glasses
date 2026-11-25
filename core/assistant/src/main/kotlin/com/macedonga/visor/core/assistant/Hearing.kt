@@ -103,6 +103,16 @@ class Hearing(private val connection: GlassesConnection) : Responder {
     private val _notes = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notes: SharedFlow<String> = _notes.asSharedFlow()
 
+    /** When this phone last asked the glasses to stop the hearing app: a Stop button, or a voice command. */
+    @Volatile
+    var stoppedAt = 0L
+        private set
+
+    /** When the glasses last sent the hearing app's sound level, which they do while it runs; 0 before they ever have. */
+    @Volatile
+    var soundAt = 0L
+        private set
+
     // The hearing channel the glasses opened and its link, answered on its mirror; until then Visor opens its own.
     @Volatile
     private var channel: Pair<DataXConnection, Int>? = null
@@ -160,8 +170,8 @@ class Hearing(private val connection: GlassesConnection) : Responder {
                 note(if (ok) "Hearing correction profile made" else "Hearing correction profile failed")
             }
             MT_PERSONALIZATION_FAILURE -> note("Hearing correction did not take the sound")
-            // EstimatedNoiseLevel {1 float, 2 timestamp}, four a second while the hearing app runs.
-            MT_NOISE_LEVEL -> Unit
+            // EstimatedNoiseLevel {1 float, 2 timestamp}, four a second while the hearing app runs: only its time is kept.
+            MT_NOISE_LEVEL -> soundAt = System.currentTimeMillis()
             else -> note("message type ${message.info.messageType} not handled")
         }
     }
@@ -188,6 +198,7 @@ class Hearing(private val connection: GlassesConnection) : Responder {
     }
 
     fun stop() {
+        stoppedAt = System.currentTimeMillis()
         connection.submit { it.sendOnService(SVC_STATUS, SnApp.MT_STOP_APP, SnApp.app(APP_HEARING)) }
         note("Stopping the hearing app")
     }

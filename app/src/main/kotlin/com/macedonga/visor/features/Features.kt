@@ -114,6 +114,11 @@ class Features @Inject constructor(
     /** Whether a hearing test made hearing correction's profile, kept here as the Meta app keeps it. */
     val tested: StateFlow<Boolean> = _tested.asStateFlow()
 
+    private val _keepOn = MutableStateFlow(prefs.getBoolean(KEEP_ON, true))
+
+    /** Keep it on: conversation focus starts when the glasses go on and comes back after their pauses. On unless turned off. */
+    val keepOn: StateFlow<Boolean> = _keepOn.asStateFlow()
+
     private val _state = MutableStateFlow(FeaturesState())
     val state: StateFlow<FeaturesState> = _state.asStateFlow()
 
@@ -132,6 +137,7 @@ class Features @Inject constructor(
                 restart.value = loadRestart()
                 _focus.value = loadFocus()
                 _tested.value = prefs.getBoolean(HEARING_TESTED, false)
+                _keepOn.value = prefs.getBoolean(KEEP_ON, true)
             }
         }
         // Back after a restart is pending: a quick read says whether the glasses booted again, and that clears it.
@@ -212,6 +218,11 @@ class Features @Inject constructor(
         _focus.value = style to v
         prefs.edit().putInt(FOCUS_STYLE, style.ordinal).putInt(FOCUS_VOLUME, v).apply()
         if (ready) hearing.tune(style, v)
+    }
+
+    fun setKeepOn(on: Boolean) {
+        _keepOn.value = on
+        prefs.edit().putBoolean(KEEP_ON, on).apply()
     }
 
     fun hearingTested() {
@@ -353,6 +364,7 @@ class Features @Inject constructor(
         const val FOCUS_STYLE = "focus_style"
         const val FOCUS_VOLUME = "focus_volume"
         const val HEARING_TESTED = "hearing_tested"
+        const val KEEP_ON = "keep_on"
         const val RESTART_BOOT = "restart_boot"
     }
 }

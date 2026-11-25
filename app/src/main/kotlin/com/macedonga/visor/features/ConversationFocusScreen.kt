@@ -1,11 +1,22 @@
 package com.macedonga.visor.features
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.FocusStyle
@@ -21,6 +32,7 @@ import com.macedonga.visor.settings.SectionLabel
 import com.macedonga.visor.settings.SettingsPage
 import com.macedonga.visor.settings.SliderRow
 import com.macedonga.visor.settings.ToggleRow
+import com.macedonga.visor.settings.ValueRow
 import com.macedonga.visor.settings.row
 import com.macedonga.visor.settings.specOf
 import com.macedonga.visor.settings.words
@@ -47,6 +59,7 @@ fun ConversationFocusScreen(model: FeaturesModel = hiltViewModel()) {
             }
             FocusNow(hearing, standing, busy = state.busy, model)
         }
+        if (standing != Standing.UNAVAILABLE) item(key = "keep") { KeepItOn(model) }
         if (allowed) item(key = "sound") {
             val host = LocalHost.current
             val locked = !host.ready
@@ -153,6 +166,70 @@ private fun FocusNow(hearing: HearingState, standing: Standing, busy: Boolean, m
         busy = standing == Standing.SENDING || standing == Standing.CHECKING || (busy && !allowed),
         onAction = { act() },
     )
+}
+
+/** Keep it on: its switch, what it is doing, and whether Android lets the app run in the background. */
+@Composable
+private fun KeepItOn(model: FeaturesModel) {
+    val keepOn by model.features.keepOn.collectAsStateWithLifecycle()
+    val note by model.keeper.note.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var free by remember { mutableStateOf(runsFree(context)) }
+    // Checked again on the way back from Android's own page.
+    LifecycleResumeEffect(Unit) {
+        free = runsFree(context)
+        onPauseOrDispose { }
+    }
+    Column {
+        SectionLabel(stringResource(R.string.keep_section))
+        Rows(
+            row {
+                ToggleRow(
+                    stringResource(R.string.keep_on), keepOn,
+                    onChange = model.features::setKeepOn,
+                    sub = stringResource(if (keepOn) keepWords(note) else R.string.keep_switched_off),
+                )
+            },
+            row {
+                ValueRow(
+                    stringResource(R.string.keep_battery),
+                    stringResource(if (free) R.string.keep_battery_ok else R.string.keep_battery_ask),
+                    onClick = if (free) null else ({ askToRunFree(context) }),
+                    sub = if (free) null else stringResource(R.string.keep_battery_why),
+                )
+            },
+        )
+    }
+}
+
+private fun keepWords(note: KeepNote): Int = when (note) {
+    KeepNote.SWITCHED_OFF -> R.string.keep_switched_off
+    KeepNote.NO_LINK -> R.string.keep_no_link
+    KeepNote.UNAVAILABLE -> R.string.keep_unavailable
+    KeepNote.NOT_WORN -> R.string.keep_not_worn
+    KeepNote.ON -> R.string.keep_on_now
+    KeepNote.STARTING -> R.string.keep_starting
+    KeepNote.HELD_OFF -> R.string.keep_held_off
+    KeepNote.OTHER_MODE -> R.string.keep_other_mode
+    KeepNote.AFTER_SOUND -> R.string.keep_after_sound
+    KeepNote.AFTER_VIDEO -> R.string.keep_after_video
+    KeepNote.AFTER_UNUSED -> R.string.keep_after_unused
+    KeepNote.AFTER_WARM -> R.string.keep_after_warm
+    KeepNote.RETRYING -> R.string.keep_retrying
+    KeepNote.REFUSED -> R.string.keep_refused
+}
+
+/** Android leaves the app running in the background: its battery saver does not stop it. */
+private fun runsFree(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+
+/** Android's own question, "let the app always run in the background?", or its list where the phone has no such question. */
+@SuppressLint("BatteryLife")
+private fun askToRunFree(context: Context) {
+    val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
+        runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
 }
 
 internal fun causeWords(cause: HearingCause): Int = when (cause) {

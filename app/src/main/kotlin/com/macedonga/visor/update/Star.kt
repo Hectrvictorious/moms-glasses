@@ -39,7 +39,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-const val REPO_URL = "https://github.com/macedonga/visor"
+// Super Twila's source, Josh's copy of Visor: its links, and the source the AGPL asks to be offered.
+const val REPO_URL = "https://github.com/Hectrvictorious/moms-glasses"
 const val NEW_ISSUE_URL = "$REPO_URL/issues/new/choose"
 const val NEW_DISCUSSION_URL = "$REPO_URL/discussions/new/choose"
 
@@ -54,12 +55,9 @@ class StarAsk @Inject constructor(@ApplicationContext context: Context) {
     private val _due = MutableStateFlow(false)
     val due: StateFlow<Boolean> = _due.asStateFlow()
 
-    /** Home was opened with a pair set up: see whether the ask is due. */
+    /** Home was opened with a pair set up. Super Twila is one family's copy, so it never asks. */
     fun opened() {
-        val now = System.currentTimeMillis()
-        if (!prefs.contains(KEY_FIRST)) prefs.edit().putLong(KEY_FIRST, now).apply()
-        _due.value = !prefs.getBoolean(KEY_NEVER, false) && now - prefs.getLong(KEY_FIRST, now) >= DAY_MS &&
-            now >= prefs.getLong(KEY_NEXT, 0)
+        _due.value = false
     }
 
     fun later() {

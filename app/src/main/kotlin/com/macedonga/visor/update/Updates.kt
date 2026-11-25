@@ -111,7 +111,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     }
 
     private companion object {
-        const val LATEST = "https://api.github.com/repos/macedonga/visor/releases/latest"
+        // Super Twila's own releases, built from Josh's copy of Visor.
+        const val LATEST = "https://api.github.com/repos/Hectrvictorious/moms-glasses/releases/latest"
         const val CHANNEL = "updates"
         const val NOTIFICATION_ID = 8
         const val EVERY_MS = 12 * 60 * 60 * 1000L

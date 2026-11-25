@@ -20,6 +20,9 @@ import com.macedonga.visor.band.BandLink
 import com.macedonga.visor.dat.ManifestSync
 import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfigStore
+import com.macedonga.visor.core.assistant.Hearing
+import com.macedonga.visor.core.assistant.HearingMode
+import com.macedonga.visor.core.assistant.HearingRun
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.GlassesLink
 import com.macedonga.visor.core.connection.GlassesState
@@ -34,6 +37,7 @@ import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.transport.LeKeeper
 import com.macedonga.visor.display.CaptionTranscripts
+import com.macedonga.visor.features.FocusKeeper
 import com.macedonga.visor.gallery.ImportChoice
 import com.macedonga.visor.gallery.importOnItsOwn
 import com.macedonga.visor.gallery.notePlaces
@@ -130,6 +134,13 @@ class GlassesService : Service() {
     @Inject
     lateinit var captionTranscripts: CaptionTranscripts
 
+    // Keep it on: conversation focus whenever the glasses are worn, for as long as the service runs.
+    @Inject
+    lateinit var focusKeeper: FocusKeeper
+
+    @Inject
+    lateinit var hearing: Hearing
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var started = false
@@ -178,13 +189,14 @@ class GlassesService : Service() {
             keepCameraInLine(scope, glassesSettings, assistantConfig, log)
             keepMuseWithWakeWord(scope, glassesSettings, log)
             keepLandscape(scope, connection, glassesSettings, glassesConfig, log)
+            focusKeeper.keep(scope)
             media.steadiedOnGlasses = steadiedOnGlasses(glassesSettings)
             media.steadyOnPhone = { steady.on.value }
             notifications = scope.launch {
                 var shown: Shown? = null
-                combine(connection.state, liveNow(), outside.glimpse, ::Triple).collect { (state, now, glimpse) ->
+                combine(connection.state, liveNow(), outside.glimpse, focusOn(), ::Seen).collect { (state, now, glimpse, focus) ->
                     // The state changes every few seconds; the notification only when what it says does.
-                    val shows: Shown = now ?: status(state, glimpse)
+                    val shows: Shown = now ?: status(state, glimpse, focus)
                     if (shows != shown) {
                         shown = shows
                         val n = when (shows) {
@@ -316,8 +328,17 @@ class GlassesService : Service() {
     /** The connection notification: the home's word for the pair and the batteries, which [text] spells out for TalkBack. */
     private data class Status(val title: String, val glasses: Int?, val charging: Boolean, val case: Int?, val text: String?) : Shown
 
-    private fun status(state: GlassesState, glimpse: Glimpse): Status {
-        val title = getString(if (state.diagnosis == Diagnosis.EVICTED) R.string.connection_key_refused else moodWords(glimpse.mood))
+    /** What the notification is made from. */
+    private data class Seen(val state: GlassesState, val live: LiveNow?, val glimpse: Glimpse, val focus: Boolean)
+
+    /** Conversation focus is running, as the glasses said while connected. */
+    private fun focusOn() = combine(connection.state.map { it.link == LinkState.READY }, hearing.state) { up, heard ->
+        up && heard.run == HearingRun.ON && (heard.mode == HearingMode.FOCUS || heard.mode == HearingMode.UNSET)
+    }.distinctUntilChanged()
+
+    private fun status(state: GlassesState, glimpse: Glimpse, focus: Boolean): Status {
+        val mood = getString(if (state.diagnosis == Diagnosis.EVICTED) R.string.connection_key_refused else moodWords(glimpse.mood))
+        val title = if (focus && state.diagnosis != Diagnosis.EVICTED) getString(R.string.notify_focus_on, mood) else mood
         val text = listOfNotNull(
             glimpse.glasses?.let { getString(if (glimpse.charging) R.string.notify_glasses_charging else R.string.notify_glasses, it) },
             glimpse.case?.let { getString(R.string.widget_case, it) },
