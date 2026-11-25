@@ -59,7 +59,7 @@ fun ConversationFocusScreen(model: FeaturesModel = hiltViewModel()) {
             }
             FocusNow(hearing, standing, busy = state.busy, model)
         }
-        if (standing != Standing.UNAVAILABLE) item(key = "keep") { KeepItOn(model) }
+        item(key = "keep") { KeepItOn(model) }
         if (allowed) item(key = "sound") {
             val host = LocalHost.current
             val locked = !host.ready
@@ -205,7 +205,6 @@ private fun KeepItOn(model: FeaturesModel) {
 private fun keepWords(note: KeepNote): Int = when (note) {
     KeepNote.SWITCHED_OFF -> R.string.keep_switched_off
     KeepNote.NO_LINK -> R.string.keep_no_link
-    KeepNote.UNAVAILABLE -> R.string.keep_unavailable
     KeepNote.NOT_WORN -> R.string.keep_not_worn
     KeepNote.ON -> R.string.keep_on_now
     KeepNote.STARTING -> R.string.keep_starting
@@ -215,8 +214,10 @@ private fun keepWords(note: KeepNote): Int = when (note) {
     KeepNote.AFTER_VIDEO -> R.string.keep_after_video
     KeepNote.AFTER_UNUSED -> R.string.keep_after_unused
     KeepNote.AFTER_WARM -> R.string.keep_after_warm
+    KeepNote.BOUNCING -> R.string.keep_bouncing
     KeepNote.RETRYING -> R.string.keep_retrying
     KeepNote.REFUSED -> R.string.keep_refused
+    KeepNote.GAVE_UP -> R.string.keep_gave_up
 }
 
 /** Android leaves the app running in the background: its battery saver does not stop it. */

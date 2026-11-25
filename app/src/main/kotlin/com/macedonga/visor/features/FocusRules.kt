@@ -10,8 +10,8 @@ enum class KeepStep { WAIT, READ, ALLOW, START, RESUME }
 
 /** Where Keep it on stands, for its line on the page and the event log. */
 enum class KeepNote {
-    SWITCHED_OFF, NO_LINK, UNAVAILABLE, NOT_WORN, ON, STARTING, HELD_OFF, OTHER_MODE,
-    AFTER_SOUND, AFTER_VIDEO, AFTER_UNUSED, AFTER_WARM, RETRYING, REFUSED,
+    SWITCHED_OFF, NO_LINK, NOT_WORN, ON, STARTING, HELD_OFF, OTHER_MODE,
+    AFTER_SOUND, AFTER_VIDEO, AFTER_UNUSED, AFTER_WARM, BOUNCING, RETRYING, REFUSED, GAVE_UP,
 }
 
 /** Everything the keeper looks at, read again on every change and every few seconds. Times are the phone's millis. */
@@ -35,21 +35,23 @@ data class KeepView(
     val soundAt: Long,
     /** When this phone last asked them to stop it: its Stop button, or "stop conversation focus". */
     val stoppedAt: Long,
-    /** When the touchpad was last touched. */
+    /** When the touchpad was last tapped or held. */
     val touchedAt: Long,
     val standing: Standing,
     val configRead: Boolean,
     val busy: Boolean,
     /** A call, or sound playing on the phone. */
     val phoneBusy: Boolean,
+    /** The glasses' assistant is listening or answering. */
+    val talking: Boolean,
     /** The glasses are streaming or recording video. */
     val streaming: Boolean,
 )
 
 /**
  * Keeps conversation focus on while the glasses are worn. It starts focus when they go on, and brings it back after the
- * glasses end it for a call, sound, video, heat or a while unused, waiting longer each time a quiet room ends it again.
- * Stopped by hand, from the touchpad or the phone, it stays off until the glasses come off. One caller only.
+ * glasses end it for a call, sound, video, heat or a while unused, waiting longer each time it ends again soon. Stopped
+ * by hand, from the touchpad or the phone, it stays off until the glasses come off. One caller only.
  */
 class FocusRules {
     var note = KeepNote.NO_LINK
@@ -62,30 +64,41 @@ class FocusRules {
     // How long the link was down before the one now up.
     private var gap = Long.MAX_VALUE
 
-    // From the glasses going on until they come off.
+    // From the glasses going on until they come off; off counts once the sensor has said so for a few seconds.
     private var wearing = false
+    private var offSince = 0L
     private var unsureSince = 0L
     private var heldOff = false
+    private var gaveUp = false
 
     // The hearing app, as last taken in.
     private var heardAt = 0L
     private var stoppedAt = 0L
     private var wasOn = false
     private var onAt = 0L
+    private var offAt = 0L
     private var endCause = HearingCause.NONE
-    private var unused = 0
     private var refusal: HearingRefusal? = null
     private var refusalFor = 0L
 
-    // What the keeper sent, and when it may send again.
+    // Counts for this wearing: "a while unused" in a row, runs that ended soon after starting, refusals.
+    private var unused = 0
+    private var bounces = 0
+    private var refusals = 0
+
+    // Not before: the link or the wearer settling, the glasses' own reason for ending it, a start with no answer yet.
+    private var settleUntil = 0L
+    private var holdUntil = 0L
+    private var retryAt = 0L
     private var sends = 0
     private var sentAt = 0L
     private var resumed = false
-    private var nextAt = 0L
     private var quietSince = 0L
+    private var busySince = 0L
 
-    private var readAt = NEVER
-    private var allowAt = NEVER
+    private var readAt = 0L
+    private var reads = 0
+    private var allowAt = 0L
     private var allows = 0
 
     fun step(v: KeepView): KeepStep {
@@ -94,6 +107,8 @@ class FocusRules {
             if (ready) {
                 ready = false
                 lostAt = now
+                // Taken off, then folded away before off had counted: off it is.
+                if (offSince != 0L) wearing = false
             }
             return wait(KeepNote.NO_LINK)
         }
@@ -103,80 +118,107 @@ class FocusRules {
             gap = if (lostAt == 0L) Long.MAX_VALUE else now - lostAt
             // Out of touch long enough to have come off unseen: the next time they are worn counts as new.
             if (gap > FORGET_MS) wearing = false
-            // A moment for the glasses to say where focus stands.
-            nextAt = maxOf(nextAt, now + SETTLE_LINK_MS)
+            // Starts sent before the drop are not waited on; the glasses get a moment to say where focus stands.
+            sends = 0
+            retryAt = 0L
+            resumed = false
+            allows = 0
+            settleUntil = now + SETTLE_LINK_MS
         }
         takeIn(v)
         if (!v.keepOn) return wait(KeepNote.SWITCHED_OFF)
-        if (v.standing == Standing.UNAVAILABLE) return wait(KeepNote.UNAVAILABLE)
 
-        // Focus needs Meta's switches on the glasses: read them, and allow it where it is not allowed.
-        if (!v.configRead && !v.busy && now - readAt >= READ_EVERY_MS) {
-            readAt = now
+        // Focus needs Meta's switches on the glasses: read them, and allow it where it is not allowed. Glasses whose
+        // configuration cannot be read are only started.
+        val configurable = v.standing != Standing.UNAVAILABLE
+        if (configurable && !v.configRead && !v.busy && now >= readAt) {
+            reads++
+            readAt = now + READ_MS[minOf(reads, READ_MS.size) - 1]
             return KeepStep.READ
         }
-        if (v.configRead && !v.busy && v.standing in ALLOWABLE && now - allowAt >= ALLOW_EVERY_MS) {
-            allowAt = now
+        if (configurable && v.configRead && !v.busy && v.standing in ALLOWABLE && allows < MAX_ALLOWS && now >= allowAt) {
+            allows++
+            allowAt = now + ALLOW_EVERY_MS
             return KeepStep.ALLOW
         }
 
-        when (worn(v)) {
+        when (sensor(v)) {
             // Not said yet: whether this is the same wearing waits for the glasses.
             null -> return wait(KeepNote.NOT_WORN)
             false -> {
-                wearing = false
+                if (offSince == 0L) offSince = now
+                if (wearing && now - offSince >= OFF_MS) wearing = false
                 return wait(KeepNote.NOT_WORN)
             }
-            true -> if (!wearing) {
-                wearing = true
-                heldOff = false
-                sends = 0
-                unused = 0
-                allows = 0
-                refusal = null
-                resumed = false
-                // A new wearing drops the old waits; a quick adjustment does not count.
-                nextAt = maxOf(readyAt + SETTLE_LINK_MS, now + SETTLE_WORN_MS)
+            true -> {
+                offSince = 0L
+                if (!wearing) newWearing(now)
             }
         }
         if (heldOff) return wait(KeepNote.HELD_OFF)
+        if (gaveUp) return wait(KeepNote.GAVE_UP)
         // Hearing correction, or the test that sets it up, has the hearing app.
-        val current = v.heardAt >= readyAt || gap < SHORT_GAP_MS
+        val current = v.heardAt >= readyAt || (gap < SHORT_GAP_MS && now - readyAt < STALE_TRUST_MS)
         if (current && v.mode !in FOCUS && (v.run == HearingRun.ON || v.run.paused)) return wait(KeepNote.OTHER_MODE)
 
         if (running(v)) {
             sends = 0
+            retryAt = 0L
             resumed = false
-            refusal = null
+            refusals = 0
             return wait(KeepNote.ON)
         }
 
         refusal?.let { why ->
             refusal = null
-            // Meta's switches may be what is missing: allow it once more, then try again.
-            if (why in ACCESS && v.configRead && !v.busy && allows < MAX_ALLOWS) {
-                allows++
-                allowAt = now
-                nextAt = now + AFTER_ALLOW_MS
-                note = KeepNote.STARTING
-                return KeepStep.ALLOW
+            refusals++
+            // Meta's switches may be what is missing: allow it, reading the configuration first if need be, then try again.
+            if (why in ACCESS && configurable && refusals <= MAX_ALLOWS) {
+                retryAt = now + AFTER_ALLOW_MS
+                if (v.configRead && !v.busy) {
+                    allowAt = now + ALLOW_EVERY_MS
+                    note = KeepNote.STARTING
+                    return KeepStep.ALLOW
+                }
+                if (!v.configRead) readAt = 0L
+                return wait(KeepNote.STARTING)
             }
-            nextAt = maxOf(nextAt, now + if (why == HearingRefusal.BT_REQUIRED) LINK_RETRY_MS else REFUSED_MS)
+            // A refusal nothing here can fix is not tried again until they are next put on, as the glasses may say it aloud.
+            if (why in ACCESS || refusals >= MAX_REFUSALS) {
+                gaveUp = true
+                return wait(KeepNote.GAVE_UP)
+            }
+            retryAt = maxOf(retryAt, now + if (why == HearingRefusal.BT_REQUIRED) LINK_RETRY_MS else REFUSED_MS)
             return wait(KeepNote.REFUSED)
         }
 
-        if (now < nextAt) {
-            val answering = sends > 0 && now - sentAt < ANSWER_MS
-            return wait(if (answering) KeepNote.STARTING else if (sends > 0) KeepNote.RETRYING else waiting())
+        // A touch that reached the phone just after focus ended still counts as stopping it by hand.
+        if (offAt != 0L && endCause == HearingCause.NONE && v.touchedAt in (offAt - BY_HAND_MS)..(offAt + LATE_TOUCH_MS)) {
+            heldOff = true
+            return wait(KeepNote.HELD_OFF)
         }
+
+        val until = maxOf(settleUntil, holdUntil, retryAt)
+        if (now < until) return wait(waitingFor(now, until))
+        // The configuration is being read or written, and the start may need it.
+        if (configurable && v.busy) return wait(KeepNote.STARTING)
+
         val fresh = v.heardAt >= readyAt
         val cause = if (fresh && v.run != HearingRun.ON) v.cause else HearingCause.NONE
-        // Paused for a call or sound: back once the phone has been quiet a moment.
+        // The phone in a call or playing sound, or the assistant talking: back once all is quiet a moment.
+        val loud = v.phoneBusy || v.talking
+        if (loud) {
+            if (busySince == 0L) busySince = now
+        } else {
+            busySince = 0L
+        }
+        // A phone stuck in call mode does not keep focus off for good.
+        val waitsForQuiet = loud && (v.talking || now - busySince < MAX_BUSY_MS)
+        if (waitsForQuiet) {
+            quietSince = 0L
+            return wait(if (cause in VIDEO) KeepNote.AFTER_VIDEO else KeepNote.AFTER_SOUND)
+        }
         if (cause in SOUND) {
-            if (v.phoneBusy) {
-                quietSince = 0L
-                return wait(KeepNote.AFTER_SOUND)
-            }
             if (quietSince == 0L) quietSince = now
             if (now - quietSince < QUIET_MS) return wait(KeepNote.AFTER_SOUND)
         }
@@ -187,7 +229,7 @@ class FocusRules {
         resumed = step == KeepStep.RESUME
         sends++
         sentAt = now
-        nextAt = now + RETRY_MS[minOf(sends, RETRY_MS.size) - 1]
+        retryAt = now + RETRY_MS[minOf(sends, RETRY_MS.size) - 1]
         quietSince = 0L
         note = KeepNote.STARTING
         return step
@@ -211,40 +253,64 @@ class FocusRules {
         }
         if (on) {
             if (!wasOn) onAt = now
-            heldOff = false
+            // On again by hand or by voice, unless it is the glasses catching up on a stop asked just now.
+            if (now - stoppedAt > STOP_HOLD_MS) heldOff = false
             endCause = HearingCause.NONE
+            offAt = 0L
         } else if (wasOn) {
+            offAt = now
             endCause = v.cause
             // Ended with no reason of the glasses' own, just after a touch or a stop asked here: by hand.
             val byHand = v.run == HearingRun.PAUSED_BY_USER ||
-                (v.cause == HearingCause.NONE && (now - v.touchedAt < BY_HAND_MS || now - v.stoppedAt < BY_HAND_MS))
+                (v.cause == HearingCause.NONE && (now - v.touchedAt < BY_HAND_MS || now - stoppedAt < BY_HAND_MS))
             if (byHand && wearing) heldOff = true
+            val ran = now - onAt
             if (v.cause == HearingCause.TIMEOUT) {
                 // A long run in between means it was in use: the count starts again.
-                if (now - onAt > IN_USE_MS) unused = 0
+                if (ran > IN_USE_MS) unused = 0
                 unused++
+            } else if (!byHand) {
+                // Ending again soon after each start: wait longer each time, so it never loops.
+                bounces = if (ran < SHORT_RUN_MS) bounces + 1 else 0
             }
-            nextAt = maxOf(nextAt, now + afterEnd(v.cause))
+            val bounce = if (bounces > 0) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
+            holdUntil = maxOf(holdUntil, now + maxOf(afterEnd(v.cause), bounce))
             sends = 0
+            retryAt = 0L
             resumed = false
         }
         wasOn = on
     }
 
-    /**
-     * Running: its sound level is coming in, or it said it is on since the link came up. Said before a short drop, it
-     * is taken as still on; where the glasses send a sound level, it has to come within a moment.
-     */
-    private fun running(v: KeepView): Boolean {
-        if (v.soundAt >= readyAt && v.now - v.soundAt < SOUND_MS) return true
-        if (v.run != HearingRun.ON || v.mode !in FOCUS) return false
-        if (v.heardAt >= readyAt) return true
-        if (gap >= SHORT_GAP_MS) return false
-        return v.soundAt == 0L || v.now - readyAt < STALE_TRUST_MS
+    private fun newWearing(now: Long) {
+        wearing = true
+        heldOff = false
+        gaveUp = false
+        unused = 0
+        bounces = 0
+        refusals = 0
+        sends = 0
+        retryAt = 0L
+        holdUntil = 0L
+        offAt = 0L
+        endCause = HearingCause.NONE
+        resumed = false
+        // A quick adjustment does not count.
+        settleUntil = maxOf(settleUntil, now + SETTLE_WORN_MS)
     }
 
-    /** On a face. When the sensor says neither, an unfolded frame for a while counts, so focus is not left off. */
-    private fun worn(v: KeepView): Boolean? {
+    /**
+     * Running. A report since the link came up decides. Before one comes, its sound level coming in says it runs, and an
+     * "on" said just before a short drop is trusted for a minute.
+     */
+    private fun running(v: KeepView): Boolean {
+        if (v.heardAt >= readyAt) return v.run == HearingRun.ON && v.mode in FOCUS
+        if (v.soundAt >= readyAt && v.now - v.soundAt < SOUND_MS) return true
+        return v.run == HearingRun.ON && v.mode in FOCUS && gap < SHORT_GAP_MS && v.now - readyAt < STALE_TRUST_MS
+    }
+
+    /** The wear sensor. When it says neither, an unfolded frame for a while counts as worn, so focus is not left off. */
+    private fun sensor(v: KeepView): Boolean? {
         v.worn?.let {
             unsureSince = 0L
             return it
@@ -272,11 +338,15 @@ class FocusRules {
         else -> AFTER_END_MS
     }
 
-    private fun waiting(): KeepNote = when (endCause) {
-        HearingCause.TIMEOUT -> KeepNote.AFTER_UNUSED
-        HearingCause.THERMAL -> KeepNote.AFTER_WARM
-        in SOUND -> KeepNote.AFTER_SOUND
-        in VIDEO -> KeepNote.AFTER_VIDEO
+    private fun waitingFor(now: Long, until: Long): KeepNote = when {
+        until == retryAt && sends > 0 -> if (now - sentAt < ANSWER_MS) KeepNote.STARTING else KeepNote.RETRYING
+        until == holdUntil -> when (endCause) {
+            HearingCause.TIMEOUT -> KeepNote.AFTER_UNUSED
+            HearingCause.THERMAL -> KeepNote.AFTER_WARM
+            in SOUND -> KeepNote.AFTER_SOUND
+            in VIDEO -> KeepNote.AFTER_VIDEO
+            else -> if (bounces > 0) KeepNote.BOUNCING else KeepNote.STARTING
+        }
         else -> KeepNote.STARTING
     }
 
@@ -286,7 +356,6 @@ class FocusRules {
     }
 
     companion object {
-        private const val NEVER = Long.MIN_VALUE / 2
         private val FOCUS = setOf(HearingMode.FOCUS, HearingMode.UNSET)
         private val ALLOWABLE = setOf(Standing.OFF, Standing.PARTLY, Standing.REFUSED)
         private val ACCESS = setOf(
@@ -298,22 +367,27 @@ class FocusRules {
 
         const val FORGET_MS = 10 * 60_000L
         const val SHORT_GAP_MS = 2 * 60_000L
-        const val STALE_TRUST_MS = 30_000L
+        const val STALE_TRUST_MS = 60_000L
         const val SOUND_MS = 3_000L
         const val SETTLE_LINK_MS = 6_000L
         const val SETTLE_WORN_MS = 3_000L
+        const val OFF_MS = 8_000L
         const val UNSURE_MS = 30_000L
         const val ANSWER_MS = 25_000L
         const val QUIET_MS = 10_000L
+        const val MAX_BUSY_MS = 2 * 60 * 60_000L
         const val BY_HAND_MS = 10_000L
-        const val IN_USE_MS = 30 * 60_000L
-        const val READ_EVERY_MS = 10 * 60_000L
+        const val LATE_TOUCH_MS = 5_000L
+        const val STOP_HOLD_MS = 30_000L
+        const val IN_USE_MS = 10 * 60_000L
+        const val SHORT_RUN_MS = 60_000L
         const val ALLOW_EVERY_MS = 10 * 60_000L
         const val AFTER_ALLOW_MS = 10_000L
         const val MAX_ALLOWS = 2
+        const val MAX_REFUSALS = 3
         const val REFUSED_MS = 5 * 60_000L
         const val LINK_RETRY_MS = 30_000L
-        const val AFTER_END_MS = 5_000L
+        const val AFTER_END_MS = 6_000L
         const val CRASH_MS = 15_000L
         const val SHUTDOWN_MS = 60_000L
         const val WARM_MS = 10 * 60_000L
@@ -323,5 +397,11 @@ class FocusRules {
 
         /** After each "a while unused" in a row: 20 s, then 2, 5, and every 10 minutes. */
         val UNUSED_MS = longArrayOf(20_000L, 2 * 60_000L, 5 * 60_000L, 10 * 60_000L)
+
+        /** After each run that ended within a minute: 30 s, then 2, 5, 10, and every 30 minutes. */
+        val BOUNCE_MS = longArrayOf(30_000L, 2 * 60_000L, 5 * 60_000L, 10 * 60_000L, 30 * 60_000L)
+
+        /** Reading the configuration again when it did not come: in 10 minutes, then 30, then every hour. */
+        val READ_MS = longArrayOf(10 * 60_000L, 30 * 60_000L, 60 * 60_000L)
     }
 }

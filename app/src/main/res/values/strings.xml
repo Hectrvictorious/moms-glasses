@@ -1211,7 +1211,6 @@
     <string name="keep_on" translatable="false">Keep conversation focus on</string>
     <string name="keep_switched_off" translatable="false">Off: it starts only when asked.</string>
     <string name="keep_no_link" translatable="false">Waiting for the glasses to connect.</string>
-    <string name="keep_unavailable" translatable="false">These glasses cannot run it.</string>
     <string name="keep_not_worn" translatable="false">Starts by itself when the glasses go on.</string>
     <string name="keep_on_now" translatable="false">On, and kept on.</string>
     <string name="keep_starting" translatable="false">Turning it on.</string>
@@ -1221,8 +1220,10 @@
     <string name="keep_after_video" translatable="false">Back on when the video ends.</string>
     <string name="keep_after_unused" translatable="false">The glasses paused it after a while unused. Back on shortly.</string>
     <string name="keep_after_warm" translatable="false">Paused while the glasses are warm. Back on in a few minutes.</string>
+    <string name="keep_bouncing" translatable="false">It keeps ending soon after it starts, so it waits longer before the next try.</string>
     <string name="keep_retrying" translatable="false">The glasses did not answer. Trying again shortly.</string>
     <string name="keep_refused" translatable="false">The glasses refused it. Trying again in a few minutes.</string>
+    <string name="keep_gave_up" translatable="false">The glasses refused it. It tries again the next time they go on.</string>
     <string name="keep_battery" translatable="false">Runs in the background</string>
     <string name="keep_battery_ok" translatable="false">Allowed</string>
     <string name="keep_battery_ask" translatable="false">Tap to allow</string>

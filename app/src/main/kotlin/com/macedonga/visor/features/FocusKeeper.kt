@@ -3,6 +3,7 @@ package com.macedonga.visor.features
 import android.content.Context
 import android.media.AudioManager
 import com.macedonga.visor.core.assistant.Hearing
+import com.macedonga.visor.core.connection.CAMERA_VIDEO_STARTED
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.SVC_STATUS
 import com.macedonga.visor.core.connection.decodeInputs
@@ -39,7 +40,8 @@ class FocusKeeper @Inject constructor(
     private val log: EventLog,
     @ApplicationContext context: Context,
 ) {
-    private val rules = FocusRules()
+    // New with each run of the service, so nothing from before a disconnect or a new setup carries over.
+    private var rules = FocusRules()
     private val audio = context.getSystemService(AudioManager::class.java)
 
     private val _note = MutableStateFlow(KeepNote.NO_LINK)
@@ -54,6 +56,7 @@ class FocusKeeper @Inject constructor(
     /** Keep focus on for as long as [scope] runs: the service's. */
     fun keep(scope: CoroutineScope) {
         if (job?.isActive == true) return
+        rules = FocusRules()
         job = scope.launch {
             launch { watchTouches() }
             launch { keepWearDetection() }
@@ -65,7 +68,14 @@ class FocusKeeper @Inject constructor(
             }
             merge(
                 connection.state.map { }, hearing.state.map { }, features.state.map { }, features.keepOn.map { }, ticks,
-            ).conflate().collect { step() }
+            ).conflate().collect {
+                // A mistake here must never take the service, and with it the glasses' link, down.
+                try {
+                    step()
+                } catch (e: Exception) {
+                    log.add("Keep it on: skipped a step, ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
         }
     }
 
@@ -100,7 +110,8 @@ class FocusKeeper @Inject constructor(
             configRead = f.configRead,
             busy = f.busy,
             phoneBusy = audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive,
-            streaming = device?.streamingActive == true,
+            talking = device?.assistantAttention in ATTENTIVE,
+            streaming = device?.streamingActive == true || device?.camera == CAMERA_VIDEO_STARTED,
         )
         val before = rules.note
         when (rules.step(view)) {
@@ -134,20 +145,21 @@ class FocusKeeper @Inject constructor(
         KeepNote.AFTER_VIDEO -> "paused for video, back when it ends"
         KeepNote.AFTER_UNUSED -> "the glasses paused it after a while unused, back shortly"
         KeepNote.AFTER_WARM -> "the glasses are warm, back in a few minutes"
+        KeepNote.BOUNCING -> "it keeps ending soon after it starts, so it waits longer before the next try"
         KeepNote.RETRYING -> "the glasses did not answer, trying again"
         KeepNote.REFUSED -> "the glasses refused it, trying again later"
-        KeepNote.UNAVAILABLE -> "these glasses cannot run conversation focus"
+        KeepNote.GAVE_UP -> "the glasses refused it, so it waits until they are next put on"
         else -> null
     }
 
-    /** Touches on the touchpad, so focus ended just after one counts as stopped by hand. */
+    /** Taps and holds on the touchpad, so focus ended just around one counts as stopped by hand. Swipes do not count. */
     private suspend fun watchTouches() {
         connection.serviceData
             .filter { it.serviceId == SVC_STATUS && isDeviceStateType(it.messageType) }
             .collect { push ->
                 val display = isDisplayBuild(connection.state.value.info?.build)
                 val inputs = runCatching { decodeInputs(push.messageType, push.payload, display) }.getOrDefault(emptyList())
-                if (inputs.any { it.source == TOUCHPAD }) touchedAt = System.currentTimeMillis()
+                if (inputs.any { it.source == TOUCHPAD && it.action in TAPS }) touchedAt = System.currentTimeMillis()
             }
     }
 
@@ -158,7 +170,9 @@ class FocusKeeper @Inject constructor(
             val s = settings.state.value
             if (WEAR_KEY in s.pending || WEAR_KEY in s.kept) return@collect
             val on = settings.value(WEAR_KEY)?.let { asBool(it) } ?: return@collect
-            if (!on && settings.writeQuietly(WEAR_KEY, "true")) log.add("Keep it on: turning on wear detection, which says when the glasses go on")
+            if (!on && runCatching { settings.writeQuietly(WEAR_KEY, "true") }.getOrDefault(false)) {
+                log.add("Keep it on: turning on wear detection, which says when the glasses go on")
+            }
         }
     }
 
@@ -166,5 +180,9 @@ class FocusKeeper @Inject constructor(
         const val TICK_MS = 2_000L
         const val TOUCHPAD = "captouch"
         const val WEAR_KEY = "wear_detection_enabled"
+        val TAPS = setOf("SINGLE_TAP", "DOUBLE_TAP", "TRIPLE_TAP", "TAP_HOLD", "PALM_TAP", "PALM_HOLD")
+
+        // The assistant's states in which it is listening or answering, as the notification mirror reads them.
+        val ATTENTIVE = setOf("WAKE", "LISTENING", "PROCESSING", "RESPONDING", "LONG_RUNNING_SESSION_ACTIVATED")
     }
 }

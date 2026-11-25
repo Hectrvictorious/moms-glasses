@@ -5,6 +5,7 @@ import com.macedonga.visor.core.assistant.HearingMode
 import com.macedonga.visor.core.assistant.HearingRefusal
 import com.macedonga.visor.core.assistant.HearingRun
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Keep it on, played out second by second against what the glasses would say. */
@@ -18,21 +19,43 @@ class FocusRulesTest {
             now = now, ready = true, worn = false, open = true, keepOn = true,
             run = HearingRun.UNKNOWN, cause = HearingCause.NONE, mode = HearingMode.UNSET, refusal = null,
             heardAt = 0L, soundAt = 0L, stoppedAt = 0L, touchedAt = 0L,
-            standing = Standing.ON, configRead = true, busy = false, phoneBusy = false, streaming = false,
+            standing = Standing.ON, configRead = true, busy = false, phoneBusy = false, talking = false, streaming = false,
         )
         val steps = mutableListOf<Pair<Long, KeepStep>>()
+        private val later = mutableListOf<Pair<Long, () -> Unit>>()
+
+        /** Something the glasses do [ms] from now. */
+        fun after(ms: Long, what: () -> Unit) {
+            later += (now + ms) to what
+        }
 
         /** One step now. */
         fun step(): KeepStep = rules.step(view.copy(now = now)).also { if (it != KeepStep.WAIT) steps += now to it }
 
-        /** Steps every second for [ms], answering a start or resume as [answer] says. */
-        fun run(ms: Long, answer: (KeepStep) -> Unit = {}) {
+        /** Steps every second for [ms], answering a start or resume as [answer] says, with [each] run every second first. */
+        fun run(ms: Long, each: () -> Unit = {}, answer: (KeepStep) -> Unit = {}) {
             val end = now + ms
             while (now < end) {
+                later.filter { it.first <= now }.forEach { later.remove(it); it.second() }
+                each()
                 val s = step()
                 if (s == KeepStep.START || s == KeepStep.RESUME) answer(s)
                 now += 1_000L
             }
+        }
+
+        /** Steps until a start or resume is sent, at most [ms]: how long it took, or -1. */
+        fun untilSend(ms: Long, answer: (KeepStep) -> Unit = {}): Long {
+            val from = now
+            while (now - from < ms) {
+                val s = step()
+                now += 1_000L
+                if (s == KeepStep.START || s == KeepStep.RESUME) {
+                    answer(s)
+                    return now - 1_000L - from
+                }
+            }
+            return -1L
         }
 
         /** The glasses report the hearing app. */
@@ -43,10 +66,18 @@ class FocusRulesTest {
         fun sends(): List<KeepStep> = steps.map { it.second }.filter { it == KeepStep.START || it == KeepStep.RESUME }
 
         fun clearSteps() = steps.clear()
-    }
 
-    /** Answers every start with focus on, a few seconds later in real life but at once here. */
-    private fun World.startsTurnItOn(): (KeepStep) -> Unit = { report(HearingRun.ON) }
+        /** Answers every start or resume with focus on. */
+        val turnsOn: (KeepStep) -> Unit = { report(HearingRun.ON) }
+
+        /** On their face, connected, focus on: where most stories start. */
+        fun wornAndOn() {
+            view = view.copy(worn = true)
+            run(30_000, answer = turnsOn)
+            assertEquals(KeepNote.ON, rules.note)
+            clearSteps()
+        }
+    }
 
     @Test
     fun startsOnceWhenTheGlassesGoOn() {
@@ -54,12 +85,11 @@ class FocusRulesTest {
         w.run(10_000)
         assertEquals("nothing while they sit off a face", emptyList<KeepStep>(), w.sends())
         w.view = w.view.copy(worn = true)
-        w.run(60_000, w.startsTurnItOn())
+        val wornAt = w.now
+        w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())
         assertEquals(KeepNote.ON, w.rules.note)
-        // The start waited out the settle after they went on.
-        val first = w.steps.first { it.second == KeepStep.START }.first
-        assertEquals(true, first >= 1_000_000L + 10_000L + FocusRules.SETTLE_WORN_MS)
+        assertTrue("waits out the settle", w.steps.first().first >= wornAt + FocusRules.SETTLE_WORN_MS)
     }
 
     @Test
@@ -78,43 +108,117 @@ class FocusRulesTest {
         val w = World()
         w.run(10_000)
         w.view = w.view.copy(worn = true)
-        // No answer at all for five minutes: a first start, then 25 s, then a minute, then two.
+        // No answer for five minutes: a first start, then 25 s, then a minute, then two.
         w.run(5 * 60_000L)
         assertEquals(4, w.sends().size)
         assertEquals(KeepNote.RETRYING, w.rules.note)
     }
 
     @Test
-    fun stoppedOnTheTouchpadStaysOffUntilTheyComeOffAndGoOnAgain() {
+    fun waitsAreDroppedWhenTheLinkComesBack() {
         val w = World()
         w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
+        w.run(5 * 60_000L)
         w.clearSteps()
+        w.view = w.view.copy(ready = false)
+        w.run(20_000)
+        w.view = w.view.copy(ready = true)
+        val took = w.untilSend(60_000)
+        assertTrue("started again soon after the link came back, took $took", took in 0..10_000L)
+    }
+
+    @Test
+    fun stoppedOnTheTouchpadStaysOffUntilTheyComeOffAndGoOnAgain() {
+        val w = World()
+        w.wornAndOn()
         // A tap and hold, and the glasses end it with no reason of their own.
         w.view = w.view.copy(touchedAt = w.now)
         w.now += 1_000
         w.report(HearingRun.OFF)
-        w.run(10 * 60_000L, w.startsTurnItOn())
+        w.run(10 * 60_000L, answer = w.turnsOn)
         assertEquals("never started again while worn", emptyList<KeepStep>(), w.sends())
         assertEquals(KeepNote.HELD_OFF, w.rules.note)
-        // Off and on again: a new wearing, so it starts.
+        // Off long enough to count, and on again: a new wearing, so it starts.
         w.view = w.view.copy(worn = false)
-        w.run(5_000)
+        w.run(10_000)
         w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
+        w.run(30_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.START), w.sends())
+    }
+
+    @Test
+    fun aTouchThatReachesThePhoneJustAfterTheEndStillCounts() {
+        val w = World()
+        w.wornAndOn()
+        w.report(HearingRun.OFF)
+        w.run(1_000)
+        // The touch comes through a second after the hearing app's report.
+        w.view = w.view.copy(touchedAt = w.now)
+        w.run(10 * 60_000L, answer = w.turnsOn)
+        assertEquals(emptyList<KeepStep>(), w.sends())
+        assertEquals(KeepNote.HELD_OFF, w.rules.note)
+    }
+
+    @Test
+    fun aBriefSensorBlipDoesNotUndoAStop() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(stoppedAt = w.now)
+        w.run(2_000)
+        w.report(HearingRun.OFF)
+        w.run(10_000)
+        w.view = w.view.copy(worn = false)
+        w.run(3_000)
+        w.view = w.view.copy(worn = true)
+        w.run(5 * 60_000L, answer = w.turnsOn)
+        assertEquals(emptyList<KeepStep>(), w.sends())
+        assertEquals(KeepNote.HELD_OFF, w.rules.note)
+    }
+
+    @Test
+    fun takenOffAndFoldedAwayCountsAsOffEvenBeforeTheSensorSettles() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(stoppedAt = w.now)
+        w.run(2_000)
+        w.report(HearingRun.OFF)
+        w.run(10_000)
+        // Off, and into the case two seconds later: the link drops before off has counted.
+        w.view = w.view.copy(worn = false)
+        w.run(2_000)
+        w.view = w.view.copy(ready = false)
+        w.run(60_000)
+        w.view = w.view.copy(ready = true, worn = true)
+        w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())
     }
 
     @Test
     fun stoppedFromThePhoneStaysOff() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        w.wornAndOn()
         w.view = w.view.copy(stoppedAt = w.now)
         w.run(2_000)
         w.report(HearingRun.OFF)
-        w.run(5 * 60_000L, w.startsTurnItOn())
+        w.run(5 * 60_000L, answer = w.turnsOn)
+        assertEquals(emptyList<KeepStep>(), w.sends())
+        assertEquals(KeepNote.HELD_OFF, w.rules.note)
+    }
+
+    @Test
+    fun aStopAskedDuringADropIsKeptWhenTheGlassesCatchUp() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(ready = false)
+        w.run(5_000)
+        // Stop pressed while out of touch; it goes out once the link is back.
+        w.view = w.view.copy(stoppedAt = w.now)
+        w.run(15_000)
+        w.view = w.view.copy(ready = true)
+        // The glasses first say it is still on, then that it stopped, more than ten seconds after the press.
+        w.after(1_000) { w.report(HearingRun.ON) }
+        w.after(15_000) { w.report(HearingRun.OFF) }
+        w.run(5 * 60_000L, answer = w.turnsOn)
         assertEquals(emptyList<KeepStep>(), w.sends())
         assertEquals(KeepNote.HELD_OFF, w.rules.note)
     }
@@ -122,22 +226,32 @@ class FocusRulesTest {
     @Test
     fun endedByTheGlassesWithNoTouchComesBack() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        w.wornAndOn()
         w.run(60_000)
         w.report(HearingRun.OFF)
-        w.run(60_000, w.startsTurnItOn())
+        w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())
         assertEquals(KeepNote.ON, w.rules.note)
     }
 
     @Test
-    fun aCallPausesItAndItResumesOnceThePhoneIsQuiet() {
+    fun endingSoonAfterEachStartBacksOff() {
         val w = World()
         w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        // Every start takes, and two seconds later the glasses end it again.
+        w.run(30 * 60_000L) {
+            w.report(HearingRun.ON)
+            w.after(2_000) { w.report(HearingRun.OFF) }
+        }
+        val n = w.sends().size
+        assertTrue("$n starts in half an hour", n in 4..6)
+    }
+
+    @Test
+    fun aCallPausesItAndItResumesOnceThePhoneIsQuiet() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
         w.view = w.view.copy(phoneBusy = true)
         w.report(HearingRun.PAUSED, HearingCause.PHONE_CALL)
         w.run(5 * 60_000L)
@@ -146,7 +260,7 @@ class FocusRulesTest {
         w.view = w.view.copy(phoneBusy = false)
         w.run(5_000)
         assertEquals("a moment of quiet first", emptyList<KeepStep>(), w.sends())
-        w.run(60_000, w.startsTurnItOn())
+        w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.RESUME), w.sends())
         assertEquals(KeepNote.ON, w.rules.note)
     }
@@ -154,9 +268,8 @@ class FocusRulesTest {
     @Test
     fun aResumeThatDoesNotTakeBecomesAStart() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
         w.report(HearingRun.PAUSED, HearingCause.MUSIC)
         // The resume is ignored; the start that follows takes.
         w.run(2 * 60_000L) { s -> if (s == KeepStep.START) w.report(HearingRun.ON) }
@@ -165,39 +278,67 @@ class FocusRulesTest {
     }
 
     @Test
-    fun theGlassesTheirOwnPausesComeBackLaterEachTimeInAQuietRoom() {
+    fun theAssistantTalkingHoldsItBack() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
-        // Each resume runs for a minute, then the glasses pause it again as unused.
-        val times = mutableListOf<Long>()
-        repeat(3) {
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        w.view = w.view.copy(talking = true)
+        w.report(HearingRun.PAUSED, HearingCause.STREAMING_AUDIO)
+        w.run(60_000)
+        assertEquals(emptyList<KeepStep>(), w.sends())
+        w.view = w.view.copy(talking = false)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.RESUME), w.sends())
+    }
+
+    @Test
+    fun aVideoRecordingIsWaitedOut() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        w.view = w.view.copy(streaming = true)
+        w.report(HearingRun.PAUSED, HearingCause.CAPTURING_VIDEO)
+        w.run(3 * 60_000L)
+        assertEquals(emptyList<KeepStep>(), w.sends())
+        assertEquals(KeepNote.AFTER_VIDEO, w.rules.note)
+        w.view = w.view.copy(streaming = false)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.RESUME), w.sends())
+    }
+
+    @Test
+    fun aQuietRoomWaitsLongerEachTime() {
+        val w = World()
+        w.wornAndOn()
+        // Each time, it runs a minute and the glasses pause it as unused.
+        val waits = (1..3).map {
             w.run(60_000)
             w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
-            val pausedAt = w.now
-            w.run(15 * 60_000L) { _ ->
-                if (times.size < it + 1) times += w.now - pausedAt
-                w.report(HearingRun.ON)
-            }
+            w.untilSend(15 * 60_000L, w.turnsOn)
         }
-        assertEquals(3, times.size)
-        assertEquals(true, times[0] in 20_000L..22_000L)
-        assertEquals(true, times[1] in 120_000L..122_000L)
-        assertEquals(true, times[2] in 300_000L..302_000L)
+        assertEquals(listOf(20_000L, 120_000L, 300_000L), waits)
+    }
+
+    @Test
+    fun aFreshPauseIsBelievedOverTheSoundLevel() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
+        // Sound levels keep coming in all the while.
+        w.run(60_000, each = { w.view = w.view.copy(soundAt = w.now) }, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.RESUME), w.sends())
     }
 
     @Test
     fun warmGlassesAreLeftToCool() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        w.wornAndOn()
         w.report(HearingRun.PAUSED, HearingCause.THERMAL)
         w.run(9 * 60_000L)
         assertEquals(emptyList<KeepStep>(), w.sends())
         assertEquals(KeepNote.AFTER_WARM, w.rules.note)
-        w.run(2 * 60_000L, w.startsTurnItOn())
+        w.run(2 * 60_000L, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.RESUME), w.sends())
     }
 
@@ -206,7 +347,7 @@ class FocusRulesTest {
         val w = World()
         w.view = w.view.copy(worn = true)
         var refused = false
-        w.run(2 * 60_000L) { _ ->
+        w.run(2 * 60_000L) {
             if (!refused) {
                 refused = true
                 w.report(HearingRun.OFF, refusal = HearingRefusal.NO_ACCESS)
@@ -214,8 +355,45 @@ class FocusRulesTest {
                 w.report(HearingRun.ON)
             }
         }
-        val moves = w.steps.map { it.second }
-        assertEquals(listOf(KeepStep.START, KeepStep.ALLOW, KeepStep.START), moves)
+        assertEquals(listOf(KeepStep.START, KeepStep.ALLOW, KeepStep.START), w.steps.map { it.second })
+        assertEquals(KeepNote.ON, w.rules.note)
+    }
+
+    @Test
+    fun noStartWhileTheConfigurationIsBeingRead() {
+        val w = World()
+        w.view = w.view.copy(worn = true, configRead = false, standing = Standing.UNKNOWN)
+        w.run(1_000)
+        assertEquals(listOf(KeepStep.READ), w.steps.map { it.second })
+        // The read is under way.
+        w.view = w.view.copy(busy = true)
+        w.run(20_000)
+        assertEquals(listOf(KeepStep.READ), w.steps.map { it.second })
+        // It finds focus not allowed: allowed first, then started.
+        w.view = w.view.copy(configRead = true, standing = Standing.OFF, busy = false)
+        w.run(2 * 60_000L) { if (it == KeepStep.START) w.report(HearingRun.ON) }
+        assertEquals(listOf(KeepStep.READ, KeepStep.ALLOW, KeepStep.START), w.steps.map { it.second })
+    }
+
+    @Test
+    fun aRefusalBeforeTheConfigurationIsReadReadsItFirst() {
+        val w = World()
+        // The first read came back with nothing, so the start goes out and is refused for access.
+        w.view = w.view.copy(worn = true, configRead = false, standing = Standing.UNKNOWN)
+        var refused = false
+        w.run(10_000) {
+            if (!refused) {
+                refused = true
+                w.report(HearingRun.OFF, refusal = HearingRefusal.NO_ACCESS)
+            }
+        }
+        // The second read works.
+        w.view = w.view.copy(configRead = true, standing = Standing.OFF)
+        w.run(60_000) { w.report(HearingRun.ON) }
+        assertEquals(
+            listOf(KeepStep.READ, KeepStep.START, KeepStep.READ, KeepStep.ALLOW, KeepStep.START),
+            w.steps.map { it.second },
+        )
         assertEquals(KeepNote.ON, w.rules.note)
     }
 
@@ -234,6 +412,30 @@ class FocusRulesTest {
     }
 
     @Test
+    fun glassesWhoseConfigurationCannotBeReadAreStillStarted() {
+        val w = World()
+        w.view = w.view.copy(worn = true, configRead = false, standing = Standing.UNAVAILABLE)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.START), w.steps.map { it.second })
+        assertEquals(KeepNote.ON, w.rules.note)
+    }
+
+    @Test
+    fun aRefusalNothingCanFixIsTriedOncePerWearing() {
+        val w = World()
+        w.view = w.view.copy(worn = true, configRead = false, standing = Standing.UNAVAILABLE)
+        val refuse: (KeepStep) -> Unit = { w.report(HearingRun.OFF, refusal = HearingRefusal.NO_ACCESS) }
+        w.run(30 * 60_000L, answer = refuse)
+        assertEquals(listOf(KeepStep.START), w.sends())
+        assertEquals(KeepNote.GAVE_UP, w.rules.note)
+        w.view = w.view.copy(worn = false)
+        w.run(10_000)
+        w.view = w.view.copy(worn = true)
+        w.run(30 * 60_000L, answer = refuse)
+        assertEquals(listOf(KeepStep.START, KeepStep.START), w.sends())
+    }
+
+    @Test
     fun theSwitchOffMeansNothingIsSent() {
         val w = World()
         w.view = w.view.copy(keepOn = false, worn = true, standing = Standing.OFF)
@@ -243,51 +445,53 @@ class FocusRulesTest {
     }
 
     @Test
-    fun aShortDropWhileItRunsDoesNotStartItAgain() {
+    fun aShortDropWithAFreshReportDoesNotStartItAgain() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
-        w.clearSteps()
+        w.wornAndOn()
         w.view = w.view.copy(ready = false)
         w.run(20_000)
         w.view = w.view.copy(ready = true)
+        w.after(2_000) { w.report(HearingRun.ON) }
         w.run(5 * 60_000L)
         assertEquals(emptyList<KeepStep>(), w.sends())
         assertEquals(KeepNote.ON, w.rules.note)
     }
 
     @Test
-    fun aShortDropWhereTheSoundLevelStopsStartsItAgain() {
+    fun aShortDropWithSoundLevelsComingDoesNotStartItAgain() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000) { w.report(HearingRun.ON) }
-        // The glasses send their sound level while it runs.
-        w.view = w.view.copy(soundAt = w.now)
-        w.run(1_000)
-        w.clearSteps()
+        w.wornAndOn()
         w.view = w.view.copy(ready = false)
         w.run(20_000)
-        // Back, but no sound level: it did not run through the drop.
         w.view = w.view.copy(ready = true)
-        w.run(60_000, w.startsTurnItOn())
-        assertEquals(listOf(KeepStep.START), w.sends())
+        w.run(5 * 60_000L, each = { w.view = w.view.copy(soundAt = w.now) })
+        assertEquals(emptyList<KeepStep>(), w.sends())
+    }
+
+    @Test
+    fun aShortDropWithSilenceAfterIsTrustedOnlyAMinute() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(ready = false)
+        w.run(20_000)
+        w.view = w.view.copy(ready = true)
+        val took = w.untilSend(5 * 60_000L, w.turnsOn)
+        assertTrue("started again after a minute of silence, took $took", took in FocusRules.STALE_TRUST_MS..FocusRules.STALE_TRUST_MS + 2_000L)
     }
 
     @Test
     fun aLongDropIsANewWearingEvenIfItWasStoppedByHand() {
         val w = World()
-        w.view = w.view.copy(worn = true)
-        w.run(30_000, w.startsTurnItOn())
+        w.wornAndOn()
         w.view = w.view.copy(stoppedAt = w.now)
         w.run(1_000)
         w.report(HearingRun.OFF)
         w.run(10_000)
         assertEquals(KeepNote.HELD_OFF, w.rules.note)
-        w.clearSteps()
         w.view = w.view.copy(ready = false)
         w.run(15 * 60_000L)
         w.view = w.view.copy(ready = true)
-        w.run(60_000, w.startsTurnItOn())
+        w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())
     }
 
@@ -297,7 +501,7 @@ class FocusRulesTest {
         w.view = w.view.copy(worn = null, open = true)
         w.run(20_000)
         assertEquals(emptyList<KeepStep>(), w.sends())
-        w.run(40_000, w.startsTurnItOn())
+        w.run(40_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())
     }
 
