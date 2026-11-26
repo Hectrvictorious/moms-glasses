@@ -1831,7 +1831,7 @@ class Assistant(
     private companion object {
         // What the glasses say when there is no model, and when the model fails, in each language the wearer can speak.
         val FALLBACKS = mapOf(
-            "en" to ("Visor is connected, but no AI model is set up yet. Add an API key in the app." to "Sorry, I couldn't get an answer."),
+            "en" to ("Super Twila is connected, but no AI model is set up yet. Add an API key in the app." to "Sorry, I couldn't get an answer."),
             "it" to ("Visor è collegato, ma non c'è ancora un modello. Aggiungi una chiave API nell'app." to "Scusa, non sono riuscito a ottenere una risposta."),
             "es" to ("Visor está conectado, pero aún no hay ningún modelo configurado. Añade una clave de API en la app." to "Lo siento, no he podido obtener una respuesta."),
             "fr" to ("Visor est connecté, mais aucun modèle n'est encore configuré. Ajoutez une clé API dans l'application." to "Désolé, je n'ai pas pu obtenir de réponse."),

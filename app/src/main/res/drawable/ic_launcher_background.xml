@@ -1,11 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Super Twila: a cape red behind the mark, so it never passes for Visor's black icon. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#A3172B"
-        android:pathData="M0,0h108v108h-108z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <!-- Super Twila: a warm red field, so it never passes for Visor's black icon. -->
+  <path android:pathData="M0,0 H108 V108 H0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:type="radial" android:centerX="47" android:centerY="38" android:gradientRadius="88"
+        android:startColor="#E02740" android:endColor="#820B1C"/>
+    </aapt:attr>
+  </path>
 </vector>

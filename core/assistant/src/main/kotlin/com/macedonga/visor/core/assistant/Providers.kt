@@ -1,7 +1,8 @@
 package com.macedonga.visor.core.assistant
 
 /** The Claude model asked when none is set. */
-const val DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+// Super Twila: Haiku is fast and cheap — plenty for the short spoken answers she gets through the glasses.
+const val DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
 
 internal const val OPENAI_API = "https://api.openai.com/v1"
 

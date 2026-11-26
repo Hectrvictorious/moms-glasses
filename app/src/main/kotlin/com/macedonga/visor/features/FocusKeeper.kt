@@ -177,7 +177,7 @@ class FocusKeeper @Inject constructor(
     }
 
     private companion object {
-        const val TICK_MS = 2_000L
+        const val TICK_MS = 1_000L
         const val TOUCHPAD = "captouch"
         const val WEAR_KEY = "wear_detection_enabled"
         val TAPS = setOf("SINGLE_TAP", "DOUBLE_TAP", "TRIPLE_TAP", "TAP_HOLD", "PALM_TAP", "PALM_HOLD")

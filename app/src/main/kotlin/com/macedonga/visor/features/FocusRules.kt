@@ -361,7 +361,7 @@ class FocusRules {
         const val STALE_TRUST_MS = 60_000L
         const val SOUND_MS = 3_000L
         const val SETTLE_LINK_MS = 6_000L
-        const val SETTLE_WORN_MS = 3_000L
+        const val SETTLE_WORN_MS = 1_000L
         const val OFF_MS = 8_000L
         const val UNSURE_MS = 30_000L
         const val ANSWER_MS = 25_000L

@@ -33,7 +33,8 @@ data class AssistantConfig(
     // The language the wearer speaks, as a BCP 47 tag, when the glasses have no pack for it; empty, the glasses' own.
     // The phone then hears every question, the model answers in it, and the phone's voice speaks.
     val speechLanguage: String = "",
-    val instructions: String = "",
+    // Super Twila: her instructions, baked in so only an API key is left to add on her phone.
+    val instructions: String = """You are Claude, talking with Twila through her glasses. She hears you through small speakers, so answer in one or two short, clear sentences in plain words. Speak warmly and patiently. Say numbers, dates and times the way a person would say them aloud. If she seems to have misheard, say it again more simply. Her name is said "TWY-la": whenever you use it, write it as "Twyla" so the voice says it right.""",
     // How long a conversation is remembered after its last question.
     val memoryMinutes: Int = 10,
     // How long the glasses wait for an answer before they give up, written to them on connect.
