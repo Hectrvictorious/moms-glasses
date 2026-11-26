@@ -307,16 +307,31 @@ class FocusRulesTest {
     }
 
     @Test
-    fun aQuietRoomWaitsLongerEachTime() {
+    fun aQuietRoomBringsItBackIn20SecondsEveryTime() {
         val w = World()
         w.wornAndOn()
-        // Each time, it runs a minute and the glasses pause it as unused.
-        val waits = (1..3).map {
-            w.run(60_000)
+        // Each time, it runs a few minutes and the glasses pause it as unused.
+        val waits = (1..4).map {
+            w.run(3 * 60_000L)
             w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
             w.untilSend(15 * 60_000L, w.turnsOn)
         }
-        assertEquals(listOf(20_000L, 120_000L, 300_000L), waits)
+        assertEquals(listOf(20_000L, 20_000L, 20_000L, 20_000L), waits)
+        w.run(5_000)
+        assertEquals(KeepNote.ON, w.rules.note)
+    }
+
+    @Test
+    fun aQuietRoomThatPausesItRightAwayBacksOff() {
+        val w = World()
+        w.view = w.view.copy(worn = true)
+        // Every start takes, and five seconds later the glasses pause it as unused.
+        w.run(30 * 60_000L) {
+            w.report(HearingRun.ON)
+            w.after(5_000) { w.report(HearingRun.PAUSED, HearingCause.TIMEOUT) }
+        }
+        val n = w.sends().size
+        assertTrue("$n starts in half an hour", n in 4..6)
     }
 
     @Test

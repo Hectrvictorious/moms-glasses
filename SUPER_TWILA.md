@@ -8,7 +8,7 @@ Visor does still works. Thank you, Marco.
 
 | Change | Where |
 |---|---|
-| **Keep it on.** Focus starts a few seconds after the glasses go on. It comes back after the glasses pause it for a call or music (once the phone and the assistant are quiet), video (when it ends), heat (after 10 minutes) or a while unused (20 seconds, then 2, 5 and 10 minutes if a quiet room keeps ending it). If it keeps ending soon after it starts, it waits longer each time, so it never loops. Stopped by hand, from the touchpad, the phone or by voice, it stays off until the glasses come off and go on again. A refusal nothing here can fix is tried once per wearing, since the glasses may say it aloud. | `features/FocusRules.kt` (the rules, with tests), `features/FocusKeeper.kt` (runs them in the service) |
+| **Keep it on.** Focus starts a few seconds after the glasses go on. It comes back after the glasses pause it for a call or music (once the phone and the assistant are quiet), video (when it ends), heat (after 10 minutes) or a while unused (after 20 seconds, every time). If it keeps ending within a minute of starting, it waits longer each time, so it never loops. Stopped by hand, from the touchpad, the phone or by voice, it stays off until the glasses come off and go on again. A refusal nothing here can fix is tried once per wearing, since the glasses may say it aloud. | `features/FocusRules.kt` (the rules, with tests), `features/FocusKeeper.kt` (runs them in the service) |
 | Reads the glasses' configuration and turns on **Allow conversation focus** by itself, so a pair that was reset or never set up with Meta's app gets focus without a trip through the settings. Glasses whose configuration Visor cannot read (AirShield 16 firmware sends only full reports) are still started; they just cannot be allowed after a factory reset. | `FocusRules.kt`, `FocusKeeper.kt` |
 | Turns the glasses' **wear detection** on, since it is what says they went on. | `FocusKeeper.kt` |
 | A **Keep it on** switch, on by default, with a line saying what it is doing, and a **Runs in the background** row that asks Android to leave the app alone. | `features/ConversationFocusScreen.kt` |
@@ -39,7 +39,7 @@ up there. After a sync, push a new tag.
 2. Take them off for 10 seconds, put them back on. It starts again.
 3. Stop it while wearing them. It stays off until the next time they go on.
 4. Make a phone call while it runs. It comes back about 10 seconds after the call ends.
-5. Sit in a quiet room and note how long the glasses wait before pausing it as unused, and whether it comes back.
+5. Sit in a quiet room for half an hour. If the glasses pause it as unused, note after how long, and check that it is back 20 seconds later.
 6. Fold them into the case, take them out, put them on. It starts.
 7. Restart the phone with the glasses on. It starts once the phone is back.
 8. Wear them through a morning, and note the battery.

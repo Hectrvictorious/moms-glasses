@@ -81,8 +81,7 @@ class FocusRules {
     private var refusal: HearingRefusal? = null
     private var refusalFor = 0L
 
-    // Counts for this wearing: "a while unused" in a row, runs that ended soon after starting, refusals.
-    private var unused = 0
+    // Counts for this wearing: runs that ended soon after starting, refusals.
     private var bounces = 0
     private var refusals = 0
 
@@ -264,15 +263,8 @@ class FocusRules {
             val byHand = v.run == HearingRun.PAUSED_BY_USER ||
                 (v.cause == HearingCause.NONE && (now - v.touchedAt < BY_HAND_MS || now - stoppedAt < BY_HAND_MS))
             if (byHand && wearing) heldOff = true
-            val ran = now - onAt
-            if (v.cause == HearingCause.TIMEOUT) {
-                // A long run in between means it was in use: the count starts again.
-                if (ran > IN_USE_MS) unused = 0
-                unused++
-            } else if (!byHand) {
-                // Ending again soon after each start: wait longer each time, so it never loops.
-                bounces = if (ran < SHORT_RUN_MS) bounces + 1 else 0
-            }
+            // Ending again soon after each start, for any reason of the glasses' own: wait longer each time, so it never loops.
+            if (!byHand) bounces = if (now - onAt < SHORT_RUN_MS) bounces + 1 else 0
             val bounce = if (bounces > 0) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
             holdUntil = maxOf(holdUntil, now + maxOf(afterEnd(v.cause), bounce))
             sends = 0
@@ -286,7 +278,6 @@ class FocusRules {
         wearing = true
         heldOff = false
         gaveUp = false
-        unused = 0
         bounces = 0
         refusals = 0
         sends = 0
@@ -330,7 +321,7 @@ class FocusRules {
 
     /** How long to leave it after the glasses ended it for [cause]. */
     private fun afterEnd(cause: HearingCause): Long = when (cause) {
-        HearingCause.TIMEOUT -> UNUSED_MS[minOf(unused, UNUSED_MS.size) - 1]
+        HearingCause.TIMEOUT -> AFTER_UNUSED_MS
         HearingCause.THERMAL -> WARM_MS
         HearingCause.CRASH -> CRASH_MS
         HearingCause.SHUTDOWN -> SHUTDOWN_MS
@@ -379,7 +370,6 @@ class FocusRules {
         const val BY_HAND_MS = 10_000L
         const val LATE_TOUCH_MS = 5_000L
         const val STOP_HOLD_MS = 30_000L
-        const val IN_USE_MS = 10 * 60_000L
         const val SHORT_RUN_MS = 60_000L
         const val ALLOW_EVERY_MS = 10 * 60_000L
         const val AFTER_ALLOW_MS = 10_000L
@@ -395,8 +385,8 @@ class FocusRules {
         /** After each start that brought no answer: 25 s, then a minute, 2, 5, and every 10 minutes after. */
         val RETRY_MS = longArrayOf(25_000L, 60_000L, 2 * 60_000L, 5 * 60_000L, 10 * 60_000L)
 
-        /** After each "a while unused" in a row: 20 s, then 2, 5, and every 10 minutes. */
-        val UNUSED_MS = longArrayOf(20_000L, 2 * 60_000L, 5 * 60_000L, 10 * 60_000L)
+        /** After the glasses pause it as unused: back on in 20 seconds, every time, so it is off as little as can be. */
+        const val AFTER_UNUSED_MS = 20_000L
 
         /** After each run that ended within a minute: 30 s, then 2, 5, 10, and every 30 minutes. */
         val BOUNCE_MS = longArrayOf(30_000L, 2 * 60_000L, 5 * 60_000L, 10 * 60_000L, 30 * 60_000L)
