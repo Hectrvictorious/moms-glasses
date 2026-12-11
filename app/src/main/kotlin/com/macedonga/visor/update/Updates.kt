@@ -84,8 +84,15 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         return Release(version, prefs.getString(KEY_URL, null) ?: return null, prefs.getString(KEY_SUM, null))
     }
 
+    /** Debug builds: where a test phone finds its releases, in place of GitHub's. */
+    internal fun useTestReleases(url: String) {
+        check(BuildConfig.DEBUG)
+        prefs.edit().putString(KEY_TEST_LATEST, url).remove(KEY_CHECKED).commit()
+    }
+
     private fun latest(): Release? {
-        val http = URL(LATEST).openConnection() as HttpURLConnection
+        val where = if (BuildConfig.DEBUG) prefs.getString(KEY_TEST_LATEST, null) ?: LATEST else LATEST
+        val http = URL(where).openConnection() as HttpURLConnection
         try {
             http.connectTimeout = 10_000
             http.readTimeout = 10_000
@@ -95,8 +102,9 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             val json = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
             val assets = json.optJSONArray("assets")
             val all = assets?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
-            val apk = all.firstOrNull { it.optString("name").endsWith(".apk") }
-            val sum = all.firstOrNull { it.optString("name").endsWith(".apk.sha256") }
+            // A release can carry more than one app; this one is super-twila-<version>.apk, with its sum beside it.
+            val apk = all.firstOrNull { asset -> asset.optString("name").let { it.startsWith(APK_PREFIX) && it.endsWith(".apk") } }
+            val sum = apk?.let { a -> all.firstOrNull { it.optString("name") == a.optString("name") + ".sha256" } }
             return Release(
                 json.getString("tag_name").removePrefix("v"),
                 apk?.optString("browser_download_url") ?: json.getString("html_url"),
@@ -136,6 +144,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val KEY_URL = "url"
         const val KEY_SUM = "sum"
         const val KEY_TOLD = "told"
+        const val KEY_TEST_LATEST = "test_latest"
+        const val APK_PREFIX = "super-twila-"
     }
 }
 

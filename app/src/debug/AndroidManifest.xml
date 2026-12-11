@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Super Twila's test phone (testphone/): the bridge with pretend glasses, as a foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <application>
         <!-- Debug only: the app over adb, addressed by component. See DebugReceiver. DUMP: only the shell can send. -->
         <receiver
             android:name=".debug.DebugReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+
+        <!-- Super Twila's test phone, driven over adb the same way. See TestPhoneReceiver. -->
+        <receiver
+            android:name=".testphone.TestPhoneReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <service
+            android:name=".testphone.TestPhoneService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Test phone for Super Twila's bridge" />
+        </service>
     </application>
 </manifest>

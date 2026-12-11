@@ -1,0 +1,110 @@
+package com.macedonga.visor.bridge
+
+import android.content.Context
+import com.macedonga.visor.connection.GlassesService
+import com.macedonga.visor.core.assistant.Hearing
+import com.macedonga.visor.core.assistant.HearingRun
+import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.features.Features
+import com.macedonga.visor.features.FocusKeeper
+import com.macedonga.visor.outside.GlassesMotion
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+
+/** The glasses as the bridge sees them, in one value. */
+data class GlassesNow(
+    /** "connected", "connecting", "off" or "none" (no glasses set up). */
+    val link: String,
+    val worn: Boolean?,
+    /** Conversation focus: "on", "paused", "off", or null before the glasses have said. */
+    val focus: String?,
+    /** What Keep it on is doing, a [com.macedonga.visor.features.KeepNote] in lower case. */
+    val keep: String,
+    /** How much louder the voice is, -2 to 2. */
+    val boost: Int,
+    val battery: Int?,
+    val charging: Boolean?,
+) {
+    val linked: Boolean get() = link == LINKED
+    val wearing: Boolean get() = linked && worn == true
+
+    companion object {
+        const val LINKED = "connected"
+    }
+}
+
+/** What the bridge reads from the glasses and asks of them: hers in Super Twila, or pretend ones on a test phone. */
+interface GlassesPort {
+    fun now(): GlassesNow
+
+    /** Conversation focus on now, in her chosen style. */
+    fun startFocus()
+
+    /** The voice boost, -2 to 2; glasses that are away take it when they connect. */
+    fun setBoost(boost: Int)
+
+    /** Try the glasses again now, starting the glasses service if it stopped. */
+    fun reconnect()
+
+    /** The glasses say [text] in their own voice. False when they couldn't: away, or not answering. */
+    suspend fun say(text: String): Boolean
+}
+
+/** Her glasses, through Visor's connection and Super Twila's Keep it on. */
+@Singleton
+class RealGlasses @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val connection: GlassesConnection,
+    private val hearing: Hearing,
+    private val features: Features,
+    private val keeper: FocusKeeper,
+    private val motion: GlassesMotion,
+) : GlassesPort {
+
+    override fun now(): GlassesNow {
+        val s = connection.state.value
+        val battery = s.device?.battery
+        return GlassesNow(
+            link = when {
+                s.noGlasses -> "none"
+                s.link == LinkState.READY -> GlassesNow.LINKED
+                s.link == LinkState.DISCONNECTED || s.link == LinkState.LOST -> "off"
+                else -> "connecting"
+            },
+            worn = s.device?.worn,
+            focus = when (hearing.state.value.run) {
+                HearingRun.ON -> "on"
+                HearingRun.PAUSED, HearingRun.PAUSED_BY_USER -> "paused"
+                HearingRun.OFF -> "off"
+                HearingRun.UNKNOWN -> null
+            },
+            keep = keeper.note.value.name.lowercase(),
+            boost = features.focus.value.second,
+            battery = battery?.percent?.toInt(),
+            charging = battery?.charging,
+        )
+    }
+
+    override fun startFocus() {
+        features.startFocus()
+    }
+
+    override fun setBoost(boost: Int) {
+        val (style, _) = features.focus.value
+        features.tuneFocus(style, boost.coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME))
+    }
+
+    override fun reconnect() = GlassesService.reconnect(context)
+
+    override suspend fun say(text: String): Boolean = try {
+        motion.say(text)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+}

@@ -39,14 +39,14 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
      */
     fun install(release: Release): Pair<Boolean, String> {
         if (!allowed()) return false to "Her phone doesn't allow Super Twila to install updates yet (Install unknown apps)."
+        // Nothing goes on her phone unchecked.
+        val sumUrl = release.sum ?: return false to "Release ${release.version} has no checksum file, so it won't install by itself."
         if (!busy.compareAndSet(false, true)) return false to "An update is already being installed."
         return try {
             val apk = File(context.cacheDir, "update.apk")
             download(release.url, apk)
-            release.sum?.let { url ->
-                val published = text(url).trim().substringBefore(' ').lowercase()
-                check(published == sha256(apk)) { "the download doesn't match its published checksum" }
-            }
+            val published = text(sumUrl).trim().substringBefore(' ').lowercase()
+            check(published == sha256(apk)) { "the download doesn't match its published checksum" }
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)

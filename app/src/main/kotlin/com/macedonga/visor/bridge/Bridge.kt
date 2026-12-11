@@ -4,13 +4,7 @@ import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import com.macedonga.visor.BuildConfig
-import com.macedonga.visor.connection.GlassesService
 import com.macedonga.visor.core.assistant.Hearing
-import com.macedonga.visor.core.assistant.HearingRun
-import com.macedonga.visor.core.connection.GlassesConnection
-import com.macedonga.visor.core.session.LinkState
-import com.macedonga.visor.features.Features
-import com.macedonga.visor.features.FocusKeeper
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.update.SelfInstall
 import com.macedonga.visor.update.Updates
@@ -55,16 +49,20 @@ data class BridgeState(
 @Singleton
 class Bridge @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val connection: GlassesConnection,
-    private val hearing: Hearing,
-    private val features: Features,
-    private val keeper: FocusKeeper,
+    real: RealGlasses,
     private val log: EventLog,
     private val updates: Updates,
     private val installer: SelfInstall,
 ) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
-    private val joshKey = Hello.joshKey(BuildConfig.BRIDGE_JOSH_KEY)
+
+    // Her glasses; a test phone swaps in pretend ones.
+    @Volatile
+    private var glasses: GlassesPort = real
+
+    // Read when the bridge starts, so a test phone can be handed its page's key first.
+    @Volatile
+    private var joshKey: ByteArray? = pageKey()
 
     // Made once, on the first run, and kept: Josh's page learns it from the hello and holds on to it.
     private val code: BridgeCode = BridgeCode.parse(prefs.getString(CODE, null))
@@ -87,6 +85,8 @@ class Bridge @Inject constructor(
     /** Runs for as long as [scope] does: the glasses service's. */
     fun keep(scope: CoroutineScope) {
         if (job?.isActive == true) return
+        joshKey = pageKey()
+        _state.update { it.copy(hasKey = joshKey != null) }
         if (joshKey == null) {
             log.add("Bridge: this build carries no key for Josh's page, so the bridge stays quiet")
             return
@@ -130,30 +130,18 @@ class Bridge @Inject constructor(
     }
 
     private fun status(now: Long): Report {
-        val s = connection.state.value
-        val device = s.device
-        val battery = device?.battery
+        val g = glasses.now()
         return Report(
             kind = Report.STATUS,
             t = now,
             app = BuildConfig.VERSION_NAME,
-            link = when {
-                s.noGlasses -> "none"
-                s.link == LinkState.READY -> "connected"
-                s.link == LinkState.DISCONNECTED || s.link == LinkState.LOST -> "off"
-                else -> "connecting"
-            },
-            worn = device?.worn,
-            focus = when (hearing.state.value.run) {
-                HearingRun.ON -> "on"
-                HearingRun.PAUSED, HearingRun.PAUSED_BY_USER -> "paused"
-                HearingRun.OFF -> "off"
-                HearingRun.UNKNOWN -> null
-            },
-            keep = keeper.note.value.name.lowercase(),
-            boost = features.focus.value.second,
-            battery = battery?.percent?.toInt(),
-            charging = battery?.charging,
+            link = g.link,
+            worn = g.worn,
+            focus = g.focus,
+            keep = g.keep,
+            boost = g.boost,
+            battery = g.battery,
+            charging = g.charging,
             phone = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
             newer = updates.newer.value?.version,
             installs = installer.allowed(),
@@ -188,9 +176,7 @@ class Bridge @Inject constructor(
     private fun installWhileOff() {
         if (!installer.allowed()) return
         val newer = updates.checkNow() ?: return
-        val s = connection.state.value
-        val wearing = s.link == LinkState.READY && s.device?.worn == true
-        if (wearing) return
+        if (glasses.now().wearing) return
         installer.install(newer)
     }
 
@@ -239,7 +225,7 @@ class Bridge @Inject constructor(
         }
     }
 
-    private fun take(sealed: String) {
+    private suspend fun take(sealed: String) {
         val plain = Seal.open(code.key, Seal.DOWN, sealed) ?: return
         val ask = runCatching { bridgeJson.decodeFromString(Ask.serializer(), plain) }.getOrNull() ?: return
         val now = System.currentTimeMillis()
@@ -260,8 +246,8 @@ class Bridge @Inject constructor(
         }
     }
 
-    private fun run(ask: Ask) {
-        val linked = connection.state.value.link == LinkState.READY
+    private suspend fun run(ask: Ask) {
+        val g = glasses.now()
         when (ask.act) {
             Acts.CHECK -> {
                 val report = status(System.currentTimeMillis())
@@ -269,28 +255,30 @@ class Bridge @Inject constructor(
                 done(ask, true, "Sent the latest.")
             }
             Acts.FOCUS_ON -> when {
-                !linked -> done(ask, false, "The glasses aren't connected to her phone.")
-                hearing.state.value.run == HearingRun.ON -> done(ask, true, "Hearing help was already on.")
+                !g.linked -> done(ask, false, "The glasses aren't connected to her phone.")
+                g.focus == "on" -> done(ask, true, "Hearing help was already on.")
                 else -> {
-                    features.startFocus()
+                    glasses.startFocus()
                     done(ask, true, "Asked the glasses to turn hearing help on.")
+                    tell(g, Spoken.FOCUS_ON)
                 }
             }
             Acts.BOOST_UP, Acts.BOOST_DOWN -> {
-                val (style, boost) = features.focus.value
-                val wanted = (boost + if (ask.act == Acts.BOOST_UP) 1 else -1).coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME)
-                if (wanted == boost) {
-                    done(ask, true, "Voice boost is already at ${signed(boost)}, as far as it goes.")
+                val up = ask.act == Acts.BOOST_UP
+                val wanted = (g.boost + if (up) 1 else -1).coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME)
+                if (wanted == g.boost) {
+                    done(ask, true, "Voice boost is already at ${signed(g.boost)}, as far as it goes.")
                 } else {
-                    features.tuneFocus(style, wanted)
-                    done(ask, true, "Voice boost is now ${signed(wanted)}" + if (linked) "." else ", for when the glasses connect.")
+                    glasses.setBoost(wanted)
+                    done(ask, true, "Voice boost is now ${signed(wanted)}" + if (g.linked) "." else ", for when the glasses connect.")
+                    tell(g, if (up) Spoken.BOOST_UP else Spoken.BOOST_DOWN)
                 }
             }
             Acts.RECONNECT -> {
-                if (linked) {
+                if (g.linked) {
                     done(ask, true, "The glasses are already connected.")
                 } else {
-                    GlassesService.reconnect(context)
+                    glasses.reconnect()
                     done(ask, true, "Asked her phone to try the glasses again.")
                 }
             }
@@ -305,12 +293,38 @@ class Bridge @Inject constructor(
                 val newer = updates.checkNow()
                 if (newer == null) {
                     done(ask, true, "She already has the latest, ${BuildConfig.VERSION_NAME}.")
+                } else if (!installer.allowed()) {
+                    done(ask, false, "Her phone doesn't allow Super Twila to install updates yet (Install unknown apps).")
                 } else {
+                    // Said first: the install ends the app, and her hearing help with it, for about a minute.
+                    tell(g, Spoken.UPDATE)
                     val (ok, words) = installer.install(newer)
                     done(ask, ok, words)
                 }
             }
         }
+    }
+
+    /** A few words in her glasses, when she is wearing them, so nothing Josh does happens behind her back. */
+    private suspend fun tell(before: GlassesNow, words: String) {
+        if (!before.wearing) return
+        if (glasses.say(words)) log.add("Bridge: told her \"$words\"") else log.add("Bridge: her glasses couldn't say \"$words\"")
+    }
+
+    /** The page's key: the build's, or on a debug build only a test page's, so a test phone never reaches Josh's page. */
+    private fun pageKey(): ByteArray? =
+        Hello.joshKey(if (BuildConfig.DEBUG) prefs.getString(TEST_KEY, null) else BuildConfig.BRIDGE_JOSH_KEY)
+
+    /** Debug builds: the test page this phone says hello to. */
+    internal fun useTestKey(key: String) {
+        check(BuildConfig.DEBUG)
+        prefs.edit().putString(TEST_KEY, key).remove(HELLO_AT).commit()
+    }
+
+    /** Debug builds: pretend glasses in place of hers. */
+    internal fun useGlasses(port: GlassesPort) {
+        check(BuildConfig.DEBUG)
+        glasses = port
     }
 
     private fun remember(id: String) {
@@ -373,5 +387,14 @@ class Bridge @Inject constructor(
         const val LAST_ID = "last_id"
         const val DAY = "day"
         const val DAY_COUNT = "day_count"
+        const val TEST_KEY = "test_key"
     }
+}
+
+/** What her glasses say when Josh changes something. Short, and in his name. */
+internal object Spoken {
+    const val FOCUS_ON = "Josh turned your hearing help on."
+    const val BOOST_UP = "Josh turned up the voice boost."
+    const val BOOST_DOWN = "Josh turned down the voice boost."
+    const val UPDATE = "Josh is updating your glasses app. Your hearing help will be back in about a minute."
 }
