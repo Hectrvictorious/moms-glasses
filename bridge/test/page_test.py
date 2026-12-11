@@ -184,6 +184,12 @@ with sync_playwright() as p:
     time.sleep(1.5)
     check("rubbish on the topic changes nothing", "Connected" in page.locator("#rows").inner_text())
 
+    # On his phone the page goes on the home screen as an app: a manifest with its icons.
+    manifest = page.request.get(f"http://127.0.0.1:{PORT}/manifest.json").json()
+    icons = [page.request.get(f"http://127.0.0.1:{PORT}/{i['src']}") for i in manifest.get("icons", [])]
+    check("the page can go on a home screen, with its icon",
+          manifest.get("display") == "standalone" and len(icons) >= 2 and all(r.ok and r.headers.get("content-type") == "image/png" for r in icons))
+
     page.reload()
     expect(page.locator("#status")).to_be_visible(timeout=10000)
     check("reload keeps the phone and key", "SM-F741U" in page.locator("#heard").inner_text() and page.locator("#setup").is_hidden())

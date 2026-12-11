@@ -32,7 +32,7 @@ jobs:
       - name: Only the page's own files
         run: |
           mkdir site
-          cp bridge/index.html bridge/app.js bridge/crypto.js bridge/style.css bridge/manifest.json site/
+          cp bridge/index.html bridge/app.js bridge/crypto.js bridge/style.css bridge/manifest.json bridge/icon-*.png site/
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 

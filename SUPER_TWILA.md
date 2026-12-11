@@ -57,6 +57,26 @@ page.
    restricted settings**, and turn it on again.
 3. Back in Super Twila, the row says **When he asks**. From the page, **See her screen** shows it.
 
+## Rehearse, Josh's own app
+
+`rehearse/` is a separate app for Josh's phone, not part of Super Twila: his sermon manuscript in big type, kept in
+place as he reads it aloud, for practising. It shares this repository, the build and the release key, nothing else.
+
+- **Getting a manuscript in.** Paste it, open a .txt, .md or Word (.docx) file, or share it to Rehearse: from Word,
+  Share; from Google Docs, Share and export, Send a copy, Word. A shared link isn't the text, and the app says so. The
+  manuscripts stay in the app on his phone.
+- **Reading.** Press Listen and read. Android's speech recognizer listens, on the phone when it has an English model,
+  otherwise through Google's speech service; nothing is recorded or kept. The words said fade, the next few are
+  marked, and the page scrolls so the place sits a third of the way down. Misheard words, a remark off the page and a
+  sentence read again don't lose the place (`follow/Follower.kt`, with tests). Tap any word to start there. Pace, time
+  left and time so far show below. Leaving the app stops the listening.
+- **Releases.** Push a tag such as `rehearse-v0.1.0`. The **Rehearse release** workflow builds `rehearse-0.1.0.apk` and
+  publishes it without marking it the latest release, so Super Twila's updates are unaffected. Install it on his phone
+  from the release page.
+- **Testing.** Its unit tests run in both workflows, and the test phone opens a manuscript in it and "speaks" to it
+  over adb (`testphone/rehearse_e2e.py`).
+- **Glasses.** Not yet: once he chooses display glasses, the reader can send the next lines to them.
+
 ## Keeping up with Visor
 
 GitHub's **Sync fork** brings in Visor's fixes. The files above are the only ones changed, so a conflict, if any, shows
