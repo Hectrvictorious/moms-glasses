@@ -27,6 +27,8 @@ data class Report(
     val newer: String? = null,
     /** Whether Android lets the app install its own updates without a tap. */
     val installs: Boolean? = null,
+    /** Why the last install (an update or the screen helper) didn't go; null once one goes. */
+    val install: String? = null,
     val lines: List<String> = emptyList(),
     /** The ask a [LOG] or [DONE] answers. */
     val ask: String? = null,

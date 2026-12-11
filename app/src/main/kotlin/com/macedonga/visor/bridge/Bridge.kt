@@ -173,6 +173,7 @@ class Bridge @Inject constructor(
             phone = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
             newer = updates.newer.value?.version,
             installs = installer.allowed(),
+            install = installer.trouble,
             lines = BridgeRules.shared(log.lines.value).takeLast(STATUS_LINES).map { it.take(LINE_CHARS) },
         )
     }
@@ -243,13 +244,13 @@ class Bridge @Inject constructor(
         if (!installer.allowed()) return
         val newer = updates.checkNow()
         if (newer != null) {
-            if (!glasses.now().wearing) installer.install(newer)
+            if (!glasses.now().wearing && installer.worthTrying(newer.version)) installer.install(newer)
             return
         }
         if (visit.active || !screenHelper.installed() || !screenHelper.ours()) return
         val latest = updates.latestNow() ?: return
         val have = screenHelper.version() ?: return
-        if (latest.helper != null && newerThan(latest.version, have)) installer.installHelper(latest)
+        if (latest.helper != null && newerThan(latest.version, have) && installer.worthTrying(latest.version)) installer.installHelper(latest)
     }
 
     // --- asks ------------------------------------------------------------------------------------------------------
@@ -409,10 +410,11 @@ class Bridge @Inject constructor(
             done(ask, false, "You're not looking at her screen right now. Press See her screen first.")
             return
         }
-        // A tap or drag made on a picture lands only if her screen still looks that way.
+        // A tap, drag or typing made on a picture goes only if her screen still looks that way. Back, Home and the other
+        // keys don't depend on where, so a picture his page hasn't shown yet doesn't stop them.
         val visitId = ask.visit
         val frame = ask.frame
-        if (visitId != null && frame != null && !visit.stillShows(visitId, frame)) {
+        if (ask.act != Acts.SCREEN_KEY && visitId != null && frame != null && !visit.stillShows(visitId, frame)) {
             visit.touched()
             done(ask, false, "Her screen changed before that arrived, so it wasn't done. Try again on the new picture.")
             return

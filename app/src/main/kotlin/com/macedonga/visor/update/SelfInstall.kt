@@ -34,8 +34,39 @@ const val HELPER_PACKAGE = "com.hectrvictorious.momsglasses.helper"
 class SelfInstall @Inject constructor(@ApplicationContext private val context: Context, private val log: EventLog) {
     private val busy = AtomicBoolean(false)
 
+    /** Why the last install didn't go, in words for Josh's page; null once one goes. Her status reports carry it. */
+    @Volatile
+    var trouble: String? = null
+        private set
+
+    // The release last handed to Android, and the one that last failed, and when: see [worthTrying].
+    @Volatile
+    private var handed: String? = null
+    @Volatile
+    private var failed: Pair<String, Long>? = null
+
     /** "Install unknown apps" allowed for this app. */
     fun allowed(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    /**
+     * Whether to try [version] by itself now: not for [RETRY_MS] after it failed, so a phone that refuses it (Samsung's
+     * Auto Blocker, say) isn't sent the whole download every hour. Josh's Update button always tries.
+     */
+    fun worthTrying(version: String): Boolean {
+        val (v, at) = failed ?: return true
+        return v != version || System.currentTimeMillis() - at >= RETRY_MS
+    }
+
+    /** Android's answer to the last install, from [InstallResult]: null when it went, otherwise why not. */
+    fun answered(why: String?) {
+        trouble = why
+        failed = if (why == null) null else handed?.let { it to System.currentTimeMillis() }
+    }
+
+    private fun didntGo(version: String, why: String) {
+        handed = version
+        answered(why)
+    }
 
     /**
      * Downloads [release], checks it against its published sum, runs [before] (the last moment the app is sure to be
@@ -47,12 +78,13 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
         val sumUrl = release.sum ?: return false to "Release ${release.version} has no checksum file, so it won't install by itself."
         return installApk(release.url, sumUrl, context.packageName, "update.apk", InstallResult.ACTION, before).fold(
             onSuccess = {
+                handed = release.version
                 log.add("Bridge: installing Super Twila ${release.version}")
                 true to "Installing ${release.version}. Her app restarts and reconnects to the glasses in about a minute."
             },
             onFailure = { e ->
                 log.add("Bridge: the update did not install, ${e.message}")
-                false to "The update didn't install: ${e.message}"
+                ("The update to ${release.version} didn't install: ${e.message}").let { didntGo(release.version, it); false to it }
             },
         )
     }
@@ -67,12 +99,13 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
         val sumUrl = release.helperSum ?: return false to "The screen helper in ${release.version} has no checksum file."
         return installApk(url, sumUrl, HELPER_PACKAGE, "helper.apk", InstallResult.ACTION_HELPER).fold(
             onSuccess = {
+                handed = release.version
                 log.add("Bridge: installing the screen helper ${release.version}")
                 true to "Installing the screen helper ${release.version}."
             },
             onFailure = { e ->
                 log.add("Bridge: the screen helper did not install, ${e.message}")
-                false to "The screen helper didn't install: ${e.message}"
+                ("The screen helper ${release.version} didn't install: ${e.message}").let { didntGo(release.version, it); false to it }
             },
         )
     }
@@ -158,6 +191,10 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+
+    companion object {
+        const val RETRY_MS = 12 * 60 * 60_000L
+    }
 }
 
 /** Android's answer to an install. On success the app has already restarted; a tap Android still wants goes to her. */
@@ -165,15 +202,20 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
 class InstallResult : BroadcastReceiver() {
 
     @Inject lateinit var log: EventLog
+    @Inject lateinit var installer: SelfInstall
 
     override fun onReceive(context: Context, intent: Intent) {
         val helper = intent.action == ACTION_HELPER
         if (intent.action != ACTION && !helper) return
         val what = if (helper) "the screen helper" else "the update"
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_SUCCESS -> log.add("Bridge: $what installed")
+        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_SUCCESS -> {
+                log.add("Bridge: $what installed")
+                installer.answered(null)
+            }
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 log.add("Bridge: Android wants a tap on her phone to install $what")
+                installer.answered("Android wants a tap on her phone to finish installing $what.")
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -181,8 +223,26 @@ class InstallResult : BroadcastReceiver() {
                 if (helper) runCatching { context.startActivity(confirm) }
                 askForTap(context, confirm, helper)
             }
-            else -> log.add("Bridge: $what did not install, ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            else -> {
+                val said = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(160)
+                val words = "${what.replaceFirstChar { it.uppercase() }} didn't install: ${why(status)}" +
+                    said?.let { " Android said: $it" }.orEmpty()
+                log.add("Bridge: $words")
+                installer.answered(words)
+            }
         }
+    }
+
+    /** Android's reason, in plain words. */
+    private fun why(status: Int): String = when (status) {
+        PackageInstaller.STATUS_FAILURE_BLOCKED ->
+            "her phone blocked it. If Samsung's Auto Blocker is on (Settings, Security and privacy, Auto Blocker), that is likely why."
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "it was cancelled."
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> "it doesn't match the copy on her phone, usually because it was signed with another key."
+        PackageInstaller.STATUS_FAILURE_INVALID -> "Android wouldn't take the file: damaged, or older than the one she has."
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "her phone can't run this version."
+        PackageInstaller.STATUS_FAILURE_STORAGE -> "her phone is short of space."
+        else -> "Android refused it."
     }
 
     private fun askForTap(context: Context, confirm: Intent, helper: Boolean) {

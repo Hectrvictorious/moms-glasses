@@ -51,9 +51,14 @@ def explain():
     print("    her phone's last lines:\n      " + "\n      ".join(l[-220:] for l in lines[-25:]), flush=True)
     if PAGE is not None:
         try:
-            print("    the page says:", PAGE.locator("#heard").inner_text(), "|", PAGE.locator("#screen-note").inner_text(), flush=True)
+            print("    the page says:", PAGE.locator("#heard").inner_text(), "|", PAGE.locator("#screen-meta").inner_text(), "|",
+                  PAGE.locator("#screen-note").inner_text(), flush=True)
+            print("    what happened:", PAGE.locator("#results").inner_text().replace("\n", " / ")[:600], flush=True)
         except Exception as e:  # noqa: BLE001
             print("    the page didn't say:", e, flush=True)
+    tasks = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities", check_rc=False).splitlines()
+             if "ActivityRecord{" in l and ("Hist" in l or "Resumed" in l)]
+    print("    her phone's activities:\n      " + "\n      ".join(l[:200] for l in tasks[:8]), flush=True)
 
 
 def adb(*args, check_rc=True):
@@ -175,12 +180,8 @@ shutil.copy(NEW, SERVE / "super-twila-9.0.1.apk")
 
 def release(v):
     base = "http://10.0.2.2:8001"
-    assets = [] if v == "9.0.0" else [
-        {"name": "screen-helper-9.0.1.apk", "browser_download_url": f"{base}/screen-helper-9.0.1.apk"},
-        {"name": "super-twila-helper-9.0.1.apk", "browser_download_url": f"{base}/super-twila-helper-9.0.1.apk"},
-        {"name": "super-twila-9.0.1.apk", "browser_download_url": f"{base}/super-twila-9.0.1.apk"},
-        {"name": "super-twila-9.0.1.apk.sha256", "browser_download_url": f"{base}/super-twila-9.0.1.apk.sha256"},
-    ]
+    names = [f"screen-helper-{v}.apk", f"super-twila-helper-{v}.apk", f"super-twila-{v}.apk", f"super-twila-{v}.apk.sha256"]
+    assets = [] if v == "9.0.0" else [{"name": n, "browser_download_url": f"{base}/{n}"} for n in names]
     (SERVE / "latest.json").write_text(json.dumps({"tag_name": f"v{v}", "html_url": f"{base}/", "assets": assets}))
 
 
@@ -429,6 +430,27 @@ with sync_playwright() as p:
         expect(page.locator("#rows")).to_contain_text("Super Twila 9.0.1", timeout=SLOW)
 
     step("after the update the page hears 9.0.1, with the same pairing", after_update)
+
+    # A release her phone refuses (here an older build, sold as 9.0.2: Android won't go back a version) shows on his
+    # page, with why, as an update Samsung's Auto Blocker stopped would.
+    shutil.copy(OLD, SERVE / "super-twila-9.0.2.apk")
+    (SERVE / "super-twila-9.0.2.apk.sha256").write_text(hashlib.sha256(OLD.read_bytes()).hexdigest() + "  super-twila-9.0.2.apk\n")
+    release("9.0.2")
+
+    def refused_update():
+        press(page, "update", "Installing 9.0.2.")
+        end = time.time() + 120
+        while time.time() < end:
+            time.sleep(10)
+            press(page, "check", "Sent the latest.")
+            rows = page.locator("#rows").inner_text()
+            if "didn't install" in rows:
+                print("    the page says:", rows[rows.find("Last install"):].replace("\n", " ")[:300], flush=True)
+                return
+        raise TimeoutError("the refused update never showed on his page")
+
+    step("an update her phone refuses shows on his page, with why", refused_update)
+    check("and her app is still 9.0.1", version() == "9.0.1", version())
 
     page.screenshot(path=str(OUT / "page.png"), full_page=True)
     check("no page errors", not errors, "; ".join(errors))

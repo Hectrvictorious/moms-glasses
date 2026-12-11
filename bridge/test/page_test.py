@@ -150,6 +150,8 @@ with sync_playwright() as p:
     expect(phone.locator("#log")).to_contain_text('"text":"back"', timeout=15000)
     page.wait_for_function("() => document.getElementById('screen-meta').textContent.includes('Picture 3 of 80')", timeout=15000)
     check("Back goes, and the picture follows", True)
+    back = json.loads([l for l in phone.locator("#log").inner_text().splitlines() if l.startswith("HAND screen_key")][-1].split(" ", 2)[2])
+    check("Back isn't tied to a picture, so a newer one can't stop it", back.get("frame") is None and not back.get("visit"))
     page.fill("#type-text", "refuse me")
     page.click("#type-form button")
     expect(page.locator("#screen-note")).to_contain_text("no box has the cursor", timeout=15000)

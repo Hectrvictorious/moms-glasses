@@ -203,5 +203,11 @@ class BridgeTest {
         // Quiet for an hour: a heartbeat.
         t += Reporter.HEARTBEAT_MS
         assertTrue(due(status(focus = "off", keep = "refused", battery = 19)))
+        // An install that didn't go is a change too.
+        t += Reporter.GAP_MS
+        val failed = status(focus = "off", keep = "refused", battery = 19).copy(install = "The update didn't install: her phone is short of space.")
+        assertTrue(!due(failed))
+        t += Reporter.SETTLE_MS
+        assertTrue(due(failed))
     }
 }

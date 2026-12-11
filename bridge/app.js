@@ -468,9 +468,11 @@ function spot(e) {
   return { x: clamp((e.clientX - box.left) / box.width), y: clamp((e.clientY - box.top) / box.height) };
 }
 
-function hand(act, extra) {
+// A tap or drag carries the picture it was made on, so her phone does it only if her screen still looks that way. The
+// keys and scroll buttons don't depend on where ([anchored] false), so a picture not shown here yet doesn't stop them.
+function hand(act, extra, anchored = true) {
   if (!look.key || look.key === 'pending') return;
-  const on = look.frame ? { visit: look.frame.v, frame: look.frame.n } : {};
+  const on = look.frame && anchored ? { visit: look.frame.v, frame: look.frame.n } : {};
   look.words = act === 'screen_type' ? 'Typing it…' : '';
   ask(act, { ...extra, ...on });
   renderLook();
@@ -514,13 +516,13 @@ function wireScreen() {
   });
   shot.addEventListener('pointercancel', () => (down = null));
   shot.addEventListener('contextmenu', (e) => e.preventDefault());
-  for (const b of document.querySelectorAll('[data-key]')) b.onclick = () => hand('screen_key', { text: b.dataset.key });
+  for (const b of document.querySelectorAll('[data-key]')) b.onclick = () => hand('screen_key', { text: b.dataset.key }, false);
   // A scroll is a swipe in the middle of her screen: up shows what is above, down what is below.
   const scroll = { up: [0.3, 0.75], down: [0.75, 0.3] };
   for (const b of document.querySelectorAll('[data-scroll]')) {
     b.onclick = () => {
       const [y, y2] = scroll[b.dataset.scroll];
-      hand('screen_swipe', { x: 0.5, y, x2: 0.5, y2 });
+      hand('screen_swipe', { x: 0.5, y, x2: 0.5, y2 }, false);
     };
   }
   $('type-form').onsubmit = (e) => {
@@ -579,6 +581,7 @@ function rows(r) {
   const app = [`Super Twila ${r.app || '?'}`, r.newer ? 'warn' : '', r.newer ? `${r.newer} is out.` : 'Up to date.'];
   app[2] += r.installs ? ' Updates install themselves.' : ' Updates need "Install unknown apps" allowed on her phone.';
   out.push(['App', ...app]);
+  if (r.install) out.push(['Last install', r.install, 'bad']);
   return out;
 }
 

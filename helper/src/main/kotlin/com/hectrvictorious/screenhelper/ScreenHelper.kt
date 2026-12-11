@@ -49,17 +49,20 @@ class ScreenHelper : AccessibilityService() {
     @Volatile
     private var screenHeight = 0
 
-    /** The app on top, from the last window change. */
+    // The app of the last window change: a fallback, since a helper Android has just started again hasn't seen one.
     @Volatile
-    var foreground: String? = null
-        private set
+    private var lastWindow: String? = null
+
+    /** The app on top: the active window's, or the last window change's when Android can't say. */
+    val foreground: String?
+        get() = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull() ?: lastWindow
 
     override fun onServiceConnected() {
         running = this
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.let { foreground = it.toString() }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.let { lastWindow = it.toString() }
     }
 
     override fun onInterrupt() = Unit

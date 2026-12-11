@@ -89,7 +89,8 @@ class Reporter {
 
     private fun differs(a: Report, b: Report) =
         a.link != b.link || a.worn != b.worn || a.focus != b.focus || a.keep != b.keep || a.boost != b.boost ||
-            a.charging != b.charging || band(a.battery) != band(b.battery) || band(a.phone) != band(b.phone)
+            a.charging != b.charging || band(a.battery) != band(b.battery) || band(a.phone) != band(b.phone) ||
+            a.install != b.install
 
     private fun band(percent: Int?) = when {
         percent == null -> -1
