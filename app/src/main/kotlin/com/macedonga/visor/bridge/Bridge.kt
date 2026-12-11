@@ -63,9 +63,9 @@ class Bridge @Inject constructor(
     @Volatile
     private var glasses: GlassesPort = real
 
-    // Read when the bridge starts, so a test phone can be handed its page's key first.
+    // Read when the bridge starts, so a test phone can be handed its pages' keys first.
     @Volatile
-    private var joshKey: ByteArray? = pageKey()
+    private var joshKeys: List<ByteArray> = pageKeys()
 
     // Made once, on the first run, and kept: Josh's page learns it from the hello and holds on to it.
     private val code: BridgeCode = BridgeCode.parse(prefs.getString(CODE, null))
@@ -74,7 +74,7 @@ class Bridge @Inject constructor(
     private val reporter = Reporter()
     private val seen = LinkedHashSet(prefs.getString(SEEN, "").orEmpty().split(',').filter { it.isNotBlank() })
 
-    private val _state = MutableStateFlow(BridgeState(joshKey != null, prefs.getLong(HEARD, 0), 0))
+    private val _state = MutableStateFlow(BridgeState(joshKeys.isNotEmpty(), prefs.getLong(HEARD, 0), 0))
     val state: StateFlow<BridgeState> = _state.asStateFlow()
 
     private var job: Job? = null
@@ -105,9 +105,9 @@ class Bridge @Inject constructor(
     /** Runs for as long as [scope] does: the glasses service's. */
     fun keep(scope: CoroutineScope) {
         if (job?.isActive == true) return
-        joshKey = pageKey()
-        _state.update { it.copy(hasKey = joshKey != null) }
-        if (joshKey == null) {
+        joshKeys = pageKeys()
+        _state.update { it.copy(hasKey = joshKeys.isNotEmpty()) }
+        if (joshKeys.isEmpty()) {
             log.add("Bridge: this build carries no key for Josh's page, so the bridge stays quiet")
             return
         }
@@ -132,9 +132,11 @@ class Bridge @Inject constructor(
         val now = System.currentTimeMillis()
         // After a refusal (ntfy's daily allowance, or no network), a pause before trying again.
         if (now < quietUntil) return
-        // Until the page has answered, the hello goes every few hours (ntfy keeps a message 12 hours); then daily.
+        // Until a page has answered, the hello goes every few hours (ntfy keeps a message 12 hours); then daily. A build
+        // with a page key the last hello didn't go to says hello at once.
         val every = if (_state.value.heardAt == 0L) HELLO_WAITING_MS else HELLO_KNOWN_MS
-        if (now - prefs.getLong(HELLO_AT, 0) >= every && !hello(now)) return
+        val due = now - prefs.getLong(HELLO_AT, 0) >= every || prefs.getString(HELLO_TO, null) != helloTo()
+        if (due && !hello(now)) return
         val report = status(now)
         if (reporter.due(report, now) && allowed(report) && send(report)) {
             reporter.sent(report, now)
@@ -142,13 +144,18 @@ class Bridge @Inject constructor(
         }
     }
 
+    /** A hello to each of Josh's pages: one for every browser he uses it in. */
     private fun hello(now: Long): Boolean {
-        val key = joshKey ?: return false
-        val note = HelloNote(code.text(), Build.MODEL, BuildConfig.VERSION_NAME, now)
-        val ok = post(Hello.topic(key), Hello.make(key, bridgeJson.encodeToString(HelloNote.serializer(), note)))
-        if (ok) prefs.edit().putLong(HELLO_AT, now).apply()
+        val keys = joshKeys
+        if (keys.isEmpty()) return false
+        val note = bridgeJson.encodeToString(HelloNote.serializer(), HelloNote(code.text(), Build.MODEL, BuildConfig.VERSION_NAME, now))
+        val ok = keys.map { key -> post(Hello.topic(key), Hello.make(key, note)) }.all { it }
+        if (ok) prefs.edit().putLong(HELLO_AT, now).putString(HELLO_TO, helloTo()).apply()
         return ok
     }
+
+    /** Which pages the hellos go to, to notice a build that adds one. */
+    private fun helloTo(): String = joshKeys.joinToString(",") { Hello.topic(it) }
 
     private fun status(now: Long): Report {
         val g = glasses.now()
@@ -446,11 +453,11 @@ class Bridge @Inject constructor(
         return said
     }
 
-    /** The page's key: the build's, or on a debug build only a test page's, so a test phone never reaches Josh's page. */
-    private fun pageKey(): ByteArray? =
-        Hello.joshKey(if (BuildConfig.DEBUG) prefs.getString(TEST_KEY, null) else BuildConfig.BRIDGE_JOSH_KEY)
+    /** The pages' keys: the build's, or on a debug build only test pages', so a test phone never reaches Josh's page. */
+    private fun pageKeys(): List<ByteArray> =
+        Hello.joshKeys(if (BuildConfig.DEBUG) prefs.getString(TEST_KEY, null) else BuildConfig.BRIDGE_JOSH_KEY)
 
-    /** Debug builds: the test page this phone says hello to. */
+    /** Debug builds: the test pages this phone says hello to, comma separated. */
     internal fun useTestKey(key: String) {
         check(BuildConfig.DEBUG)
         prefs.edit().putString(TEST_KEY, key).remove(HELLO_AT).commit()
@@ -549,6 +556,7 @@ class Bridge @Inject constructor(
         const val SEEN = "seen"
         const val HEARD = "heard"
         const val HELLO_AT = "hello_at"
+        const val HELLO_TO = "hello_to"
         const val LAST_ID = "last_id"
         const val DAY = "day"
         const val DAY_COUNT = "day_count"

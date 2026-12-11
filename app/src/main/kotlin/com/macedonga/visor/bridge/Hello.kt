@@ -31,6 +31,13 @@ object Hello {
         return spki.takeIf { runCatching { publicKey(it) }.isSuccess }
     }
 
+    /**
+     * Every page key in [text], one per line (or comma): Josh's page in each browser he uses has a key of its own, and
+     * her phone says hello to each. Keys that don't read are left out, and so are repeats.
+     */
+    fun joshKeys(text: String?): List<ByteArray> =
+        text.orEmpty().split(',', '\n').mapNotNull { joshKey(it) }.distinctBy { it.toList() }
+
     /** Where hellos for the page with [joshKey] go. */
     fun topic(joshKey: ByteArray): String =
         "st" + MessageDigest.getInstance("SHA-256").digest(joshKey).take(16).joinToString("") { "%02x".format(it) } + "h"

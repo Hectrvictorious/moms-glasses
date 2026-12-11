@@ -39,14 +39,16 @@ last sent its sound level, which they do while it runs.
 1. Once, in **Settings, Pages**, set Source to **GitHub Actions**. The **Bridge page** workflow publishes `bridge/` to
    hectrvictorious.github.io/moms-glasses/ whenever a push to main changes it.
 2. Open the page, tap **Make this page's key**, and commit the key it shows as `bridge/josh-key.txt`. It is a public
-   key and safe here; every build after that carries it.
+   key and safe here; every build after that carries it. For the page in another browser too (his phone as well as his
+   PC), make a key there and add it as another line: her phone says hello to every page its build has a key for.
 3. Install that release on her phone once and allow **Install unknown apps** for Super Twila. The phone says hello
    within minutes and the page shows her glasses.
 
 The page's key is public, so the page doesn't take a phone on its word: the first hello shows as an offer, and Josh
-taps **Use this phone** once. The page's private key never leaves the browser that made it, so use one browser for the
-page. If that key is lost, make a new one, commit it and release; her phone updates itself and says hello to the new
-page.
+taps **Use this phone** once. The page's private key never leaves the browser that made it, so each browser needs its
+own key, added as above. If one is lost, make a new one, commit it and release; her phone updates itself and says hello
+to the new page. On his phone, Chrome's menu, **Add to Home screen**, puts the page there as an app called Mom's
+glasses.
 
 ## Setting up "See her screen" (one visit to her phone)
 

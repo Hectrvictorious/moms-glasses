@@ -246,8 +246,16 @@ with sync_playwright() as p:
     expect(page.locator("#key-text")).to_contain_text("STK1:", timeout=15_000)
     key = page.locator("#key-text").inner_text().strip()
     check("the page made its key", key.startswith("STK1:"))
+    # His page in a second browser (his phone as well as his PC), with a key of its own.
+    ctx2 = browser.new_context(viewport={"width": 420, "height": 900})
+    page2 = ctx2.new_page()
+    page2.on("pageerror", lambda e: errors.append(str(e)))
+    page2.goto("http://127.0.0.1:8000/index.html")
+    page2.click("#make")
+    expect(page2.locator("#key-text")).to_contain_text("STK1:", timeout=15_000)
+    key2 = page2.locator("#key-text").inner_text().strip()
 
-    tell("KEY", "--es", "key", key)
+    tell("KEY", "--es", "key", f"{key},{key2}")
     tell("RELEASES", "--es", "url", "http://10.0.2.2:8001/latest.json")
     tell("START")
 
@@ -269,6 +277,19 @@ with sync_playwright() as p:
         print(logcat()[-6000:])
         browser.close()
         sys.exit(1)
+
+    def second_page():
+        for _ in range(12):
+            nudge(page2)
+            if page2.locator("#offer").is_visible():
+                break
+            time.sleep(5)
+        expect(page2.locator("#offer")).to_be_visible(timeout=5_000)
+        page2.click("#offer button.primary")
+        expect(page2.locator("#rows")).to_contain_text("Connected", timeout=SLOW)
+
+    step("his page in a second browser gets her phone too", second_page)
+    ctx2.close()
 
     rows = page.locator("#rows").inner_text()
     check("status: wearing, hearing help on, battery, app", all(t in rows for t in ("Yes", "On, and kept on.", "80%", "Super Twila 9.0.0")), rows)

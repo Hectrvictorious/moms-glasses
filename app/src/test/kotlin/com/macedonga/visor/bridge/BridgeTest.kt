@@ -89,6 +89,20 @@ class BridgeTest {
     }
 
     @Test
+    fun readsAKeyForEachOfJoshsPages() {
+        fun text(spki: ByteArray) = "STK1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(spki)
+        val gen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        val phone = gen.generateKeyPair().public.encoded
+        val pc = gen.generateKeyPair().public.encoded
+        // As the build hands them over (commas), and as the file holds them (lines), with a repeat and a bad one.
+        val keys = Hello.joshKeys("${text(phone)},${text(pc)}\n${text(phone)}\nSTK1:AAAA")
+        assertEquals(2, keys.size)
+        assertTrue(keys[0].contentEquals(phone) && keys[1].contentEquals(pc))
+        assertTrue(Hello.topic(keys[0]) != Hello.topic(keys[1]))
+        assertTrue(Hello.joshKeys("").isEmpty() && Hello.joshKeys(null).isEmpty())
+    }
+
+    @Test
     fun codeRoundTrips() {
         val code = BridgeCode.fresh()
         val back = BridgeCode.parse(code.text())!!

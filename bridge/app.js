@@ -649,8 +649,9 @@ function render() {
 
   const list = $('results');
   list.replaceChildren();
+  // Answers to asks this page didn't make (his page in another browser) are kept, not shown.
   const asks = Object.values(state.asks)
-    .filter((a) => !HANDS.has(a.act) || a.ok === false)
+    .filter((a) => a.act !== '?' && (!HANDS.has(a.act) || a.ok === false))
     .sort((a, b) => b.t - a.t)
     .slice(0, 8);
   for (const a of asks) {
