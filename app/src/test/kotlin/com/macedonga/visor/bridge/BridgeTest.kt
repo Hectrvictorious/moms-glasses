@@ -1,0 +1,169 @@
+package com.macedonga.visor.bridge
+
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Base64
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The bridge's sealing, hello, rules and timing; the vectors are the page's own (bridge/test/vectors.json). */
+class BridgeTest {
+
+    private val dec = Base64.getUrlDecoder()
+    private val key = dec.decode("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+    private val nonce = dec.decode("oKGio6Slpqeoqaqr")
+
+    @Test
+    fun sealsAsThePageDoes() {
+        val ask = "{\"id\":\"a1\",\"t\":1765400000000,\"act\":\"check\"}"
+        val sealed = "AaChoqOkpaanqKmqq506FUln8SDeU0er8XNY-u9HmmwkoodyXKw-FrZTiRRiplR93cxKNl40vnkbwrWXaQj9cM5pyfBlnPzY"
+        assertEquals(sealed, Seal.seal(key, Seal.DOWN, ask, nonce))
+        assertEquals(ask, Seal.open(key, Seal.DOWN, sealed))
+    }
+
+    @Test
+    fun opensNothingElse() {
+        val sealed = Seal.seal(key, Seal.UP, "hello")
+        assertEquals("hello", Seal.open(key, Seal.UP, sealed))
+        // A report played back as an ask, another key, a changed byte, rubbish.
+        assertNull(Seal.open(key, Seal.DOWN, sealed))
+        assertNull(Seal.open(ByteArray(32), Seal.UP, sealed))
+        val bytes = dec.decode(sealed).also { it[20] = (it[20].toInt() xor 1).toByte() }
+        assertNull(Seal.open(key, Seal.UP, Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)))
+        assertNull(Seal.open(key, Seal.UP, "not sealed"))
+        assertNotEquals(Seal.seal(key, Seal.UP, "same"), Seal.seal(key, Seal.UP, "same"))
+    }
+
+    @Test
+    fun saysHelloAsThePageExpects() {
+        val ec = KeyFactory.getInstance("EC")
+        val page = ec.generatePrivate(PKCS8EncodedKeySpec(dec.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgxg9ZbSnXBsvplApWpvBAPYxnPQwRAtE2t-GOKJB1IHyhRANCAARo9xICDhyEYZSmr7OOTGEnCJEEtdCbA8ghuNfDX8FW6p8aLpbA1CoYUn3A5L0zrRiEGsWUGqt56NQo3RcJo73s")))
+        val pageSpki = dec.decode("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaPcSAg4chGGUpq-zjkxhJwiRBLXQmwPIIbjXw1_BVuqfGi6WwNQqGFJ9wOS9M60YhBrFlBqreejUKN0XCaO97A")
+        val phone = ec.generatePrivate(PKCS8EncodedKeySpec(dec.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQghVsyOtOCu03BOxxXdiBQ-vqRLOL7oGGoJqkDYEj-2-KhRANCAATLDrQ0ZBaYB2BOHJd9wyzCefyuM6QtfpZUC-nAH37j5bE_NTc6ySk_3F7DotoF1PFB0QMiWCwJdM3vgH_cz4Fz")))
+        val phoneSpki = dec.decode("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyw60NGQWmAdgThyXfcMswnn8rjOkLX6WVAvpwB9-4-WxPzU3OskpP9xew6LaBdTxQdEDIlgsCXTN74B_3M-Bcw")
+        val note = "{\"code\":\"ST1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v\",\"phone\":\"SM-F741U\",\"app\":\"1.1.0\",\"t\":1765400000000}"
+        val hello = "H1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyw60NGQWmAdgThyXfcMswnn8rjOkLX6WVAvpwB9-4-WxPzU3OskpP9xew6LaBdTxQdEDIlgsCXTN74B_3M-Bcw.AaChoqOkpaanqKmqqx32Ia7tjadyCFD8VSrxHXn6Lq5mOmOulJexsPmLfn5Zve1EB_SFsXHRBXz-A6WA8PonVKg-odjfde1aF9B0qovA5SQBNTcqCpLF460VhNcYkIriLfiHLvPFWmB-aaq7lenTMkYzIb9pHbxOUArzeb0roQ14fPN0GqoaFWYO3Ioxq33DNqgiETUvLAMBY0s2DjB6"
+        assertEquals(hello, Hello.makeWith(pageSpki, note, phone, phoneSpki, nonce))
+        assertEquals(note, Hello.open(page, hello))
+        // A fresh throwaway key each time, and the page still opens it.
+        assertEquals(note, Hello.open(page, Hello.make(pageSpki, note)))
+        assertTrue(Hello.topic(pageSpki).matches(Regex("st[0-9a-f]{32}h")))
+    }
+
+    @Test
+    fun readsThePageKeyOrNothing() {
+        val spki = dec.decode("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaPcSAg4chGGUpq-zjkxhJwiRBLXQmwPIIbjXw1_BVuqfGi6WwNQqGFJ9wOS9M60YhBrFlBqreejUKN0XCaO97A")
+        val text = "STK1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(spki)
+        assertTrue(Hello.joshKey(text)!!.contentEquals(spki))
+        assertNull(Hello.joshKey(""))
+        assertNull(Hello.joshKey(null))
+        assertNull(Hello.joshKey("STK1:AAAA"))
+        val rsa = KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair().public.encoded
+        assertNull(Hello.joshKey("STK1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(rsa)))
+        val other = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        assertNull(Hello.open(other.private, Hello.make(spki, "for the page only")))
+    }
+
+    @Test
+    fun codeRoundTrips() {
+        val code = BridgeCode.fresh()
+        val back = BridgeCode.parse(code.text())!!
+        assertTrue(back.key.contentEquals(code.key))
+        assertEquals(code.up, back.up)
+        assertEquals(code.down, back.down)
+        assertTrue(code.up.matches(Regex("st[0-9a-f]{32}u")))
+        val fixed = BridgeCode.parse("ST1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v")!!
+        assertEquals("st000102030405060708090a0b0c0d0e0fu", fixed.up)
+        assertNull(BridgeCode.parse("ST1:AAEC"))
+        assertNull(BridgeCode.parse("nope"))
+        assertNull(BridgeCode.parse(null))
+    }
+
+    @Test
+    fun judgesAsks() {
+        val now = 10_000_000L
+        fun ask(act: String = Acts.CHECK, t: Long = now, id: String = "x") = Ask(id, t, act)
+        assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.UNKNOWN, BridgeRules.judge(ask(act = "wipe"), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.SEEN, BridgeRules.judge(ask(), now, setOf("x")))
+        assertEquals(BridgeRules.Verdict.STALE, BridgeRules.judge(ask(t = now - BridgeRules.MAX_AGE_MS - 1), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(t = now - BridgeRules.MAX_AGE_MS + 1_000), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.AHEAD, BridgeRules.judge(ask(t = now + BridgeRules.MAX_AHEAD_MS + 1), now, emptySet()))
+    }
+
+    @Test
+    fun sharesTheGlassesNotHer() {
+        val lines = listOf(
+            "10:00:00.000  Keep it on: starting conversation focus",
+            "10:00:01.000  Assistant: question \"what is the weather\"",
+            "10:00:02.000  Phone: calling Josh at 207-555-0100",
+            "10:00:03.000  Link: connected [READY]",
+            "10:00:04.000  Charging: true (40%)",
+            "10:00:05.000  Message from service 15, type 2, 40 bytes",
+            "10:00:06.000  Hearing: focus on",
+            "10:00:07.000  Media: imported 3 photos",
+            "10:00:08.000  Bridge: Josh asked to check on the glasses",
+        )
+        assertEquals(
+            listOf(lines[0], lines[3], lines[4], lines[6], lines[8]),
+            BridgeRules.shared(lines),
+        )
+    }
+
+    @Test
+    fun splitsTheLogSmallEnoughForNtfy() {
+        val lines = (1..300).map { "10:00:00.000  Keep it on: line $it, " + "x".repeat(60) }
+        val parts = BridgeRules.parts(lines)
+        assertEquals(lines, parts.flatten())
+        val report = Report(kind = Report.LOG, t = 1, ask = "a", lines = parts.maxBy { it.sumOf(String::length) }, part = 1, parts = parts.size)
+        val sealed = Seal.seal(key, Seal.UP, bridgeJson.encodeToString(Report.serializer(), report))
+        assertTrue("sealed part is ${sealed.length} bytes", sealed.length < 4_096)
+        assertEquals(listOf(listOf("x".repeat(2_400))), BridgeRules.parts(listOf("x".repeat(5_000))))
+    }
+
+    @Test
+    fun reportsChangesOnceSettledTroubleAtOnceAndAHeartbeat() {
+        val r = Reporter()
+        var t = 1_000_000L
+        fun status(focus: String = "on", keep: String = "on", battery: Int = 80) =
+            Report(kind = Report.STATUS, t = t, link = "connected", worn = true, focus = focus, keep = keep, battery = battery)
+        fun due(report: Report) = r.due(report, t).also { if (it) r.sent(report, t) }
+
+        assertTrue("the first goes at once", due(status()))
+        t += 5_000
+        assertTrue("nothing new", !due(status()))
+        // A pause that clears within the settle time is never sent.
+        t += Reporter.GAP_MS + 1_000
+        assertTrue(!due(status(focus = "paused", keep = "after_unused")))
+        t += 10_000
+        assertTrue(!due(status()))
+        // A change that holds goes once settled.
+        t += 1_000
+        assertTrue(!due(status(focus = "off", keep = "no_link")))
+        t += Reporter.SETTLE_MS
+        assertTrue(due(status(focus = "off", keep = "no_link")))
+        // Trouble goes at once, but no more than one a minute.
+        t += 1_000
+        assertTrue(!due(status(focus = "off", keep = "refused")))
+        t += Reporter.TROUBLE_GAP_MS
+        assertTrue(due(status(focus = "off", keep = "refused")))
+        t += 1_000
+        assertTrue(!due(status(focus = "off", keep = "retrying")))
+        // Battery: within a band nothing, across one a report.
+        t += Reporter.GAP_MS
+        assertTrue(!due(status(focus = "off", keep = "refused", battery = 79)))
+        t += Reporter.SETTLE_MS
+        assertTrue(!due(status(focus = "off", keep = "refused", battery = 50)))
+        assertTrue(!due(status(focus = "off", keep = "refused", battery = 19)))
+        t += Reporter.SETTLE_MS
+        assertTrue(due(status(focus = "off", keep = "refused", battery = 19)))
+        // Quiet for an hour: a heartbeat.
+        t += Reporter.HEARTBEAT_MS
+        assertTrue(due(status(focus = "off", keep = "refused", battery = 19)))
+    }
+}

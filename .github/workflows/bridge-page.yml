@@ -1,0 +1,44 @@
+# Publishes Josh's bridge page (bridge/) to GitHub Pages when it changes on main.
+# Needs Pages turned on once: Settings, Pages, Source "GitHub Actions".
+name: Bridge page
+
+on:
+  push:
+    branches: [main]
+    paths: ["bridge/**", ".github/workflows/bridge-page.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test the page's sealing against the phone's
+        run: node --test bridge/test/crypto.test.mjs
+
+      - name: Only the page's own files
+        run: |
+          mkdir site
+          cp bridge/index.html bridge/app.js bridge/crypto.js bridge/style.css bridge/manifest.json site/
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,9 @@
+{
+  "name": "Super Twila · Bridge",
+  "short_name": "Mom's glasses",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#151514",
+  "theme_color": "#b3261e"
+}

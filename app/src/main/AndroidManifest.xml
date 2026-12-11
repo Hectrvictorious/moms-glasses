@@ -6,6 +6,9 @@
     <!-- INTERNET: the Meta login during setup, the glasses' socket on Wi-Fi Direct, and the model, which may be a
          plain-HTTP server on the local network (hence cleartext allowed). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Super Twila installs its own updates, with no tap on Mom's phone (SelfInstall). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
@@ -226,6 +229,11 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Android's answer to an update Super Twila installs itself. -->
+        <receiver
+            android:name=".update.InstallResult"
+            android:exported="false" />
 
         <!-- Bound by the system when the associated glasses appear, and starts the connection from the background. -->
         <service

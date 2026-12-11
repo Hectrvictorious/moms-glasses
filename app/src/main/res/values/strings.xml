@@ -1227,5 +1227,16 @@
     <string name="keep_battery" translatable="false">Runs in the background</string>
     <string name="keep_battery_ok" translatable="false">Allowed</string>
     <string name="keep_battery_ask" translatable="false">Tap to allow</string>
+    <string name="bridge_section" translatable="false">Help from Josh</string>
+    <string name="bridge_page" translatable="false">Josh\'s page</string>
+    <string name="bridge_connected" translatable="false">Connected</string>
+    <string name="bridge_waiting" translatable="false">Waiting for Josh\'s page</string>
+    <string name="bridge_no_key" translatable="false">Not in this build</string>
+    <string name="bridge_sent" translatable="false">Last report at %1$s</string>
+    <string name="bridge_installs" translatable="false">Updates install themselves</string>
+    <string name="bridge_installs_yes" translatable="false">Yes</string>
+    <string name="bridge_installs_ask" translatable="false">Tap to allow</string>
+    <string name="bridge_installs_why" translatable="false">Lets Josh send updates with no one touching the phone.</string>
+    <string name="bridge_update_tap" translatable="false">Tap to finish the Super Twila update</string>
     <string name="keep_battery_why" translatable="false">So the phone\'s battery saver never stops it.</string>
 </resources>
