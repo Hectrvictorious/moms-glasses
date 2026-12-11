@@ -367,6 +367,9 @@ with sync_playwright() as p:
         page.locator("#shot").click(position={"x": box["width"] * fx, "y": box["height"] * fy})
         wait_top("com.android.settings")
         expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=SLOW)
+        # The picture of Settings once it has finished opening, not one from the way there.
+        settled()
+        expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=5_000)
         seen["settings"] = picture()
 
     step("her screen: a tap on the picture taps her screen", tap_through)

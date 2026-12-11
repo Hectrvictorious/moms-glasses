@@ -419,6 +419,7 @@ class Bridge @Inject constructor(
             done(ask, false, "Her screen changed before that arrived, so it wasn't done. Try again on the new picture.")
             return
         }
+        if (BuildConfig.DEBUG && frame != null) log.add("Test phone: her screen still looks like picture $frame there, so it goes")
         val extras = Bundle()
         val method = when (ask.act) {
             Acts.SCREEN_TAP -> {
