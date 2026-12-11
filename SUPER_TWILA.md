@@ -14,6 +14,8 @@ Visor does still works. Thank you, Marco.
 | A **Keep it on** switch, on by default, with a line saying what it is doing, and a **Runs in the background** row that asks Android to leave the app alone. | `features/ConversationFocusScreen.kt` |
 | The ongoing notification says **Focus on** while it runs. | `connection/GlassesService.kt` |
 | Connects again after the phone **restarts**, not only after an update. | `connection/AfterUpdate.kt`, the manifest |
+| **Help from Josh.** The phone tells Josh's page how the glasses are doing (link, worn, focus, voice boost, both batteries, app version, and the Keep it on, link and bridge lines of the event log), never what she says, hears or asks. From the page Josh can check, turn focus on, move the voice boost, reconnect, fetch the log and update the app. Always on, with nothing for her to set up: the phone says hello to the page by itself. Sealed end to end (AES-256-GCM) through ntfy.sh, which takes 250 messages a day from one address for free; the phone sends at most 200 reports a day. | `bridge/` in the app, the page in `bridge/` at the top of the repo, `ConversationFocusScreen.kt` |
+| **Updates install themselves** while the glasses are off, once Super Twila may install unknown apps (Android 12 and later). Each download is checked against its `.apk.sha256`. | `update/SelfInstall.kt`, `update/Updates.kt` |
 | Named **Super Twila**, with a red icon and its own install ID (`com.hectrvictorious.momsglasses`), so it can sit beside Visor. Updates come from this repository's releases. No ask for a GitHub star. | `strings.xml`, `app/build.gradle.kts`, `update/` |
 
 Two small additions in `core/assistant/Hearing.kt` feed it: when the phone last asked to stop focus, and when the glasses
@@ -26,7 +28,20 @@ last sent its sound level, which they do while it runs.
    `VISOR_META_HW_TOKEN`, `VISOR_META_AR_TOKEN`, `VISOR_META_FRL_TOKEN` (Visor's README, Build from source, says where
    they come from). Keep a copy of the keystore and its password somewhere safe: every update has to be signed with it.
 2. Push a tag such as `v1.0.0`. The **Release** workflow builds `super-twila-1.0.0.apk` and publishes it.
-3. The app checks for a newer release twice a day and offers it in a notification.
+3. The app looks for a newer release every hour and installs it while the glasses are off. Without the install
+   permission it offers it in a notification instead, twice a day.
+
+## Josh's page
+
+1. Once, in **Settings, Pages**, set Source to **GitHub Actions**. The **Bridge page** workflow publishes `bridge/` to
+   hectrvictorious.github.io/moms-glasses/ whenever a push to main changes it.
+2. Open the page, tap **Make this page's key**, and commit the key it shows as `bridge/josh-key.txt`. It is a public
+   key and safe here; every build after that carries it.
+3. Install that release on her phone once and allow **Install unknown apps** for Super Twila. The phone says hello
+   within minutes and the page shows her glasses.
+
+The page's private key never leaves the browser that made it, so use one browser for the page. If that key is lost,
+make a new one, commit it and release; her phone updates itself and says hello to the new page.
 
 ## Keeping up with Visor
 

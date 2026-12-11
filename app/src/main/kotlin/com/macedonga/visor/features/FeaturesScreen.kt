@@ -1,5 +1,7 @@
 package com.macedonga.visor.features
 
+import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.update.SelfInstall
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -75,6 +77,8 @@ class FeaturesModel @Inject constructor(
     val settings: GlassesSettings,
     val hearing: Hearing,
     val keeper: FocusKeeper,
+    val bridge: Bridge,
+    val installer: SelfInstall,
 ) : ViewModel()
 
 /** [topic]'s hidden features as rows; a long press opens the switches Visor writes. */

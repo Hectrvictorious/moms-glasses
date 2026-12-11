@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://ntfy.sh; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>Super Twila · Bridge</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.json">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Mom's glasses</h1>
+    <p id="heard" class="quiet">Loading…</p>
+  </header>
+
+  <section id="setup" hidden>
+    <h2>Set up this page</h2>
+    <p>This page makes a key of its own. Its private half never leaves this browser. Super Twila carries the public half,
+      so her phone can find this page and seal messages only this page can open.</p>
+    <button id="make" class="primary">Make this page's key</button>
+  </section>
+
+  <section id="key" hidden>
+    <h2>This page's key</h2>
+    <p id="key-note" class="quiet"></p>
+    <code id="key-text"></code>
+    <button id="copy">Copy</button>
+  </section>
+
+  <section id="waiting" hidden>
+    <h2>Waiting for her phone</h2>
+    <p>Her phone says hello within a few hours of getting a Super Twila that carries this page's key, and every few hours
+      until this page answers. Leave this page open, or come back to it; nothing else needs doing.</p>
+  </section>
+
+  <section id="status" hidden>
+    <dl id="rows"></dl>
+    <div class="actions">
+      <button data-act="check">Check now</button>
+      <button data-act="focus_on">Turn hearing help on</button>
+      <button data-act="boost_down">Voice boost −</button>
+      <button data-act="boost_up">Voice boost +</button>
+      <button data-act="reconnect">Reconnect the glasses</button>
+      <button data-act="send_log">Get her log</button>
+      <button data-act="update">Install the latest update</button>
+    </div>
+    <h2>What happened</h2>
+    <ul id="results" class="quiet"></ul>
+    <h2>Glasses log</h2>
+    <pre id="lines"></pre>
+  </section>
+
+  <footer class="quiet">
+    Sealed end to end through ntfy.sh. It carries the glasses' link, power and hearing help, never what she says, hears or
+    asks. <button id="key-show" class="link">This page's key</button>
+  </footer>
+</main>
+</body>
+</html>

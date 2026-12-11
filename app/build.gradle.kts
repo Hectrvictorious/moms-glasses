@@ -16,6 +16,11 @@ android {
         versionCode = providers.environmentVariable("VISOR_VERSION_CODE").orNull?.toInt() ?: 1
         versionName = providers.environmentVariable("VISOR_VERSION_NAME").orNull ?: "0.1"
         buildConfigField("boolean", "TAGGED", providers.environmentVariable("VISOR_VERSION_NAME").isPresent.toString())
+        // The public key of Josh's bridge page, from bridge/josh-key.txt. Without it the bridge stays quiet.
+        val joshKey = providers.fileContents(rootProject.layout.projectDirectory.file("bridge/josh-key.txt")).asText
+            .map { it.trim() }.orElse("").get()
+        require(joshKey.matches(Regex("(STK1:[A-Za-z0-9_-]+)?"))) { "bridge/josh-key.txt holds something other than a page key" }
+        buildConfigField("String", "BRIDGE_JOSH_KEY", "\"$joshKey\"")
     }
 
     // The release key comes from the environment: the CI's secrets, or a shell that exports the same names.

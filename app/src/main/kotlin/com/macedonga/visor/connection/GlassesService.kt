@@ -37,6 +37,7 @@ import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.transport.LeKeeper
 import com.macedonga.visor.display.CaptionTranscripts
+import com.macedonga.visor.bridge.Bridge
 import com.macedonga.visor.features.FocusKeeper
 import com.macedonga.visor.gallery.ImportChoice
 import com.macedonga.visor.gallery.importOnItsOwn
@@ -138,6 +139,10 @@ class GlassesService : Service() {
     @Inject
     lateinit var focusKeeper: FocusKeeper
 
+    // The bridge to Josh's page: always on, for as long as the service runs.
+    @Inject
+    lateinit var bridge: Bridge
+
     @Inject
     lateinit var hearing: Hearing
 
@@ -190,6 +195,7 @@ class GlassesService : Service() {
             keepMuseWithWakeWord(scope, glassesSettings, log)
             keepLandscape(scope, connection, glassesSettings, glassesConfig, log)
             focusKeeper.keep(scope)
+            bridge.keep(scope)
             media.steadiedOnGlasses = steadiedOnGlasses(glassesSettings)
             media.steadyOnPhone = { steady.on.value }
             notifications = scope.launch {

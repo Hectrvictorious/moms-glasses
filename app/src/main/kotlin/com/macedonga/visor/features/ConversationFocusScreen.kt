@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +38,7 @@ import com.macedonga.visor.settings.row
 import com.macedonga.visor.settings.specOf
 import com.macedonga.visor.settings.words
 import com.macedonga.visor.ui.VisorIcons
+import java.util.Date
 import kotlin.math.roundToInt
 
 /** Conversation focus: start and stop, sound, Meta's lock and the touchpad shortcut. */
@@ -60,6 +62,7 @@ fun ConversationFocusScreen(model: FeaturesModel = hiltViewModel()) {
             FocusNow(hearing, standing, busy = state.busy, model)
         }
         item(key = "keep") { KeepItOn(model) }
+        item(key = "bridge") { HelpFromJosh(model) }
         if (allowed) item(key = "sound") {
             val host = LocalHost.current
             val locked = !host.ready
@@ -200,6 +203,53 @@ private fun KeepItOn(model: FeaturesModel) {
             },
         )
     }
+}
+
+/** The bridge to Josh's page: nothing to switch, only whether it is there and whether updates can install themselves. */
+@Composable
+private fun HelpFromJosh(model: FeaturesModel) {
+    val bridge by model.bridge.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var installs by remember { mutableStateOf(model.installer.allowed()) }
+    // Checked again on the way back from Android's own page.
+    LifecycleResumeEffect(Unit) {
+        installs = model.installer.allowed()
+        onPauseOrDispose { }
+    }
+    Column {
+        SectionLabel(stringResource(R.string.bridge_section))
+        Rows(
+            row {
+                ValueRow(
+                    stringResource(R.string.bridge_page),
+                    stringResource(
+                        when {
+                            !bridge.hasKey -> R.string.bridge_no_key
+                            bridge.heardAt > 0 -> R.string.bridge_connected
+                            else -> R.string.bridge_waiting
+                        },
+                    ),
+                    onClick = null,
+                    sub = bridge.sentAt.takeIf { it > 0 }?.let {
+                        stringResource(R.string.bridge_sent, DateFormat.getTimeFormat(context).format(Date(it)))
+                    },
+                )
+            },
+            row {
+                ValueRow(
+                    stringResource(R.string.bridge_installs),
+                    stringResource(if (installs) R.string.bridge_installs_yes else R.string.bridge_installs_ask),
+                    onClick = if (installs) null else ({ askToInstall(context) }),
+                    sub = if (installs) null else stringResource(R.string.bridge_installs_why),
+                )
+            },
+        )
+    }
+}
+
+/** Android's "Install unknown apps" switch for this app. */
+private fun askToInstall(context: Context) {
+    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
 }
 
 private fun keepWords(note: KeepNote): Int = when (note) {

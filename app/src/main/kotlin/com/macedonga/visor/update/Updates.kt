@@ -25,12 +25,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** A release on GitHub, and where its APK downloads from. */
-data class Release(val version: String, val url: String)
+/** A release on GitHub, where its APK downloads from, and its published SHA-256 when there is one. */
+data class Release(val version: String, val url: String, val sum: String? = null)
 
 /** Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. */
 @Singleton
-class Updates @Inject constructor(@ApplicationContext private val context: Context) {
+class Updates @Inject constructor(@ApplicationContext private val context: Context, private val installer: SelfInstall) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
@@ -58,15 +58,22 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         if (on) scope.launch { check() } else _newer.value = null
     }
 
+    /** Asks GitHub now, for the bridge: the newer release, or null when this build is the latest or GitHub is out of reach. */
+    fun checkNow(): Release? {
+        check()
+        return _newer.value
+    }
+
     private fun check() {
         if (!BuildConfig.TAGGED) return
         // Offline or rate limited: the next tick tries again.
         val latest = runCatching { latest() }.getOrNull() ?: return
         prefs.edit().putLong(KEY_CHECKED, System.currentTimeMillis())
-            .putString(KEY_VERSION, latest.version).putString(KEY_URL, latest.url).apply()
+            .putString(KEY_VERSION, latest.version).putString(KEY_URL, latest.url).putString(KEY_SUM, latest.sum).apply()
         val newer = latest.takeIf { newerThan(it.version, BuildConfig.VERSION_NAME) }
         _newer.value = newer
-        if (newer != null && prefs.getString(KEY_TOLD, null) != newer.version) {
+        // A phone that installs its own updates gets no notice: the bridge installs it while the glasses are off.
+        if (newer != null && !installer.allowed() && prefs.getString(KEY_TOLD, null) != newer.version) {
             notifyRelease(newer)
             prefs.edit().putString(KEY_TOLD, newer.version).apply()
         }
@@ -74,7 +81,7 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
 
     private fun saved(): Release? {
         val version = prefs.getString(KEY_VERSION, null) ?: return null
-        return Release(version, prefs.getString(KEY_URL, null) ?: return null)
+        return Release(version, prefs.getString(KEY_URL, null) ?: return null, prefs.getString(KEY_SUM, null))
     }
 
     private fun latest(): Release? {
@@ -87,8 +94,14 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             if (http.responseCode != 200) return null
             val json = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
             val assets = json.optJSONArray("assets")
-            val apk = assets?.let { a -> (0 until a.length()).map(a::getJSONObject).firstOrNull { it.optString("name").endsWith(".apk") } }
-            return Release(json.getString("tag_name").removePrefix("v"), apk?.optString("browser_download_url") ?: json.getString("html_url"))
+            val all = assets?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
+            val apk = all.firstOrNull { it.optString("name").endsWith(".apk") }
+            val sum = all.firstOrNull { it.optString("name").endsWith(".apk.sha256") }
+            return Release(
+                json.getString("tag_name").removePrefix("v"),
+                apk?.optString("browser_download_url") ?: json.getString("html_url"),
+                sum?.optString("browser_download_url"),
+            )
         } finally {
             http.disconnect()
         }
@@ -121,6 +134,7 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val KEY_CHECKED = "checked"
         const val KEY_VERSION = "version"
         const val KEY_URL = "url"
+        const val KEY_SUM = "sum"
         const val KEY_TOLD = "told"
     }
 }
