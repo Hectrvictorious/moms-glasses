@@ -1,5 +1,6 @@
-# Builds Super Twila's signed release APK for a version tag (v1.2.3) and publishes it as a GitHub release.
-# The app checks this repository's latest release twice a day and offers it on the phone.
+# Builds Super Twila's signed release APK for a version tag (v1.2.3) and publishes it as a GitHub release, with the
+# screen helper (helper/) beside it, signed with the same key. The app checks this repository's latest release twice a
+# day, installs its own APK while the glasses are off, and keeps the screen helper up to date once it has installed it.
 # Run it by hand for a draft release of the branch it runs on.
 #
 # Secrets: VISOR_KEYSTORE_BASE64 (the PKCS12 keystore, base64), VISOR_KEYSTORE_PASSWORD, VISOR_KEY_ALIAS,
@@ -92,7 +93,7 @@ jobs:
           done
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/visor-release.p12"
 
-      - name: Build the release APK
+      - name: Build the release APKs
         env:
           VISOR_KEYSTORE: ${{ runner.temp }}/visor-release.p12
           VISOR_KEYSTORE_PASSWORD: ${{ secrets.VISOR_KEYSTORE_PASSWORD }}
@@ -102,22 +103,31 @@ jobs:
           VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
-        run: ./gradlew :app:assembleRelease
+        run: ./gradlew :app:assembleRelease :helper:assembleRelease
 
-      - name: Check the signature and name the APK
+      - name: Check the signatures and name the APKs
         env:
           NAME: ${{ steps.version.outputs.name }}
         run: |
           apk=app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep "certificate SHA-256"
+          helper=helper/build/outputs/apk/release/helper-release.apk
+          signer() { "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$1" | grep "certificate SHA-256"; }
+          signer "$apk"
+          # The two talk only when signed alike (the screen permission is signature-level).
+          if [ "$(signer "$apk")" != "$(signer "$helper")" ]; then
+            echo "error: the screen helper is not signed with Super Twila's key" >&2
+            exit 1
+          fi
           mkdir -p dist
           cp "$apk" "dist/super-twila-$NAME.apk"
-          (cd dist && sha256sum "super-twila-$NAME.apk" > "super-twila-$NAME.apk.sha256")
+          cp "$helper" "dist/screen-helper-$NAME.apk"
+          (cd dist && sha256sum "super-twila-$NAME.apk" > "super-twila-$NAME.apk.sha256" \
+            && sha256sum "screen-helper-$NAME.apk" > "screen-helper-$NAME.apk.sha256")
 
       # Ties the APK to this workflow and commit: gh attestation verify super-twila-1.2.3.apk -R Hectrvictorious/moms-glasses
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/super-twila-*.apk
+          subject-path: dist/*.apk
 
       - name: Publish the release
         env:
@@ -129,7 +139,8 @@ jobs:
           flags=(--title "Super Twila $NAME" --generate-notes)
           if [ "$DRAFT" = "true" ]; then flags+=(--draft --target "$GITHUB_SHA"); fi
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "v$NAME" "dist/super-twila-$NAME.apk" "dist/super-twila-$NAME.apk.sha256" "${flags[@]}"
+          gh release create "v$NAME" "dist/super-twila-$NAME.apk" "dist/super-twila-$NAME.apk.sha256" \
+            "dist/screen-helper-$NAME.apk" "dist/screen-helper-$NAME.apk.sha256" "${flags[@]}"
 
       - name: Remove the release key
         if: always()

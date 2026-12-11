@@ -3,11 +3,13 @@ package com.macedonga.visor.bridge
 import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.update.SelfInstall
 import com.macedonga.visor.update.Updates
+import com.macedonga.visor.update.newerThan
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -53,6 +55,7 @@ class Bridge @Inject constructor(
     private val log: EventLog,
     private val updates: Updates,
     private val installer: SelfInstall,
+    private val screenHelper: ScreenHelperClient,
 ) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
@@ -82,6 +85,20 @@ class Bridge @Inject constructor(
     // Asks run one at a time, off the stream's thread: an install takes minutes.
     private val asks = Channel<String>(capacity = 16)
 
+    // The bridge's own coroutines, for a look at her screen to run beside the asks.
+    @Volatile
+    private var bridgeScope: CoroutineScope? = null
+
+    private val visit = ScreenVisit(
+        context,
+        screenHelper,
+        log,
+        roomForPicture = { totalToday() < FRAMES_UNTIL },
+        upload = ::uploadFrame,
+        note = { key, words -> send(Report(kind = Report.SCREEN_NOTE, t = System.currentTimeMillis(), ask = key, words = words)) },
+        ended = { key, words -> send(Report(kind = Report.SCREEN_END, t = System.currentTimeMillis(), ask = key, words = words)) },
+    )
+
     /** Runs for as long as [scope] does: the glasses service's. */
     fun keep(scope: CoroutineScope) {
         if (job?.isActive == true) return
@@ -92,6 +109,7 @@ class Bridge @Inject constructor(
             return
         }
         job = scope.launch(Dispatchers.IO) {
+            bridgeScope = this
             launch { listen() }
             launch { for (sealed in asks) take(sealed) }
             var tick = 0L
@@ -106,7 +124,7 @@ class Bridge @Inject constructor(
         }
     }
 
-    private fun step(tick: Long) {
+    private suspend fun step(tick: Long) {
         if (tick % UPDATE_EVERY_TICKS == 0L) installWhileOff()
         val now = System.currentTimeMillis()
         // After a refusal (ntfy's daily allowance, or no network), a pause before trying again.
@@ -158,26 +176,64 @@ class Bridge @Inject constructor(
     /** ntfy.sh takes 250 messages a day from one address: ordinary reports stop at [Reporter.DAILY], trouble later. */
     private fun allowed(report: Report): Boolean {
         val count = sentToday()
+        if (totalToday() >= TOTAL_MAX) return false
         return count < Reporter.DAILY || (report.keep in Reporter.TROUBLE && count < Reporter.DAILY_MAX)
     }
 
-    private fun sentToday(): Int =
-        if (prefs.getString(DAY, null) == LocalDate.now().toString()) prefs.getInt(DAY_COUNT, 0) else 0
-
-    private fun counted() {
-        prefs.edit().putString(DAY, LocalDate.now().toString()).putInt(DAY_COUNT, sentToday() + 1).apply()
+    // Two counts a day: status reports, and everything this phone sends (pictures of her screen included).
+    @Synchronized
+    private fun rollDay() {
+        val today = LocalDate.now().toString()
+        if (prefs.getString(DAY, null) != today) prefs.edit().putString(DAY, today).putInt(DAY_COUNT, 0).putInt(DAY_TOTAL, 0).apply()
     }
+
+    @Synchronized
+    private fun sentToday(): Int {
+        rollDay()
+        return prefs.getInt(DAY_COUNT, 0)
+    }
+
+    @Synchronized
+    private fun totalToday(): Int {
+        rollDay()
+        return prefs.getInt(DAY_TOTAL, 0)
+    }
+
+    @Synchronized
+    private fun counted() {
+        rollDay()
+        prefs.edit().putInt(DAY_COUNT, prefs.getInt(DAY_COUNT, 0) + 1).apply()
+    }
+
+    @Synchronized
+    private fun countedAll() {
+        rollDay()
+        prefs.edit().putInt(DAY_TOTAL, prefs.getInt(DAY_TOTAL, 0) + 1).apply()
+    }
+
+    /** One picture of her screen, sealed with its note in front, up to ntfy as a file. */
+    private fun uploadFrame(note: FrameNote, jpeg: ByteArray): Boolean =
+        post(code.up, Seal.sealBytes(code.key, Seal.FRAME, framePlain(note, jpeg)), file = "f${note.n}.bin")
 
     private fun done(ask: Ask, ok: Boolean, words: String) {
         send(Report(kind = Report.DONE, t = System.currentTimeMillis(), ask = ask.id, ok = ok, words = words))
     }
 
-    /** A new release goes on by itself when it can't cut into her hearing help: the glasses off or away. */
-    private fun installWhileOff() {
+    /**
+     * A new release goes on by itself when it can't cut into her hearing help: the glasses off or away. The screen
+     * helper follows the releases too, once Super Twila has installed it, but never during a look at her screen.
+     */
+    private suspend fun installWhileOff() {
         if (!installer.allowed()) return
-        val newer = updates.checkNow() ?: return
-        if (glasses.now().wearing) return
-        installer.install(newer)
+        val newer = updates.checkNow()
+        if (newer != null) {
+            if (!glasses.now().wearing) installer.install(newer)
+            return
+        }
+        if (visit.active || !screenHelper.installed() || !screenHelper.ours()) return
+        val latest = updates.latestNow() ?: return
+        val have = screenHelper.version() ?: return
+        if (latest.helper != null && newerThan(latest.version, have)) installer.installHelper(latest)
     }
 
     // --- asks ------------------------------------------------------------------------------------------------------
@@ -237,7 +293,8 @@ class Bridge @Inject constructor(
         remember(ask.id)
         prefs.edit().putLong(HEARD, now).apply()
         _state.update { it.copy(heardAt = now) }
-        log.add("Bridge: Josh asked to ${words(ask.act)}")
+        // His page saying it is still open on her screen, once a minute, is not worth a line.
+        if (ask.act != Acts.SCREEN_STILL) log.add("Bridge: Josh asked to ${words(ask.act)}")
         try {
             run(ask)
         } catch (e: Exception) {
@@ -296,19 +353,88 @@ class Bridge @Inject constructor(
                 } else if (!installer.allowed()) {
                     done(ask, false, "Her phone doesn't allow Super Twila to install updates yet (Install unknown apps).")
                 } else {
-                    // Said first: the install ends the app, and her hearing help with it, for about a minute.
-                    tell(g, Spoken.UPDATE)
-                    val (ok, words) = installer.install(newer)
-                    done(ask, ok, words)
+                    // Answered and said once the download checks out, before the install ends the app (and her hearing
+                    // help with it, for about a minute).
+                    var answered = false
+                    val (ok, words) = installer.install(newer) {
+                        done(ask, true, "Installing ${newer.version}. Her app restarts and reconnects to the glasses in about a minute.")
+                        answered = true
+                        if (tell(g, Spoken.UPDATE)) delay(SPEECH_MS)
+                    }
+                    if (!ok || !answered) done(ask, ok, words)
                 }
             }
+            Acts.SCREEN_START -> {
+                val blocker = visit.blocker()
+                val scope = bridgeScope
+                when {
+                    blocker != null -> done(ask, false, blocker)
+                    scope == null -> done(ask, false, "Her phone's bridge is starting up. Try again in a minute.")
+                    else -> {
+                        val already = visit.active
+                        visit.start(scope, ask.id)
+                        done(ask, true, if (already) "Still looking at her screen." else "Looking at her screen. A new picture comes whenever it changes.")
+                        if (!already) tell(g, Spoken.SCREEN)
+                    }
+                }
+            }
+            Acts.SCREEN_STOP -> {
+                if (visit.active) visit.stop("Josh stopped looking.")
+                done(ask, true, "Stopped looking at her screen.")
+            }
+            Acts.SCREEN_STILL -> if (visit.active) visit.heard()
+            Acts.SCREEN_TAP, Acts.SCREEN_SWIPE, Acts.SCREEN_KEY, Acts.SCREEN_TYPE -> hands(ask)
+        }
+    }
+
+    /** A tap, swipe, key or typing on her screen. Only a failure is answered: the next picture shows the rest. */
+    private suspend fun hands(ask: Ask) {
+        if (!visit.active) {
+            done(ask, false, "You're not looking at her screen right now. Press See her screen first.")
+            return
+        }
+        // A tap or drag made on a picture lands only if her screen still looks that way.
+        val visitId = ask.visit
+        val frame = ask.frame
+        if (visitId != null && frame != null && !visit.stillShows(visitId, frame)) {
+            visit.touched()
+            done(ask, false, "Her screen changed before that arrived, so it wasn't done. Try again on the new picture.")
+            return
+        }
+        val extras = Bundle()
+        val method = when (ask.act) {
+            Acts.SCREEN_TAP -> {
+                extras.putFloat("x", ask.x?.toFloat() ?: -1f)
+                extras.putFloat("y", ask.y?.toFloat() ?: -1f)
+                extras.putBoolean("long", ask.hold == true)
+                "tap"
+            }
+            Acts.SCREEN_SWIPE -> {
+                extras.putFloat("x", ask.x?.toFloat() ?: -1f)
+                extras.putFloat("y", ask.y?.toFloat() ?: -1f)
+                extras.putFloat("x2", ask.x2?.toFloat() ?: -1f)
+                extras.putFloat("y2", ask.y2?.toFloat() ?: -1f)
+                extras.putLong("ms", SWIPE_MS)
+                "swipe"
+            }
+            Acts.SCREEN_KEY -> "global"
+            else -> "type"
+        }
+        val arg = if (ask.act == Acts.SCREEN_KEY || ask.act == Acts.SCREEN_TYPE) ask.text.orEmpty() else null
+        val answer = screenHelper.call(method, arg, extras)
+        visit.touched()
+        if (answer?.getBoolean("ok") != true) {
+            val why = answer?.getString("error")
+            done(ask, false, if (why != null) "Her screen didn't take that: $why." else "Her screen didn't take that.")
         }
     }
 
     /** A few words in her glasses, when she is wearing them, so nothing Josh does happens behind her back. */
-    private suspend fun tell(before: GlassesNow, words: String) {
-        if (!before.wearing) return
-        if (glasses.say(words)) log.add("Bridge: told her \"$words\"") else log.add("Bridge: her glasses couldn't say \"$words\"")
+    private suspend fun tell(before: GlassesNow, words: String): Boolean {
+        if (!before.wearing) return false
+        val said = glasses.say(words)
+        log.add(if (said) "Bridge: told her \"$words\"" else "Bridge: her glasses couldn't say \"$words\"")
+        return said
     }
 
     /** The page's key: the build's, or on a debug build only a test page's, so a test phone never reaches Josh's page. */
@@ -333,17 +459,27 @@ class Bridge @Inject constructor(
         prefs.edit().putString(SEEN, seen.joinToString(",")).apply()
     }
 
-    /** A refusal (ntfy's daily allowance) or no network quiets the reports for [QUIET_MS]; answers to Josh still try. */
-    private fun post(topic: String, body: String): Boolean {
+    /**
+     * One message to ntfy: text, or with [file] named, bytes sent as a file. A refusal (ntfy's daily allowance) or no
+     * network quiets the reports for [QUIET_MS]; answers to Josh still try.
+     */
+    private fun post(topic: String, body: String): Boolean = post(topic, body.toByteArray(Charsets.UTF_8), file = null)
+
+    private fun post(topic: String, body: ByteArray, file: String?): Boolean {
         val ok = try {
             val http = URL("$NTFY/$topic").openConnection() as HttpURLConnection
             try {
-                http.requestMethod = "POST"
+                http.requestMethod = if (file != null) "PUT" else "POST"
                 http.doOutput = true
                 http.connectTimeout = 20_000
-                http.readTimeout = 20_000
+                http.readTimeout = 30_000
                 http.setRequestProperty("User-Agent", "Super Twila")
-                http.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (file != null) {
+                    http.setRequestProperty("Filename", file)
+                    http.setRequestProperty("Content-Type", "application/octet-stream")
+                    http.setFixedLengthStreamingMode(body.size)
+                }
+                http.outputStream.use { it.write(body) }
                 http.responseCode in 200..299
             } finally {
                 http.disconnect()
@@ -351,7 +487,7 @@ class Bridge @Inject constructor(
         } catch (e: Exception) {
             false
         }
-        if (!ok) quietUntil = System.currentTimeMillis() + QUIET_MS
+        if (ok) countedAll() else quietUntil = System.currentTimeMillis() + QUIET_MS
         return ok
     }
 
@@ -363,6 +499,13 @@ class Bridge @Inject constructor(
         Acts.RECONNECT -> "reconnect the glasses"
         Acts.SEND_LOG -> "see the glasses' log"
         Acts.UPDATE -> "install the latest update"
+        Acts.SCREEN_START -> "look at her screen"
+        Acts.SCREEN_STOP -> "stop looking at her screen"
+        Acts.SCREEN_STILL -> "keep looking at her screen"
+        Acts.SCREEN_TAP -> "tap her screen"
+        Acts.SCREEN_SWIPE -> "scroll her screen"
+        Acts.SCREEN_KEY -> "press a button on her screen"
+        Acts.SCREEN_TYPE -> "type on her screen"
         else -> act
     }
 
@@ -388,6 +531,16 @@ class Bridge @Inject constructor(
         const val DAY = "day"
         const val DAY_COUNT = "day_count"
         const val TEST_KEY = "test_key"
+        const val DAY_TOTAL = "day_total"
+
+        // ntfy.sh takes 250 messages a day from one address. Reports stop short of it; pictures of her screen sooner,
+        // so a long look never costs the day's reports and answers.
+        const val TOTAL_MAX = 240
+        const val FRAMES_UNTIL = 210
+        const val SWIPE_MS = 350L
+
+        // Long enough for the glasses to finish a sentence before the app goes away for an update.
+        const val SPEECH_MS = 7_000L
     }
 }
 
@@ -397,4 +550,5 @@ internal object Spoken {
     const val BOOST_UP = "Josh turned up the voice boost."
     const val BOOST_DOWN = "Josh turned down the voice boost."
     const val UPDATE = "Josh is updating your glasses app. Your hearing help will be back in about a minute."
+    const val SCREEN = "Josh is looking at your phone screen, to help."
 }

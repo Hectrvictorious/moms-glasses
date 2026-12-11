@@ -1,7 +1,9 @@
 package com.macedonga.visor.features
 
 import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.bridge.ScreenHelperClient
 import com.macedonga.visor.update.SelfInstall
+import com.macedonga.visor.update.Updates
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -79,7 +81,15 @@ class FeaturesModel @Inject constructor(
     val keeper: FocusKeeper,
     val bridge: Bridge,
     val installer: SelfInstall,
-) : ViewModel()
+    val screenHelper: ScreenHelperClient,
+    val updates: Updates,
+) : ViewModel() {
+    /** The screen helper from the latest release, put on her phone by Super Twila: what came of it, in words. Blocks. */
+    suspend fun installHelper(): String {
+        val latest = updates.latestNow() ?: return "GitHub is out of reach. Try again in a minute."
+        return installer.installHelper(latest).second
+    }
+}
 
 /** [topic]'s hidden features as rows; a long press opens the switches Visor writes. */
 fun LazyListScope.featureSection(topic: Topic, open: (NavKey) -> Unit, heading: Boolean = true) {

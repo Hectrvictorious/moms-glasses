@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { b64u, aesKey, seal, open, parseCode, openHello, makeHello, makePageKeys, pageKeyText, helloTopic } from '../crypto.js';
+import { b64u, aesKey, seal, open, sealBytes, openBytes, splitFrame, parseCode, openHello, makeHello, makePageKeys, pageKeyText, helloTopic } from '../crypto.js';
 
 const v = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url)));
 const EC = { name: 'ECDH', namedCurve: 'P-256' };
@@ -13,6 +13,22 @@ test('seals as the phone does', async () => {
   assert.equal(await open(key, 'd', v.sealedDown), v.ask);
   assert.equal(await open(key, 'u', v.sealedDown), null);
   assert.equal(await open(key, 'd', 'rubbish'), null);
+});
+
+test('opens a picture of her screen as the phone seals it', async () => {
+  const key = await aesKey(b64u.decode(v.key));
+  const sealed = b64u.decode(v.sealedFrame);
+  assert.equal(b64u.encode(await sealBytes(key, 'f', b64u.decode(v.framePlain), b64u.decode(v.nonce))), v.sealedFrame);
+  const frame = splitFrame(await openBytes(key, 'f', sealed));
+  assert.deepEqual(frame.note, JSON.parse(v.frameNote));
+  assert.equal(b64u.encode(frame.jpeg), v.frameJpeg);
+  // Not a report's direction, not another key, not a changed byte.
+  assert.equal(await openBytes(key, 'u', sealed), null);
+  assert.equal(await openBytes(await aesKey(new Uint8Array(32)), 'f', sealed), null);
+  const bent = sealed.slice();
+  bent[40] ^= 1;
+  assert.equal(await openBytes(key, 'f', bent), null);
+  assert.equal(splitFrame(Uint8Array.from([0, 0, 1, 0, 1])), null);
 });
 
 test('opens the phone\'s hello, and nobody else can', async () => {

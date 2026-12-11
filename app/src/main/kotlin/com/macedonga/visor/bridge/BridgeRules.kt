@@ -8,12 +8,19 @@ object BridgeRules {
     /** Clocks differ; an ask this far ahead of the phone's is still taken. */
     const val MAX_AHEAD_MS = 2 * 60_000L
 
+    /**
+     * A key or typing meant for her screen as it was this long ago could land on something else by now. A tap is also
+     * checked against the picture it was made on ([ScreenVisit.stillShows]), which needs no clock.
+     */
+    const val MAX_HANDS_AGE_MS = 2 * 60_000L
+
     enum class Verdict { RUN, STALE, AHEAD, SEEN, UNKNOWN }
 
     fun judge(ask: Ask, now: Long, seen: Set<String>): Verdict = when {
         ask.act !in Acts.ALL -> Verdict.UNKNOWN
         ask.id in seen -> Verdict.SEEN
         now - ask.t > MAX_AGE_MS -> Verdict.STALE
+        ask.act in Acts.SCREEN_HANDS && now - ask.t > MAX_HANDS_AGE_MS -> Verdict.STALE
         ask.t - now > MAX_AHEAD_MS -> Verdict.AHEAD
         else -> Verdict.RUN
     }

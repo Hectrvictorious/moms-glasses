@@ -8,5 +8,9 @@
  "phonePkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQghVsyOtOCu03BOxxXdiBQ-vqRLOL7oGGoJqkDYEj-2-KhRANCAATLDrQ0ZBaYB2BOHJd9wyzCefyuM6QtfpZUC-nAH37j5bE_NTc6ySk_3F7DotoF1PFB0QMiWCwJdM3vgH_cz4Fz",
  "phoneSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyw60NGQWmAdgThyXfcMswnn8rjOkLX6WVAvpwB9-4-WxPzU3OskpP9xew6LaBdTxQdEDIlgsCXTN74B_3M-Bcw",
  "note": "{\"code\":\"ST1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v\",\"phone\":\"SM-F741U\",\"app\":\"1.1.0\",\"t\":1765400000000}",
- "hello": "H1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyw60NGQWmAdgThyXfcMswnn8rjOkLX6WVAvpwB9-4-WxPzU3OskpP9xew6LaBdTxQdEDIlgsCXTN74B_3M-Bcw.AaChoqOkpaanqKmqqx32Ia7tjadyCFD8VSrxHXn6Lq5mOmOulJexsPmLfn5Zve1EB_SFsXHRBXz-A6WA8PonVKg-odjfde1aF9B0qovA5SQBNTcqCpLF460VhNcYkIriLfiHLvPFWmB-aaq7lenTMkYzIb9pHbxOUArzeb0roQ14fPN0GqoaFWYO3Ioxq33DNqgiETUvLAMBY0s2DjB6"
+ "hello": "H1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyw60NGQWmAdgThyXfcMswnn8rjOkLX6WVAvpwB9-4-WxPzU3OskpP9xew6LaBdTxQdEDIlgsCXTN74B_3M-Bcw.AaChoqOkpaanqKmqqx32Ia7tjadyCFD8VSrxHXn6Lq5mOmOulJexsPmLfn5Zve1EB_SFsXHRBXz-A6WA8PonVKg-odjfde1aF9B0qovA5SQBNTcqCpLF460VhNcYkIriLfiHLvPFWmB-aaq7lenTMkYzIb9pHbxOUArzeb0roQ14fPN0GqoaFWYO3Ioxq33DNqgiETUvLAMBY0s2DjB6",
+ "frameNote": "{\"v\":\"a1\",\"n\":1,\"max\":80,\"t\":1765400000000,\"w\":2,\"h\":4,\"app\":\"com.android.settings\"}",
+ "frameJpeg": "_9j_4AAQSkZJRv_Z",
+ "framePlain": "AAAAVHsidiI6ImExIiwibiI6MSwibWF4Ijo4MCwidCI6MTc2NTQwMDAwMDAwMCwidyI6MiwiaCI6NCwiYXBwIjoiY29tLmFuZHJvaWQuc2V0dGluZ3Miff_Y_-AAEEpGSUb_2Q",
+ "sealedFrame": "AaChoqOkpaanqKmqq-YYfHk-6XSdWEfm4iVW4rBSlmg8sNojFL40HrZTiQEj6EdwyZoWYw1vrDT4OUqv2zA5fHpO8nJce2onfMUA9ZKOnuYAXYuFjpCQkHHr4L_fuX_CyqKyuwcRrcF6sYoH0sbC1HI4Y76_RILxhOUY3E_xifZ6"
 }

@@ -39,12 +39,37 @@ data class Report(
         const val STATUS = "status"
         const val LOG = "log"
         const val DONE = "done"
+
+        /**
+         * A look at her screen ended; [words] says why, [ask] names the look (the ask that started it). The pictures
+         * themselves go as files, see [FrameNote].
+         */
+        const val SCREEN_END = "screen_end"
+
+        /** During the look [ask], why no picture is coming ([words]), such as her screen being off. */
+        const val SCREEN_NOTE = "screen_note"
     }
 }
 
-/** One ask from Josh's page. Sealed with [Seal.DOWN]. */
+/**
+ * One ask from Josh's page. Sealed with [Seal.DOWN]. A tap or swipe on her screen carries where, as fractions of the
+ * screen's width and height ([x], [y], to [x2], [y2]), and the picture Josh made it on ([visit] and [frame], from its
+ * [FrameNote]); [hold] makes a tap a long press; [text] is a key or words to type.
+ */
 @Serializable
-data class Ask(val id: String, val t: Long, val act: String)
+data class Ask(
+    val id: String,
+    val t: Long,
+    val act: String,
+    val x: Double? = null,
+    val y: Double? = null,
+    val x2: Double? = null,
+    val y2: Double? = null,
+    val hold: Boolean? = null,
+    val text: String? = null,
+    val visit: String? = null,
+    val frame: Int? = null,
+)
 
 /** What the page may ask. Nothing else is done, whatever arrives. */
 object Acts {
@@ -55,7 +80,23 @@ object Acts {
     const val RECONNECT = "reconnect"
     const val SEND_LOG = "send_log"
     const val UPDATE = "update"
-    val ALL = setOf(CHECK, FOCUS_ON, BOOST_UP, BOOST_DOWN, RECONNECT, SEND_LOG, UPDATE)
+
+    // Looking at her screen, through the screen helper.
+    const val SCREEN_START = "screen_start"
+    const val SCREEN_STOP = "screen_stop"
+
+    /** Josh's page is still open on her screen: the look goes on. Answered only when it can't. */
+    const val SCREEN_STILL = "screen_still"
+    const val SCREEN_TAP = "screen_tap"
+    const val SCREEN_SWIPE = "screen_swipe"
+
+    /** back, home, recents, notifications or quick_settings, in [Ask.text]. */
+    const val SCREEN_KEY = "screen_key"
+    const val SCREEN_TYPE = "screen_type"
+
+    /** Meant for the picture Josh is looking at: done soon, or not at all. */
+    val SCREEN_HANDS = setOf(SCREEN_TAP, SCREEN_SWIPE, SCREEN_KEY, SCREEN_TYPE)
+    val ALL = setOf(CHECK, FOCUS_ON, BOOST_UP, BOOST_DOWN, RECONNECT, SEND_LOG, UPDATE, SCREEN_START, SCREEN_STOP, SCREEN_STILL) + SCREEN_HANDS
 }
 
 /** What her phone hands the page in a [Hello]. */

@@ -1238,5 +1238,16 @@
     <string name="bridge_installs_ask" translatable="false">Tap to allow</string>
     <string name="bridge_installs_why" translatable="false">Lets Josh send updates with no one touching the phone.</string>
     <string name="bridge_update_tap" translatable="false">Tap to finish the Super Twila update</string>
+    <string name="bridge_screen_channel" translatable="false">Help from Josh</string>
+    <string name="bridge_screen_looking" translatable="false">Josh is looking at your screen</string>
+    <string name="bridge_screen_looking_text" translatable="false">He is helping from his page. There is nothing you need to do.</string>
+    <string name="bridge_screen" translatable="false">Josh can see the screen</string>
+    <string name="bridge_screen_yes" translatable="false">When he asks</string>
+    <string name="bridge_screen_install" translatable="false">Tap to install</string>
+    <string name="bridge_screen_turn_on" translatable="false">Tap to turn on</string>
+    <string name="bridge_screen_why" translatable="false">The screen helper lets Josh see and tap the screen from his page. The top of the screen says when he is looking.</string>
+    <string name="bridge_screen_off_why" translatable="false">In Accessibility, open Installed apps, then Super Twila screen helper, and turn it on. If Android says it is a restricted setting, open its App info, the menu at the top right, then Allow restricted settings, and turn it on again.</string>
+    <string name="bridge_screen_installing" translatable="false">Installing the screen helper…</string>
+    <string name="bridge_helper_tap" translatable="false">Tap to finish installing the screen helper</string>
     <string name="keep_battery_why" translatable="false">So the phone\'s battery saver never stops it.</string>
 </resources>

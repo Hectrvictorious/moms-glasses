@@ -38,19 +38,27 @@ jobs:
           cache-read-only: true
 
       # Two builds of the same code: 9.0.0 goes on the phone, 9.0.1 is the "latest release" it updates itself to.
-      - name: Build the test phone's two versions
+      # The screen helper is built beside them, with the same debug key, as a release builds it with the release key.
+      - name: Build the test phone's two versions, and the screen helper
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk out/old.apk
+          cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
           VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 ./gradlew :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk out/super-twila-9.0.1.apk
 
       - name: A browser for Josh's page
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install --quiet playwright==1.65.3
+          .venv/bin/pip install --quiet playwright==1.65.3 cryptography==46.0.3
           .venv/bin/python -m playwright install --with-deps chromium
+
+      # Quick, and no phone needed: the page's sealing against the phone's, and the page with a pretend phone.
+      - name: Josh's page on its own
+        run: |
+          node --test bridge/test/crypto.test.mjs
+          .venv/bin/python bridge/test/page_test.py
 
       - name: Let the emulator use the processor's virtualization
         run: |
