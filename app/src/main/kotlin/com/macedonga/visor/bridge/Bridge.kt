@@ -82,6 +82,9 @@ class Bridge @Inject constructor(
     @Volatile
     private var quietUntil = 0L
 
+    @Volatile
+    private var reaching = true
+
     // Asks run one at a time, off the stream's thread: an install takes minutes.
     private val asks = Channel<String>(capacity = 16)
 
@@ -215,8 +218,14 @@ class Bridge @Inject constructor(
     private fun uploadFrame(note: FrameNote, jpeg: ByteArray): Boolean =
         post(code.up, Seal.sealBytes(code.key, Seal.FRAME, framePlain(note, jpeg)), file = "f${note.n}.bin")
 
-    private fun done(ask: Ask, ok: Boolean, words: String) {
-        send(Report(kind = Report.DONE, t = System.currentTimeMillis(), ask = ask.id, ok = ok, words = words))
+    /** The answer to one of Josh's asks. ntfy.sh can refuse a burst of messages for a few seconds, so it tries again. */
+    private suspend fun done(ask: Ask, ok: Boolean, words: String) {
+        val answer = Report(kind = Report.DONE, t = System.currentTimeMillis(), ask = ask.id, ok = ok, words = words)
+        for (wait in ANSWER_RETRIES_MS) {
+            if (send(answer)) return
+            delay(wait)
+        }
+        send(answer)
     }
 
     /**
@@ -466,7 +475,7 @@ class Bridge @Inject constructor(
     private fun post(topic: String, body: String): Boolean = post(topic, body.toByteArray(Charsets.UTF_8), file = null)
 
     private fun post(topic: String, body: ByteArray, file: String?): Boolean {
-        val ok = try {
+        val code = try {
             val http = URL("$NTFY/$topic").openConnection() as HttpURLConnection
             try {
                 http.requestMethod = if (file != null) "PUT" else "POST"
@@ -480,12 +489,25 @@ class Bridge @Inject constructor(
                     http.setFixedLengthStreamingMode(body.size)
                 }
                 http.outputStream.use { it.write(body) }
-                http.responseCode in 200..299
+                http.responseCode
             } finally {
                 http.disconnect()
             }
         } catch (e: Exception) {
-            false
+            0
+        }
+        val ok = code in 200..299
+        // One line when ntfy.sh stops taking messages and one when it takes them again, for Josh to read in her log.
+        if (ok != reaching) {
+            reaching = ok
+            log.add(
+                when {
+                    ok -> "Bridge: ntfy.sh takes messages again"
+                    code == 429 -> "Bridge: ntfy.sh refused a message (too many for now, 429)"
+                    code > 0 -> "Bridge: ntfy.sh refused a message ($code)"
+                    else -> "Bridge: couldn't reach ntfy.sh (no internet?)"
+                },
+            )
         }
         if (ok) countedAll() else quietUntil = System.currentTimeMillis() + QUIET_MS
         return ok
@@ -541,6 +563,9 @@ class Bridge @Inject constructor(
 
         // Long enough for the glasses to finish a sentence before the app goes away for an update.
         const val SPEECH_MS = 7_000L
+
+        // ntfy.sh gives an address a burst of requests, then one more every 5 seconds.
+        val ANSWER_RETRIES_MS = longArrayOf(6_000L, 15_000L)
     }
 }
 

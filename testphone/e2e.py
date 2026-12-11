@@ -25,6 +25,7 @@ NEW = Path(os.environ["NEW"])
 SLOW = 60_000  # ms: an ask to her phone and its answer, through ntfy.sh both ways
 
 checks = []
+PAGE = None  # Josh's page, once open: a failure prints what it says
 
 
 def check(name, ok, detail=""):
@@ -34,12 +35,25 @@ def check(name, ok, detail=""):
 
 
 def step(name, fn):
-    """One check that may time out; a failure is recorded and the run goes on."""
+    """One check that may time out; a failure is recorded, with what her phone and the page said, and the run goes on."""
     try:
         fn()
         return check(name, True)
     except Exception as e:  # noqa: BLE001 - Playwright raises its own types
-        return check(name, False, str(e).splitlines()[0][:300])
+        check(name, False, str(e).splitlines()[0][:300])
+        explain()
+        return False
+
+
+def explain():
+    """Her phone's last log lines and the page's own note, for a failure: the run's artifacts can be hard to reach."""
+    lines = [l for l in logcat().splitlines() if "Visor" in l]
+    print("    her phone's last lines:\n      " + "\n      ".join(l[-220:] for l in lines[-25:]), flush=True)
+    if PAGE is not None:
+        try:
+            print("    the page says:", PAGE.locator("#heard").inner_text(), "|", PAGE.locator("#screen-note").inner_text(), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("    the page didn't say:", e, flush=True)
 
 
 def adb(*args, check_rc=True):
@@ -89,8 +103,31 @@ def wait_top(part, seconds=45):
     raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}")
 
 
+def helper_bound():
+    """Whether Android has the screen helper running. Read from dumpsys: a UI dump would switch it off while it runs."""
+    out = adb("shell", "dumpsys", "accessibility", check_rc=False)
+    bound = [l for l in out.splitlines() if "Bound services" in l]
+    if not bound:
+        return None  # this Android says it some other way
+    return any("screen helper" in l.lower() or HELPER in l for l in bound)
+
+
+def wait_helper(seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        b = helper_bound()
+        if b is None:
+            time.sleep(6)
+            return
+        if b:
+            return
+        time.sleep(1)
+    print("the screen helper isn't bound:", [l.strip() for l in adb("shell", "dumpsys", "accessibility", check_rc=False).splitlines() if "services" in l.lower()][:6], flush=True)
+
+
 def spot_of(text):
-    """Where a button with [text] is on her screen, as fractions of its width and height."""
+    """Where a button with [text] is on her screen, as fractions of its width and height. Android's UI dump suspends
+    every accessibility service while it runs, the screen helper too, so this is never used during a look."""
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
     xml = adb("shell", "cat", "/sdcard/ui.xml")
     m = re.search(r'text="' + re.escape(text) + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml, re.IGNORECASE)
@@ -166,7 +203,6 @@ threading.Thread(target=site.serve_forever, daemon=True).start()
 
 # --- what ntfy.sh allows this address today, for the record --------------------------------------------------------
 try:
-    import urllib.request
     with urllib.request.urlopen("https://ntfy.sh/v1/account", timeout=20) as r:
         account = json.load(r)
     print("ntfy.sh limits:", json.dumps(account.get("limits")), "stats:", json.dumps(account.get("stats")), flush=True)
@@ -201,6 +237,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     ctx = browser.new_context(viewport={"width": 420, "height": 1100})
     page = ctx.new_page()
+    PAGE = page
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto("http://127.0.0.1:8000/index.html")
@@ -257,9 +294,18 @@ with sync_playwright() as p:
          lambda: press(page, "screen_start", "turned off in her phone's Accessibility settings"))
     adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
     adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
-    time.sleep(4)
+    wait_helper()
     adb("shell", "am", "start", "-W", "-n", ABOUT)
     time.sleep(2)
+    # Where the helper's Open Accessibility button is, found before the look (the UI dump suspends the helper), and
+    # time for Android to bring the helper back afterwards.
+    try:
+        spot = spot_of("Open Accessibility")
+    except Exception as e:  # noqa: BLE001
+        spot = None
+        print("no Open Accessibility button found:", e, flush=True)
+    time.sleep(2)
+    wait_helper()
 
     def looking():
         press(page, "screen_start", "Looking at her screen.")
@@ -279,9 +325,11 @@ with sync_playwright() as p:
     seen = {}
 
     def tap_through():
-        fx, fy = spot_of("Open Accessibility")
+        assert spot, "no Open Accessibility button to tap"
+        fx, fy = spot
+        # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
         box = page.locator("#shot").bounding_box()
-        page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+        page.locator("#shot").click(position={"x": box["width"] * fx, "y": box["height"] * fy})
         wait_top("com.android.settings")
         expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=SLOW)
         seen["settings"] = picture()
@@ -300,7 +348,7 @@ with sync_playwright() as p:
         assert seen.get("settings"), "no Settings picture to tap on"
         look = max((a for a in json.loads(page.evaluate("() => localStorage.getItem('st.asks') || '{}'")).items()
                     if a[1]["act"] == "screen_start"), key=lambda a: a[1]["t"])[0]
-        fx, fy = spot_of("Open Accessibility")
+        fx, fy = spot
         a = answer_to(page, send_ask(page, "screen_tap", x=fx, y=fy, visit=look, frame=seen["settings"]))
         assert a.get("ok") is False and "changed before that arrived" in a["words"], a
         time.sleep(3)
@@ -364,6 +412,12 @@ with sync_playwright() as p:
     page.screenshot(path=str(OUT / "page.png"), full_page=True)
     check("no page errors", not errors, "; ".join(errors))
     browser.close()
+
+try:
+    with urllib.request.urlopen("https://ntfy.sh/v1/account", timeout=20) as r:
+        print("ntfy.sh after the run:", json.dumps(json.load(r).get("stats")), flush=True)
+except Exception as e:  # noqa: BLE001
+    print("ntfy.sh after the run: couldn't read it,", e, flush=True)
 
 (OUT / "logcat.txt").write_text(adb("logcat", "-d", check_rc=False))
 passed = sum(ok for _, ok in checks)

@@ -112,8 +112,8 @@ let timer = null;
 let quickUntil = 0;
 const state = { report: store.get('report', null), asks: store.get('asks', {}), logs: {}, offer: null, hands: {} };
 
-// A look at her screen. While one is open, her phone's topic is streamed rather than polled, so each picture arrives
-// as it is sent; a picture is fetched only when it is the newest.
+// A look at her screen. While one is open her phone's topic is streamed, so each picture arrives as it is sent; a
+// picture is fetched only when it is the newest.
 const look = {
   key: null, // the id of the ask that started it; her phone's pictures carry it
   frame: null, // the note of the picture shown
@@ -128,6 +128,8 @@ const look = {
 
 async function usePhone(saved) {
   const code = saved && (await parseCode(saved.code));
+  // A stream open on another phone's topic stops with the change.
+  endStream();
   phone = code ? { ...code, label: saved.label, app: saved.app } : null;
 }
 
@@ -261,7 +263,7 @@ async function ask(act, extra = {}) {
   if (!quiet) {
     store.set('asks', state.asks);
     quickUntil = Date.now() + 90_000;
-    schedule(1500);
+    listen();
   }
   render();
   return a.id;
@@ -272,12 +274,13 @@ function schedule(ms) {
   timer = setTimeout(tick, ms);
 }
 
-// ntfy.sh allows a burst of requests from an address, then one every 5 seconds or so, so the page asks sparingly.
+// ntfy.sh allows a burst of requests from an address, then one every 5 seconds or so, so the page asks sparingly:
+// a poll every 15 seconds while it is open, and while an answer or a picture is awaited, one stream.
 let helloPolledAt = 0;
 
 async function tick() {
   if (document.hidden) return;
-  let wait = Date.now() < quickUntil ? 3000 : 15000;
+  let wait = 15000;
   try {
     if (keys) {
       // Once her phone is known, a new hello (a reinstall) is looked for every few minutes.
@@ -285,7 +288,7 @@ async function tick() {
         await hellos();
         helloPolledAt = Date.now();
       }
-      // While a look is open, the stream brings everything.
+      // While an answer is awaited or a look is open, the stream brings everything.
       if (phone && !streaming) await reports();
       if (look.key) stillLooking();
     }
@@ -301,8 +304,26 @@ async function tick() {
 // --- her screen ------------------------------------------------------------------------------------------------------
 
 let streaming = null;
+let streamEnds = 0;
+let streamNote = '';
 
-/** Her phone's topic as a stream, for as long as a look is open. Reopened when it drops. */
+/**
+ * Her phone's topic as one long request while a look is open or an answer is awaited: what she sends arrives the
+ * moment she sends it, for one request instead of a poll every few seconds.
+ */
+function listen() {
+  if (!phone) return;
+  stream();
+  clearTimeout(streamEnds);
+  if (!look.key) streamEnds = setTimeout(quieten, Math.max(0, quickUntil - Date.now()) + 100);
+}
+
+/** Back to the slow poll once nothing is awaited. */
+function quieten() {
+  if (look.key || Date.now() < quickUntil) listen();
+  else endStream();
+}
+
 async function stream() {
   if (streaming) return;
   const ctl = new AbortController();
@@ -313,6 +334,10 @@ async function stream() {
       const since = store.get('since.up', '12h');
       const res = await fetch(`${NTFY}/${phone.up}/json?since=${encodeURIComponent(since)}`, { cache: 'no-store', signal: ctl.signal });
       if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
+      if (streamNote) {
+        streamNote = '';
+        render();
+      }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = '';
       for (;;) {
@@ -335,7 +360,8 @@ async function stream() {
       wait = 1000;
     } catch (e) {
       if (streaming !== ctl) break;
-      look.words = `The pictures can't get through right now (${e.message}). Trying again.`;
+      streamNote = `Can't reach ntfy right now (${e.message}). Trying again.`;
+      if (look.key) look.words = `The pictures can't get through right now (${e.message}). Trying again.`;
       wait = Math.min(wait * 2, 30_000);
       render();
     }
@@ -344,8 +370,10 @@ async function stream() {
 }
 
 function endStream() {
+  clearTimeout(streamEnds);
   streaming?.abort();
   streaming = null;
+  streamNote = '';
 }
 
 /** Fetches the newest picture, opens it and shows it; any that came in meanwhile wait for the next round. */
@@ -400,7 +428,7 @@ async function startLook() {
   look.key = id;
   look.stillAt = Date.now();
   await readyStop();
-  stream();
+  listen();
   render();
 }
 
@@ -424,7 +452,7 @@ function endLook() {
   look.key = null;
   look.newest = null;
   look.stop = null;
-  endStream();
+  quieten();
   render();
 }
 
@@ -559,7 +587,7 @@ function render() {
   $('waiting').hidden = !keys || !!phone || !!state.offer;
   $('status').hidden = !phone;
   const r = state.report;
-  $('heard').textContent = note || (!keys
+  $('heard').textContent = note || streamNote || (!keys
     ? 'Not set up yet.'
     : !phone
       ? (state.offer ? 'A phone said hello. Is it hers?' : "Her phone hasn't said hello yet.")

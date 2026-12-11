@@ -69,6 +69,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME") or None, headless=True)
     ctx = browser.new_context(viewport={"width": 420, "height": 900})
     ctx.route("https://ntfy.sh/**", ntfy)
+    gets = []
+    ctx.on("request", lambda r: gets.append(r.url) if r.method == "GET" and "/json?" in r.url and r.url.split("/")[3].endswith("u") else None)
     page = ctx.new_page()
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -106,6 +108,8 @@ with sync_playwright() as p:
     expect(page.locator("#results")).to_contain_text("Voice boost is now +1.", timeout=15000)
     expect(page.locator("#rows")).to_contain_text("+1", timeout=15000)
     check("voice boost up answered and shown", True)
+    # ntfy.sh allows an address few requests: an awaited answer comes on one stream, not a poll every few seconds.
+    check("answers come on a stream, not quick polls", any("poll=1" not in u for u in gets))
 
     page.click("button[data-act=send_log]")
     expect(page.locator("#lines")).to_contain_text("Bridge: three", timeout=15000)
@@ -124,8 +128,9 @@ with sync_playwright() as p:
     expect(phone.locator("#log")).to_contain_text("PICTURE 1 home", timeout=15000)
     page.wait_for_function("() => document.getElementById('shot').naturalWidth === 360", timeout=15000)
     check("a picture of her screen shows", "Picture 1 of 80" in page.locator("#screen-meta").inner_text() and "Home screen" in page.locator("#screen-meta").inner_text())
+    # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
     box = page.locator("#shot").bounding_box()
-    page.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.25)
+    page.locator("#shot").click(position={"x": box["width"] * 0.5, "y": box["height"] * 0.25})
     expect(phone.locator("#log")).to_contain_text("HAND screen_tap", timeout=15000)
     hand = [l for l in phone.locator("#log").inner_text().splitlines() if l.startswith("HAND screen_tap")][-1]
     tap = json.loads(hand.split(" ", 2)[2])
@@ -133,6 +138,7 @@ with sync_playwright() as p:
     page.wait_for_function("() => document.getElementById('screen-meta').textContent.includes('Picture 2 of 80')", timeout=15000)
     check("the next picture follows the tap", "Settings" in page.locator("#screen-meta").inner_text())
     page.screenshot(path=f"{SITE}/screen.png", full_page=True)
+    box = page.locator("#shot").bounding_box()
     page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.8)
     page.mouse.down()
     page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.3, steps=8)
