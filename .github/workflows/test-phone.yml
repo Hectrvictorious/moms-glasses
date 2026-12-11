@@ -38,13 +38,15 @@ jobs:
           cache-read-only: true
 
       # Two builds of the same code: 9.0.0 goes on the phone, 9.0.1 is the "latest release" it updates itself to.
-      # The screen helper is built beside them, with the same debug key, as a release builds it with the release key.
-      - name: Build the test phone's two versions, and the screen helper
+      # The screen helper is built beside them, with the same debug key, as a release builds it with the release key,
+      # and Rehearse, Josh's own app, with its tests.
+      - name: Build the test phone's two versions, the screen helper and Rehearse
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug :rehearse:assembleDebug :rehearse:testDebugUnitTest
           cp app/build/outputs/apk/debug/app-debug.apk out/old.apk
           cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
+          cp rehearse/build/outputs/apk/debug/rehearse-debug.apk out/rehearse.apk
           VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 ./gradlew :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk out/super-twila-9.0.1.apk
 

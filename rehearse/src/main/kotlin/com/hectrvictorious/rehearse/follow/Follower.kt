@@ -1,0 +1,244 @@
+package com.hectrvictorious.rehearse.follow
+
+/**
+ * Keeps the place in a [Manuscript] as Josh reads it aloud. It is fed what the speech recognizer hears, a growing guess
+ * for the sentence under way ([hear] with final false) and then its last word on it (final true), and it lines the last
+ * words heard up against the manuscript near the place. Misheard, dropped or added words don't lose it; a word or two
+ * said off the page doesn't move it; reading a sentence again moves it back; skipping ahead moves it once enough words
+ * agree. [position] is the first word not yet said.
+ */
+class Follower(val manuscript: Manuscript) {
+    private val words = manuscript.words
+
+    var position: Int = 0
+        private set
+
+    /** Whether the last few things heard matched nothing near the place: words off the page. */
+    var lost: Boolean = false
+        private set
+
+    // Words of the sentences already finished, newest last.
+    private val heard = ArrayDeque<String>()
+    private var misses = 0
+
+    /** Josh tapped a place: reading goes on from [word]. */
+    fun jumpTo(word: Int) {
+        position = word.coerceIn(0, words.size)
+        heard.clear()
+        misses = 0
+        lost = false
+    }
+
+    /** What the recognizer heard so far of the sentence under way, or all of it when [final]. The new place. */
+    fun hear(text: String, final: Boolean): Int {
+        val now = Words.normalAll(text)
+        val recent = (heard + now).takeLast(SPOKEN)
+        val place = follow(now, recent)
+        if (place < position) {
+            // Back to read something again: what was heard before was said further on, and would pull him there.
+            heard.clear()
+        }
+        position = place
+        if (final) {
+            heard.addAll(now)
+            while (heard.size > SPOKEN) heard.removeFirst()
+        }
+        return position
+    }
+
+    private fun follow(now: List<String>, recent: List<String>): Int {
+        if (now.isEmpty() || words.isEmpty()) return position
+
+        val near = places(recent, position - BEHIND, position + AHEAD, near = true)
+        var next = when {
+            // Reading on: the newest words match past the place.
+            near.ahead != null && near.ahead.evidence >= NEAR_ENOUGH -> near.ahead.end + 1
+            // Reading a sentence again: they match a little way back, clearly.
+            near.behind != null && near.behind.evidence >= BACK_ENOUGH && position - (near.behind.end + 1) > WOBBLE -> near.behind.end + 1
+            // Still on the words just said, or too little to go on.
+            near.behind != null && near.behind.evidence >= NEAR_ENOUGH -> position
+            else -> null
+        }
+        if (next == null && misses >= 1 && recent.size >= FAR_WORDS) {
+            // Off the page for a while, or far from it: the whole manuscript, for a long clear match only.
+            val far = places(recent, 0, words.size, near = false)
+            next = listOfNotNull(far.ahead, far.behind).filter { it.evidence >= FAR_ENOUGH }.maxByOrNull { it.evidence }?.let { it.end + 1 }
+        }
+        if (next == null) {
+            misses++
+            lost = misses >= LOST_AFTER
+            return position
+        }
+        misses = 0
+        lost = false
+        return next
+    }
+
+    /** Where the newest words heard end in the manuscript, and how strongly the words around there agree. */
+    private class Place(val end: Int, val evidence: Double)
+
+    /** The likeliest place past the current one, and the likeliest one before it. */
+    private class Places(val ahead: Place?, val behind: Place?)
+
+    /**
+     * The best places for the end of [spoken] among the manuscript's words [from] to [to]: a local alignment of the
+     * words heard against the manuscript, which must end on a match, with up to two of the newest words left over
+     * (misheard, or said past the match). Evidence for a place ahead counts only the matches past the current place,
+     * and a little for reading straight on from it: words said earlier, matched where they were said, say nothing
+     * about where he is now. Evidence for a place behind counts the newest words' matches just before it.
+     */
+    private fun places(spoken: List<String>, from: Int, to: Int, near: Boolean): Places {
+        val a = from.coerceAtLeast(0)
+        val b = to.coerceAtMost(words.size)
+        if (a >= b || spoken.isEmpty()) return Places(null, null)
+        val n = spoken.size
+        val w = b - a
+        val score = Array(n + 1) { DoubleArray(w + 1) }
+        val gain = Array(n + 1) { DoubleArray(w + 1) }
+        val step = Array(n + 1) { ByteArray(w + 1) }
+        for (i in 1..n) {
+            for (j in 1..w) {
+                val word = words[a + j - 1]
+                val g = when (Words.match(spoken[i - 1], word.norm)) {
+                    Words.EXACT -> if (word.small) SMALL_MATCH else MATCH
+                    Words.CLOSE -> if (word.small) SMALL_MATCH else CLOSE_MATCH
+                    else -> -MISMATCH
+                }
+                gain[i][j] = g
+                val diagonal = score[i - 1][j - 1] + g
+                val extra = score[i - 1][j] - GAP
+                val skipped = score[i][j - 1] - GAP
+                val top = maxOf(0.0, diagonal, extra, skipped)
+                score[i][j] = top
+                step[i][j] = when (top) {
+                    0.0 -> STOP
+                    diagonal -> DIAGONAL
+                    extra -> EXTRA
+                    else -> SKIPPED
+                }
+            }
+        }
+        var ahead: Place? = null
+        var behind: Place? = null
+        var aheadRank = Double.NEGATIVE_INFINITY
+        var behindRank = Double.NEGATIVE_INFINITY
+        for (left in 0..2) {
+            val last = n - left
+            if (last < 1) break
+            for (j in 1..w) {
+                if (gain[last][j] <= 0 || step[last][j] != DIAGONAL) continue
+                val end = a + j - 1
+                val isAhead = end >= position
+                val floor = if (isAhead) position else end - TAIL
+                var evidence = 0.0
+                var lowest = Int.MAX_VALUE
+                var i = last
+                var k = j
+                while (i > 0 && k > 0 && step[i][k] != STOP) {
+                    when (step[i][k]) {
+                        DIAGONAL -> {
+                            val at = a + k - 1
+                            if (gain[i][k] > 0) {
+                                if (isAhead && at < position) {
+                                    // The match just before the new words: reading straight on from the place.
+                                    if (lowest - at <= 3 && at >= position - 3) evidence += STRAIGHT_ON
+                                    break
+                                }
+                                if (at >= floor && (isAhead || i > n - TAIL)) {
+                                    evidence += gain[i][k]
+                                    lowest = at
+                                }
+                            }
+                            i--
+                            k--
+                        }
+                        EXTRA -> i--
+                        else -> k--
+                    }
+                }
+                evidence -= left * GAP
+                // Nearer the place is likelier: ahead costs a little, behind a little more.
+                val away = end + 1 - position
+                val cost = when {
+                    !near -> FAR_COST * kotlin.math.abs(away)
+                    away >= 0 -> AHEAD_COST * away
+                    else -> BEHIND_COST * -away
+                }
+                val rank = evidence - cost
+                if (isAhead && rank > aheadRank) {
+                    aheadRank = rank
+                    ahead = Place(end, evidence)
+                } else if (!isAhead && rank > behindRank) {
+                    behindRank = rank
+                    behind = Place(end, evidence)
+                }
+            }
+        }
+        return Places(ahead, behind)
+    }
+
+    companion object {
+        /** How many of the newest words heard are lined up. */
+        const val SPOKEN = 14
+        const val BEHIND = 40
+        const val AHEAD = 90
+        const val FAR_WORDS = 7
+
+        private const val MATCH = 3.0
+        private const val CLOSE_MATCH = 2.0
+        private const val SMALL_MATCH = 1.0
+        private const val MISMATCH = 2.0
+        private const val GAP = 1.0
+        private const val AHEAD_COST = 0.03
+        private const val BEHIND_COST = 0.06
+        private const val FAR_COST = 0.0005
+        private const val STRAIGHT_ON = 2.0
+
+        // For a place behind: how far before it a match, and how far back among the words heard, still counts.
+        private const val TAIL = 10
+
+        // A word that says something and a small one, or two close ones.
+        private const val NEAR_ENOUGH = 4.0
+        private const val FAR_ENOUGH = 13.0
+        private const val BACK_ENOUGH = 9.0
+        private const val WOBBLE = 3
+        private const val LOST_AFTER = 3
+
+        private const val STOP: Byte = 0
+        private const val DIAGONAL: Byte = 1
+        private const val EXTRA: Byte = 2
+        private const val SKIPPED: Byte = 3
+    }
+}
+
+/** How fast he is reading, and how long the rest will take at that pace. */
+class Pace {
+    private val marks = ArrayDeque<Pair<Long, Int>>()
+
+    /** The place [position] at time [now] (ms). */
+    fun mark(now: Long, position: Int) {
+        if (marks.isNotEmpty() && marks.last().second == position) return
+        marks.addLast(now to position)
+        while (marks.size > 2 && now - marks.first().first > WINDOW_MS) marks.removeFirst()
+    }
+
+    /** Words a minute over the last minute or so, or null until there is enough to say. */
+    fun wordsPerMinute(now: Long): Int? {
+        if (marks.size < 2) return null
+        val (t0, p0) = marks.first()
+        val (t1, p1) = marks.last()
+        if (now - t1 > STALE_MS || t1 - t0 < MIN_SPAN_MS || p1 <= p0) return null
+        return ((p1 - p0) * 60_000.0 / (t1 - t0)).toInt()
+    }
+
+    /** Minutes the words left take at [wpm]. */
+    fun minutesLeft(wordsLeft: Int, wpm: Int): Double = if (wpm <= 0) 0.0 else wordsLeft.toDouble() / wpm
+
+    fun clear() = marks.clear()
+
+    private companion object {
+        const val WINDOW_MS = 75_000L
+        const val MIN_SPAN_MS = 10_000L
+        const val STALE_MS = 30_000L
+    }
+}
