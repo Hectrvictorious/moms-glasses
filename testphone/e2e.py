@@ -346,9 +346,22 @@ with sync_playwright() as p:
 
     seen = {}
 
+    def settled(quiet=4, limit=40):
+        """Until no new picture has come for [quiet] seconds, as Josh would look before he taps."""
+        end = time.time() + limit
+        last, since = picture(), time.time()
+        while time.time() < end:
+            time.sleep(1)
+            now = picture()
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet:
+                return
+
     def tap_through():
         assert spot, "no Open Accessibility button to tap"
         fx, fy = spot
+        settled()
         # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
         box = page.locator("#shot").bounding_box()
         page.locator("#shot").click(position={"x": box["width"] * fx, "y": box["height"] * fy})

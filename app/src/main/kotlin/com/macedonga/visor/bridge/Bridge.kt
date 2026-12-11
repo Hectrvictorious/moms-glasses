@@ -414,7 +414,7 @@ class Bridge @Inject constructor(
         // keys don't depend on where, so a picture his page hasn't shown yet doesn't stop them.
         val visitId = ask.visit
         val frame = ask.frame
-        if (ask.act != Acts.SCREEN_KEY && visitId != null && frame != null && !visit.stillShows(visitId, frame)) {
+        if (ask.act != Acts.SCREEN_KEY && visitId != null && frame != null && !visit.stillShows(visitId, frame, ask.x, ask.y)) {
             visit.touched()
             done(ask, false, "Her screen changed before that arrived, so it wasn't done. Try again on the new picture.")
             return

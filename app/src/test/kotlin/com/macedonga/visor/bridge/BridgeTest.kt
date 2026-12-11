@@ -165,6 +165,20 @@ class BridgeTest {
     }
 
     @Test
+    fun aTapIsJudgedByTheScreenAroundIt() {
+        val before = ByteArray(16 * 32) { 200.toByte() }
+        // A notification across the top: the screen as a whole changed, but not where he tapped in the middle.
+        val banner = before.copyOf().also { for (i in 0 until 16 * 4) it[i] = 40 }
+        assertTrue(ScreenVisit.differs(before, banner))
+        assertTrue(!ScreenVisit.differsNear(before, banner, 0.5, 0.5))
+        assertTrue(ScreenVisit.differsNear(before, banner, 0.5, 0.05))
+        // A dialog over the spot: changed.
+        val dialog = before.copyOf().also { for (row in 14..18) for (col in 4..11) it[row * 16 + col] = 90 }
+        assertTrue(ScreenVisit.differsNear(before, dialog, 0.5, 0.5))
+        assertTrue(!ScreenVisit.differsNear(before, before.copyOf(), 0.5, 0.5))
+    }
+
+    @Test
     fun reportsChangesOnceSettledTroubleAtOnceAndAHeartbeat() {
         val r = Reporter()
         var t = 1_000_000L

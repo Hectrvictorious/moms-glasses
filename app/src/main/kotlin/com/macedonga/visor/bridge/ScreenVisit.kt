@@ -169,14 +169,16 @@ internal class ScreenVisit(
 
     /**
      * Whether her screen still looks as it did in picture [frame] of look [visit], so that a tap Josh made on that
-     * picture lands where he meant. False when it changed, or can't be seen to be the same.
+     * picture lands where he meant: around the point ([x], [y], fractions of the screen) when there is one, so a
+     * notification or the clock changing elsewhere doesn't stop it; otherwise the whole screen. False when it changed,
+     * or can't be seen to be the same.
      */
-    suspend fun stillShows(visit: String, frame: Int): Boolean {
+    suspend fun stillShows(visit: String, frame: Int, x: Double? = null, y: Double? = null): Boolean {
         if (visit != key) return false
         val then = synchronized(sent) { sent[frame] } ?: return false
         repeat(3) {
             val sig = helper.call("take", extras = shotSize())?.getByteArray("sig")
-            if (sig != null) return !differs(then, sig)
+            if (sig != null) return !(if (x != null && y != null) differsNear(then, sig, x, y) else differs(then, sig))
             // Screenshots come at most three a second; the look itself may have just taken one.
             delay(400)
         }
@@ -317,6 +319,30 @@ internal class ScreenVisit(
             var sum = 0L
             for (i in a.indices) sum += abs((a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF))
             return sum.toDouble() / a.size >= 1.5
+        }
+
+        // The screen helper's thumbnails: 16 across, 32 down, one grey byte each, row by row.
+        private const val SIG_W = 16
+        private const val SIG_H = 32
+
+        /**
+         * A change around ([x], [y]) on the screen: the thumbnail's cells within about an eighth of the width and a tenth
+         * of the height of it. Finer than [differs], since it looks at less.
+         */
+        fun differsNear(a: ByteArray, b: ByteArray, x: Double, y: Double): Boolean {
+            if (a.size != b.size || a.size != SIG_W * SIG_H) return differs(a, b)
+            val cx = (x.coerceIn(0.0, 1.0) * SIG_W).toInt().coerceAtMost(SIG_W - 1)
+            val cy = (y.coerceIn(0.0, 1.0) * SIG_H).toInt().coerceAtMost(SIG_H - 1)
+            var sum = 0L
+            var cells = 0
+            for (row in (cy - 3).coerceAtLeast(0)..(cy + 3).coerceAtMost(SIG_H - 1)) {
+                for (col in (cx - 2).coerceAtLeast(0)..(cx + 2).coerceAtMost(SIG_W - 1)) {
+                    val i = row * SIG_W + col
+                    sum += abs((a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF))
+                    cells++
+                }
+            }
+            return sum.toDouble() / cells >= 1.0
         }
     }
 }
