@@ -3,11 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://ntfy.sh; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://ntfy.sh; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Super Twila · Bridge</title>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -31,6 +33,8 @@
     <button id="copy">Copy</button>
   </section>
 
+  <section id="offer" hidden></section>
+
   <section id="waiting" hidden>
     <h2>Waiting for her phone</h2>
     <p>Her phone says hello within a few hours of getting a Super Twila that carries this page's key, and every few hours
@@ -47,7 +51,35 @@
       <button data-act="reconnect">Reconnect the glasses</button>
       <button data-act="send_log">Get her log</button>
       <button data-act="update">Install the latest update</button>
+      <button data-act="screen_start" class="wide">See her screen</button>
     </div>
+
+    <div id="screen" hidden>
+      <h2>Her screen</h2>
+      <p id="screen-meta" class="quiet"></p>
+      <div id="shot-box" hidden>
+        <img id="shot" alt="Her phone's screen" draggable="false">
+        <span id="touch" hidden></span>
+      </div>
+      <p id="screen-note" role="status"></p>
+      <div class="actions three">
+        <button data-key="back">Back</button>
+        <button data-key="home">Home</button>
+        <button data-key="recents">Recent apps</button>
+        <button data-scroll="up">Scroll up</button>
+        <button data-scroll="down">Scroll down</button>
+        <button data-key="notifications">Notifications</button>
+      </div>
+      <form id="type-form">
+        <input id="type-text" autocomplete="off" placeholder="Words for the box with the cursor">
+        <button type="submit">Type</button>
+      </form>
+      <p class="quiet small">Tap the picture to tap her screen. Hold to long-press, drag to swipe. A tap lands only if
+        her screen still looks like the picture. While this is open, her screen says "Josh is looking at your screen" and
+        her glasses tell her.</p>
+      <button id="screen-stop" class="primary">Stop looking</button>
+    </div>
+
     <h2>What happened</h2>
     <ul id="results" class="quiet"></ul>
     <h2>Glasses log</h2>
@@ -56,7 +88,7 @@
 
   <footer class="quiet">
     Sealed end to end through ntfy.sh. It carries the glasses' link, power and hearing help, never what she says, hears or
-    asks. <button id="key-show" class="link">This page's key</button>
+    asks. Her screen crosses only while you are looking at it, and nothing of it is kept. <button id="key-show" class="link">This page's key</button>
   </footer>
 </main>
 </body>

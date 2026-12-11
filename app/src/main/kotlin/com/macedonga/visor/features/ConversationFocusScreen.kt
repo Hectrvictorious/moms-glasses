@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -40,6 +41,9 @@ import com.macedonga.visor.settings.words
 import com.macedonga.visor.ui.VisorIcons
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Conversation focus: start and stop, sound, Meta's lock and the touchpad shortcut. */
 @Composable
@@ -211,10 +215,19 @@ private fun HelpFromJosh(model: FeaturesModel) {
     val bridge by model.bridge.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var installs by remember { mutableStateOf(model.installer.allowed()) }
+    // The screen helper: null until looked at, then whether it is installed and whether it is on.
+    var helper by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    var helperNote by remember { mutableStateOf<String?>(null) }
+    var resumed by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
     // Checked again on the way back from Android's own page.
     LifecycleResumeEffect(Unit) {
         installs = model.installer.allowed()
+        resumed++
         onPauseOrDispose { }
+    }
+    LaunchedEffect(resumed) {
+        helper = withContext(Dispatchers.IO) { model.screenHelper.installed() to model.screenHelper.on() }
     }
     Column {
         SectionLabel(stringResource(R.string.bridge_section))
@@ -241,6 +254,38 @@ private fun HelpFromJosh(model: FeaturesModel) {
                     stringResource(if (installs) R.string.bridge_installs_yes else R.string.bridge_installs_ask),
                     onClick = if (installs) null else ({ askToInstall(context) }),
                     sub = if (installs) null else stringResource(R.string.bridge_installs_why),
+                )
+            },
+            row {
+                val (installed, on) = helper ?: (true to true)
+                val turnOn: () -> Unit = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                val install: () -> Unit = {
+                    helperNote = "…"
+                    scope.launch {
+                        helperNote = withContext(Dispatchers.IO) { model.installHelper() }
+                        resumed++
+                    }
+                }
+                ValueRow(
+                    stringResource(R.string.bridge_screen),
+                    stringResource(
+                        when {
+                            installed && on -> R.string.bridge_screen_yes
+                            installed -> R.string.bridge_screen_turn_on
+                            helperNote == "…" -> R.string.bridge_screen_installing
+                            else -> R.string.bridge_screen_install
+                        },
+                    ),
+                    onClick = when {
+                        helper == null || (installed && on) -> null
+                        installed -> turnOn
+                        else -> install
+                    },
+                    sub = when {
+                        helper == null || (installed && on) -> null
+                        installed -> stringResource(R.string.bridge_screen_off_why)
+                        else -> helperNote?.takeIf { it != "…" } ?: stringResource(R.string.bridge_screen_why)
+                    },
                 )
             },
         )

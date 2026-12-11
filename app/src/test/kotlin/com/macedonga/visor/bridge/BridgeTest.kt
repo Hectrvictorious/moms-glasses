@@ -40,6 +40,25 @@ class BridgeTest {
     }
 
     @Test
+    fun sealsAPictureAsThePageOpensIt() {
+        val note = FrameNote("a1", 1, 80, 1765400000000, 2, 4, "com.android.settings")
+        val plain = framePlain(note, dec.decode("_9j_4AAQSkZJRv_Z"))
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        assertEquals(
+            "AAAAVHsidiI6ImExIiwibiI6MSwibWF4Ijo4MCwidCI6MTc2NTQwMDAwMDAwMCwidyI6MiwiaCI6NCwiYXBwIjoiY29tLmFuZHJvaWQuc2V0dGluZ3Miff_Y_-AAEEpGSUb_2Q",
+            enc.encodeToString(plain),
+        )
+        val sealed = Seal.sealBytes(key, Seal.FRAME, plain, nonce)
+        assertEquals(
+            "AaChoqOkpaanqKmqq-YYfHk-6XSdWEfm4iVW4rBSlmg8sNojFL40HrZTiQEj6EdwyZoWYw1vrDT4OUqv2zA5fHpO8nJce2onfMUA9ZKOnuYAXYuFjpCQkHHr4L_fuX_CyqKyuwcRrcF6sYoH0sbC1HI4Y76_RILxhOUY3E_xifZ6",
+            enc.encodeToString(sealed),
+        )
+        assertTrue(Seal.openBytes(key, Seal.FRAME, sealed)!!.contentEquals(plain))
+        assertNull(Seal.openBytes(key, Seal.UP, sealed))
+        assertNull(Seal.openBytes(ByteArray(32), Seal.FRAME, sealed))
+    }
+
+    @Test
     fun saysHelloAsThePageExpects() {
         val ec = KeyFactory.getInstance("EC")
         val page = ec.generatePrivate(PKCS8EncodedKeySpec(dec.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgxg9ZbSnXBsvplApWpvBAPYxnPQwRAtE2t-GOKJB1IHyhRANCAARo9xICDhyEYZSmr7OOTGEnCJEEtdCbA8ghuNfDX8FW6p8aLpbA1CoYUn3A5L0zrRiEGsWUGqt56NQo3RcJo73s")))
@@ -70,6 +89,20 @@ class BridgeTest {
     }
 
     @Test
+    fun readsAKeyForEachOfJoshsPages() {
+        fun text(spki: ByteArray) = "STK1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(spki)
+        val gen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        val phone = gen.generateKeyPair().public.encoded
+        val pc = gen.generateKeyPair().public.encoded
+        // As the build hands them over (commas), and as the file holds them (lines), with a repeat and a bad one.
+        val keys = Hello.joshKeys("${text(phone)},${text(pc)}\n${text(phone)}\nSTK1:AAAA")
+        assertEquals(2, keys.size)
+        assertTrue(keys[0].contentEquals(phone) && keys[1].contentEquals(pc))
+        assertTrue(Hello.topic(keys[0]) != Hello.topic(keys[1]))
+        assertTrue(Hello.joshKeys("").isEmpty() && Hello.joshKeys(null).isEmpty())
+    }
+
+    @Test
     fun codeRoundTrips() {
         val code = BridgeCode.fresh()
         val back = BridgeCode.parse(code.text())!!
@@ -94,6 +127,11 @@ class BridgeTest {
         assertEquals(BridgeRules.Verdict.STALE, BridgeRules.judge(ask(t = now - BridgeRules.MAX_AGE_MS - 1), now, emptySet()))
         assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(t = now - BridgeRules.MAX_AGE_MS + 1_000), now, emptySet()))
         assertEquals(BridgeRules.Verdict.AHEAD, BridgeRules.judge(ask(t = now + BridgeRules.MAX_AHEAD_MS + 1), now, emptySet()))
+        // A tap on her screen goes stale sooner than other asks.
+        val late = now - BridgeRules.MAX_HANDS_AGE_MS - 1
+        assertEquals(BridgeRules.Verdict.STALE, BridgeRules.judge(ask(act = Acts.SCREEN_TAP, t = late), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(act = Acts.SCREEN_START, t = late), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(act = Acts.SCREEN_STILL), now, emptySet()))
     }
 
     @Test
@@ -124,6 +162,20 @@ class BridgeTest {
         val sealed = Seal.seal(key, Seal.UP, bridgeJson.encodeToString(Report.serializer(), report))
         assertTrue("sealed part is ${sealed.length} bytes", sealed.length < 4_096)
         assertEquals(listOf(listOf("x".repeat(2_400))), BridgeRules.parts(listOf("x".repeat(5_000))))
+    }
+
+    @Test
+    fun aTapIsJudgedByTheScreenAroundIt() {
+        val before = ByteArray(16 * 32) { 200.toByte() }
+        // A notification across the top: the screen as a whole changed, but not where he tapped in the middle.
+        val banner = before.copyOf().also { for (i in 0 until 16 * 4) it[i] = 40 }
+        assertTrue(ScreenVisit.differs(before, banner))
+        assertTrue(!ScreenVisit.differsNear(before, banner, 0.5, 0.5))
+        assertTrue(ScreenVisit.differsNear(before, banner, 0.5, 0.05))
+        // A dialog over the spot: changed.
+        val dialog = before.copyOf().also { for (row in 14..18) for (col in 4..11) it[row * 16 + col] = 90 }
+        assertTrue(ScreenVisit.differsNear(before, dialog, 0.5, 0.5))
+        assertTrue(!ScreenVisit.differsNear(before, before.copyOf(), 0.5, 0.5))
     }
 
     @Test
@@ -165,5 +217,11 @@ class BridgeTest {
         // Quiet for an hour: a heartbeat.
         t += Reporter.HEARTBEAT_MS
         assertTrue(due(status(focus = "off", keep = "refused", battery = 19)))
+        // An install that didn't go is a change too.
+        t += Reporter.GAP_MS
+        val failed = status(focus = "off", keep = "refused", battery = 19).copy(install = "The update didn't install: her phone is short of space.")
+        assertTrue(!due(failed))
+        t += Reporter.SETTLE_MS
+        assertTrue(due(failed))
     }
 }

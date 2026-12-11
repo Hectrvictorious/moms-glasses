@@ -47,6 +47,45 @@ export async function open(key, dir, text) {
   }
 }
 
+/** Bytes sealed as [seal] seals text, left as bytes: a picture of her screen travels as a file (Seal.sealBytes). */
+export async function sealBytes(key, dir, plain, nonce = crypto.getRandomValues(new Uint8Array(12))) {
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: label(dir), tagLength: 128 }, key, plain),
+  );
+  const out = new Uint8Array(13 + sealed.length);
+  out[0] = 1;
+  out.set(nonce, 1);
+  out.set(sealed, 13);
+  return out;
+}
+
+/** The plain bytes of a file from [sealBytes], or null for anything not sealed with this key for this direction. */
+export async function openBytes(key, dir, b) {
+  try {
+    if (!(b instanceof Uint8Array) || b.length < 29 || b[0] !== 1) return null;
+    return new Uint8Array(
+      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(1, 13), additionalData: label(dir), tagLength: 128 }, key, b.slice(13)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A picture from her phone, opened: its note (FrameNote in Bridge) and the JPEG. The plain bytes are a 4-byte
+ * big-endian length, the note's JSON, then the JPEG. Null for anything else.
+ */
+export function splitFrame(plain) {
+  if (!plain || plain.length < 4) return null;
+  const n = new DataView(plain.buffer, plain.byteOffset, plain.byteLength).getUint32(0);
+  if (n > plain.length - 4) return null;
+  try {
+    return { note: JSON.parse(dec.decode(plain.subarray(4, 4 + n))), jpeg: plain.subarray(4 + n) };
+  } catch {
+    return null;
+  }
+}
+
 /** A phone's code, "ST1:" and 16 + 32 bytes: its two topics and its key. */
 export async function parseCode(text) {
   if (typeof text !== 'string' || !text.startsWith('ST1:')) return null;

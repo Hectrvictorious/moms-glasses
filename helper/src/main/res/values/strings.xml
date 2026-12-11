@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Super Twila screen helper</string>
+    <string name="service_label">Super Twila screen helper</string>
+    <string name="service_description">Lets Josh see your screen and tap on it when he is helping you from his page. Only Josh\'s page can ask, through Super Twila, sealed so no one else can read it. While he is looking, the top of your screen says so.</string>
+    <string name="about_title">Josh can help with your screen</string>
+    <string name="about_body">When Josh is helping you from his page, this lets him see your screen and tap on it for you. The top of your screen says when he is looking, and your glasses tell you too.\n\nThere is nothing you need to do here.</string>
+    <string name="about_off">For Josh: it is turned off. Open Accessibility, then Installed apps, then Super Twila screen helper, and turn it on. If Android says it is a restricted setting, open App info, then the menu at the top right, then Allow restricted settings, and turn it on again.</string>
+    <string name="about_on">It is on.</string>
+    <string name="open_accessibility">Open Accessibility</string>
+    <string name="open_app_info">Open App info</string>
+    <string name="looking">Josh is looking at your screen</string>
+</resources>

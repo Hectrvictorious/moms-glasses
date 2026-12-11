@@ -36,6 +36,10 @@ if (file("../visor-kit/settings.gradle.kts").exists()) includeBuild("../visor-ki
 apply(from = "gradle/pins.settings.gradle.kts")
 
 include(":app")
+// Super Twila's screen helper: lets Josh see and tap her screen, through Super Twila's bridge.
+include(":helper")
+// Rehearse, Josh's own app: his sermon manuscript, kept in place as he reads it aloud.
+include(":rehearse")
 
 include(":core:protocol")
 include(":core:transport")

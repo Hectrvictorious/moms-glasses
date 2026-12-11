@@ -14,6 +14,9 @@ object Seal {
     const val UP = "u"
     const val DOWN = "d"
 
+    /** A picture of her screen, sent as a file. */
+    const val FRAME = "f"
+
     private const val VERSION: Byte = 1
     private const val NONCE = 12
     private const val TAG_BITS = 128
@@ -26,6 +29,23 @@ object Seal {
         val sealed = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         return Base64.getUrlEncoder().withoutPadding().encodeToString(byteArrayOf(VERSION) + nonce + sealed)
     }
+
+    /** [plain] sealed as [seal] seals text, but left as bytes: a picture of her screen goes up as a file. */
+    fun sealBytes(key: ByteArray, direction: String, plain: ByteArray, nonce: ByteArray = ByteArray(NONCE).also(random::nextBytes)): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+        cipher.updateAAD(label(direction))
+        return byteArrayOf(VERSION) + nonce + cipher.doFinal(plain)
+    }
+
+    /** What the page does with a file from [sealBytes]: the bytes, or null. */
+    fun openBytes(key: ByteArray, direction: String, b: ByteArray): ByteArray? = runCatching {
+        if (b.size < 1 + NONCE + TAG_BITS / 8 || b[0] != VERSION) return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, b, 1, NONCE))
+        cipher.updateAAD(label(direction))
+        cipher.doFinal(b, 1 + NONCE, b.size - 1 - NONCE)
+    }.getOrNull()
 
     /** The plain text, or null for anything not sealed with [key] for [direction]. */
     fun open(key: ByteArray, direction: String, text: String): String? = runCatching {

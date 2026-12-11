@@ -25,8 +25,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** A release on GitHub, where its APK downloads from, and its published SHA-256 when there is one. */
-data class Release(val version: String, val url: String, val sum: String? = null)
+/**
+ * A release on GitHub, where its APK downloads from, and its published SHA-256 when there is one. [helper] and
+ * [helperSum] are the screen helper's APK and sum in the same release, when it carries one.
+ */
+data class Release(val version: String, val url: String, val sum: String? = null, val helper: String? = null, val helperSum: String? = null)
 
 /** Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. */
 @Singleton
@@ -64,6 +67,9 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         return _newer.value
     }
 
+    /** The latest release as GitHub has it now, newer or not: where the screen helper comes from. */
+    fun latestNow(): Release? = runCatching { latest() }.getOrNull()
+
     private fun check() {
         if (!BuildConfig.TAGGED) return
         // Offline or rate limited: the next tick tries again.
@@ -84,8 +90,15 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         return Release(version, prefs.getString(KEY_URL, null) ?: return null, prefs.getString(KEY_SUM, null))
     }
 
+    /** Debug builds: where a test phone finds its releases, in place of GitHub's. */
+    internal fun useTestReleases(url: String) {
+        check(BuildConfig.DEBUG)
+        prefs.edit().putString(KEY_TEST_LATEST, url).remove(KEY_CHECKED).commit()
+    }
+
     private fun latest(): Release? {
-        val http = URL(LATEST).openConnection() as HttpURLConnection
+        val where = if (BuildConfig.DEBUG) prefs.getString(KEY_TEST_LATEST, null) ?: LATEST else LATEST
+        val http = URL(where).openConnection() as HttpURLConnection
         try {
             http.connectTimeout = 10_000
             http.readTimeout = 10_000
@@ -95,12 +108,17 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             val json = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
             val assets = json.optJSONArray("assets")
             val all = assets?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
-            val apk = all.firstOrNull { it.optString("name").endsWith(".apk") }
-            val sum = all.firstOrNull { it.optString("name").endsWith(".apk.sha256") }
+            // A release can carry more than one app; this one is super-twila-<version>.apk, with its sum beside it.
+            val apk = all.firstOrNull { APK.matches(it.optString("name")) }
+            val sum = apk?.let { a -> all.firstOrNull { it.optString("name") == a.optString("name") + ".sha256" } }
+            val helper = all.firstOrNull { HELPER_APK.matches(it.optString("name")) }
+            val helperSum = helper?.let { h -> all.firstOrNull { it.optString("name") == h.optString("name") + ".sha256" } }
             return Release(
                 json.getString("tag_name").removePrefix("v"),
                 apk?.optString("browser_download_url") ?: json.getString("html_url"),
                 sum?.optString("browser_download_url"),
+                helper?.optString("browser_download_url"),
+                helperSum?.optString("browser_download_url"),
             )
         } finally {
             http.disconnect()
@@ -136,6 +154,9 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val KEY_URL = "url"
         const val KEY_SUM = "sum"
         const val KEY_TOLD = "told"
+        const val KEY_TEST_LATEST = "test_latest"
+        val APK = Regex("super-twila-[0-9][0-9A-Za-z.+-]*\\.apk")
+        val HELPER_APK = Regex("screen-helper-[0-9][0-9A-Za-z.+-]*\\.apk")
     }
 }
 

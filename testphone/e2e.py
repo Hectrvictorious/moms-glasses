@@ -1,0 +1,484 @@
+"""Super Twila's test phone: the real app on an Android emulator, with pretend glasses, talking to Josh's real page
+through the real ntfy.sh. Run by .github/workflows/test-phone.yml (testphone/run.sh), which builds two debug APKs:
+OLD (9.0.0, installed first) and NEW (9.0.1, served as the "latest release" so the app can update itself).
+
+Debug builds never use the page key built into Super Twila, so this phone only ever talks to the page made here.
+
+    OLD=out/old.apk NEW=out/super-twila-9.0.1.apk python3 testphone/e2e.py
+"""
+import base64, functools, hashlib, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
+import urllib.request, uuid
+from pathlib import Path
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parent.parent
+PKG = "com.hectrvictorious.momsglasses"
+RECEIVER = f"{PKG}/com.macedonga.visor.testphone.TestPhoneReceiver"
+HELPER = "com.hectrvictorious.momsglasses.helper"
+HELPER_SERVICE = f"{HELPER}/com.hectrvictorious.screenhelper.ScreenHelper"
+ABOUT = f"{HELPER}/com.hectrvictorious.screenhelper.AboutActivity"
+OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
+OUT.mkdir(parents=True, exist_ok=True)
+OLD = Path(os.environ["OLD"])
+NEW = Path(os.environ["NEW"])
+SLOW = 60_000  # ms: an ask to her phone and its answer, through ntfy.sh both ways
+
+checks = []
+PAGE = None  # Josh's page, once open: a failure prints what it says
+
+
+def check(name, ok, detail=""):
+    checks.append((name, bool(ok)))
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail and not ok else ""), flush=True)
+    return ok
+
+
+def step(name, fn):
+    """One check that may time out; a failure is recorded, with what her phone and the page said, and the run goes on."""
+    try:
+        fn()
+        return check(name, True)
+    except Exception as e:  # noqa: BLE001 - Playwright raises its own types
+        check(name, False, str(e).splitlines()[0][:300])
+        explain()
+        return False
+
+
+def explain():
+    """Her phone's last log lines and the page's own note, for a failure: the run's artifacts can be hard to reach."""
+    lines = [l for l in logcat().splitlines() if "Visor" in l]
+    print("    her phone's last lines:\n      " + "\n      ".join(l[-220:] for l in lines[-25:]), flush=True)
+    if PAGE is not None:
+        try:
+            print("    the page says:", PAGE.locator("#heard").inner_text(), "|", PAGE.locator("#screen-meta").inner_text(), "|",
+                  PAGE.locator("#screen-note").inner_text(), flush=True)
+            print("    what happened:", PAGE.locator("#results").inner_text().replace("\n", " / ")[:600], flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("    the page didn't say:", e, flush=True)
+    tasks = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities", check_rc=False).splitlines()
+             if "ActivityRecord{" in l and ("Hist" in l or "Resumed" in l)]
+    print("    her phone's activities:\n      " + "\n      ".join(l[:200] for l in tasks[:8]), flush=True)
+
+
+def adb(*args, check_rc=True):
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=180)
+    if check_rc and r.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def tell(action, *extras):
+    out = adb("shell", "am", "broadcast", "-n", RECEIVER, "-a", f"test.{action}", *extras)
+    if "Broadcast completed" not in out:
+        raise RuntimeError(f"the test phone didn't take {action}: {out.strip()}")
+
+
+def logcat():
+    return adb("logcat", "-d", "-s", "Visor:I", check_rc=False)
+
+
+def wait_log(text, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        if text in logcat():
+            return
+        time.sleep(2)
+    raise TimeoutError(f"no log line with {text!r} in {seconds}s")
+
+
+def version():
+    m = re.search(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PKG))
+    return m.group(1) if m else None
+
+
+def on_top():
+    """The activity her phone shows."""
+    out = adb("shell", "dumpsys", "activity", "activities", check_rc=False)
+    m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=].*? ([\w.]+/[\w.$]+)", out)
+    return m.group(1) if m else ""
+
+
+def wait_top(part, seconds=45):
+    end = time.time() + seconds
+    while time.time() < end:
+        if part in on_top():
+            return
+        time.sleep(1.5)
+    raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}")
+
+
+def helper_bound():
+    """Whether Android has the screen helper running. Read from dumpsys: a UI dump would switch it off while it runs."""
+    out = adb("shell", "dumpsys", "accessibility", check_rc=False)
+    bound = [l for l in out.splitlines() if "Bound services" in l]
+    if not bound:
+        return None  # this Android says it some other way
+    return any("screen helper" in l.lower() or HELPER in l for l in bound)
+
+
+def wait_helper(seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        b = helper_bound()
+        if b is None:
+            time.sleep(6)
+            return
+        if b:
+            return
+        time.sleep(1)
+    print("the screen helper isn't bound:", [l.strip() for l in adb("shell", "dumpsys", "accessibility", check_rc=False).splitlines() if "services" in l.lower()][:6], flush=True)
+
+
+def spot_of(text):
+    """Where a button with [text] is on her screen, as fractions of its width and height. Android's UI dump suspends
+    every accessibility service while it runs, the screen helper too, so this is never used during a look."""
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    xml = adb("shell", "cat", "/sdcard/ui.xml")
+    m = re.search(r'text="' + re.escape(text) + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml, re.IGNORECASE)
+    if not m:
+        raise RuntimeError(f"no {text!r} on her screen")
+    x1, y1, x2, y2 = map(int, m.groups())
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    return (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
+
+
+def notified(text):
+    return text in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False)
+
+
+def send_ask(page, act, **extra):
+    """An ask sealed here, as the page seals one, straight to her phone's topic: for asks the page would never make."""
+    code = json.loads(page.evaluate("() => localStorage.getItem('st.phone')"))["code"]
+    raw = base64.urlsafe_b64decode(code[4:] + "=" * (-len(code[4:]) % 4))
+    a = {"id": str(uuid.uuid4()), "t": int(time.time() * 1000), "act": act, **extra}
+    nonce = os.urandom(12)
+    sealed = b"\x01" + nonce + AESGCM(raw[16:]).encrypt(nonce, json.dumps(a).encode(), b"ST1d")
+    body = base64.urlsafe_b64encode(sealed).rstrip(b"=")
+    urllib.request.urlopen(urllib.request.Request(f"https://ntfy.sh/st{raw[:16].hex()}d", data=body, method="POST"), timeout=20).read()
+    return a["id"]
+
+
+def answer_to(page, ask_id, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        a = json.loads(page.evaluate("() => localStorage.getItem('st.asks') || '{}'")).get(ask_id)
+        if a and a.get("words"):
+            return a
+        time.sleep(2)
+    raise TimeoutError(f"no answer to {ask_id}")
+
+
+# --- the pretend GitHub: latest.json says which release is newest, and serves its APK and sum ---------------------
+SERVE = Path(tempfile.mkdtemp(prefix="releases-"))
+shutil.copy(NEW, SERVE / "super-twila-9.0.1.apk")
+(SERVE / "super-twila-9.0.1.apk.sha256").write_text(hashlib.sha256(NEW.read_bytes()).hexdigest() + "  super-twila-9.0.1.apk\n")
+# Other apps' APKs first, as a release with the screen helper would have them: the update must still pick Super Twila's.
+(SERVE / "screen-helper-9.0.1.apk").write_bytes(b"not this one")
+(SERVE / "super-twila-helper-9.0.1.apk").write_bytes(b"nor this one")
+
+
+def release(v):
+    base = "http://10.0.2.2:8001"
+    names = [f"screen-helper-{v}.apk", f"super-twila-helper-{v}.apk", f"super-twila-{v}.apk", f"super-twila-{v}.apk.sha256"]
+    assets = [] if v == "9.0.0" else [{"name": n, "browser_download_url": f"{base}/{n}"} for n in names]
+    (SERVE / "latest.json").write_text(json.dumps({"tag_name": f"v{v}", "html_url": f"{base}/", "assets": assets}))
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+release("9.0.0")
+releases = Server(("0.0.0.0", 8001), functools.partial(Quiet, directory=str(SERVE)))
+threading.Thread(target=releases.serve_forever, daemon=True).start()
+# Josh's page, as GitHub Pages serves it.
+site = Server(("127.0.0.1", 8000), functools.partial(Quiet, directory=str(ROOT / "bridge")))
+threading.Thread(target=site.serve_forever, daemon=True).start()
+
+# --- what ntfy.sh allows this address today, for the record --------------------------------------------------------
+try:
+    with urllib.request.urlopen("https://ntfy.sh/v1/account", timeout=20) as r:
+        account = json.load(r)
+    print("ntfy.sh limits:", json.dumps(account.get("limits")), "stats:", json.dumps(account.get("stats")), flush=True)
+except Exception as e:  # noqa: BLE001
+    print("ntfy.sh limits: couldn't read them,", e, flush=True)
+
+# --- the phone -------------------------------------------------------------------------------------------------------
+adb("logcat", "-c", check_rc=False)
+check("9.0.0 installed", version() == "9.0.0", version())
+
+
+def nudge(page):
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+
+ANSWERED = """([act, t0, answer]) => Object.values(JSON.parse(localStorage.getItem('st.asks') || '{}'))
+    .some((a) => a.act === act && a.t >= t0 && (a.words || '').includes(answer))"""
+
+
+def press(page, act, answer):
+    """Press one of Josh's buttons and wait for her phone's answer to that press, not an earlier one."""
+    t0 = page.evaluate("Date.now()")
+    page.click(f"button[data-act={act}]")
+    try:
+        page.wait_for_function(ANSWERED, arg=[act, t0, answer], timeout=SLOW)
+    except Exception:
+        asks = page.evaluate("localStorage.getItem('st.asks')")
+        raise TimeoutError(f"no answer {answer!r} to {act}; the page has {asks}")
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    ctx = browser.new_context(viewport={"width": 420, "height": 1100})
+    page = ctx.new_page()
+    PAGE = page
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto("http://127.0.0.1:8000/index.html")
+    expect(page.locator("#setup")).to_be_visible(timeout=15_000)
+    page.click("#make")
+    expect(page.locator("#key-text")).to_contain_text("STK1:", timeout=15_000)
+    key = page.locator("#key-text").inner_text().strip()
+    check("the page made its key", key.startswith("STK1:"))
+    # His page in a second browser (his phone as well as his PC), with a key of its own.
+    ctx2 = browser.new_context(viewport={"width": 420, "height": 900})
+    page2 = ctx2.new_page()
+    page2.on("pageerror", lambda e: errors.append(str(e)))
+    page2.goto("http://127.0.0.1:8000/index.html")
+    page2.click("#make")
+    expect(page2.locator("#key-text")).to_contain_text("STK1:", timeout=15_000)
+    key2 = page2.locator("#key-text").inner_text().strip()
+
+    tell("KEY", "--es", "key", f"{key},{key2}")
+    tell("RELEASES", "--es", "url", "http://10.0.2.2:8001/latest.json")
+    tell("START")
+
+    def first_hello():
+        wait_log("Test phone: the bridge runs with pretend glasses", 60)
+        for _ in range(12):
+            nudge(page)
+            if page.locator("#offer").is_visible():
+                break
+            time.sleep(5)
+        # The page's key is public, so the first phone too waits for Josh to say it is hers.
+        expect(page.locator("#offer")).to_be_visible(timeout=5_000)
+        page.click("#offer button.primary")
+        expect(page.locator("#status")).to_be_visible(timeout=5_000)
+        expect(page.locator("#rows")).to_contain_text("Connected", timeout=SLOW)
+
+    if not step("her phone says hello through ntfy.sh, and the page shows it", first_hello):
+        page.screenshot(path=str(OUT / "page-no-hello.png"), full_page=True)
+        print(logcat()[-6000:])
+        browser.close()
+        sys.exit(1)
+
+    def second_page():
+        for _ in range(12):
+            nudge(page2)
+            if page2.locator("#offer").is_visible():
+                break
+            time.sleep(5)
+        expect(page2.locator("#offer")).to_be_visible(timeout=5_000)
+        page2.click("#offer button.primary")
+        expect(page2.locator("#rows")).to_contain_text("Connected", timeout=SLOW)
+
+    step("his page in a second browser gets her phone too", second_page)
+    ctx2.close()
+
+    rows = page.locator("#rows").inner_text()
+    check("status: wearing, hearing help on, battery, app", all(t in rows for t in ("Yes", "On, and kept on.", "80%", "Super Twila 9.0.0")), rows)
+    check("status: updates install themselves", "Updates install themselves." in rows, rows)
+
+    step("voice boost up: answered", lambda: press(page, "boost_up", "Voice boost is now +1."))
+    step("voice boost up: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned up the voice boost.", 30))
+    step("check now shows the new boost", lambda: (press(page, "check", "Sent the latest."), expect(page.locator("#rows")).to_contain_text("+1", timeout=SLOW)))
+    step("voice boost down: answered", lambda: press(page, "boost_down", "Voice boost is now 0."))
+
+    tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
+    step("hearing help on: answered", lambda: press(page, "focus_on", "Asked the glasses to turn hearing help on."))
+    step("hearing help on: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned your hearing help on.", 30))
+
+    tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false")
+    step("glasses away: check now shows it", lambda: (press(page, "check", "Sent the latest."), expect(page.locator("#rows")).to_contain_text("Not connected", timeout=SLOW)))
+    step("reconnect: answered and done", lambda: (press(page, "reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
+    step("her log arrives", lambda: (page.click("button[data-act=send_log]"), expect(page.locator("#lines")).to_contain_text("Bridge: Josh asked to turn the voice boost up", timeout=SLOW)))
+
+    # --- her screen --------------------------------------------------------------------------------------------
+    tell("GLASSES", "--ez", "worn", "true")
+    step("her screen: says so while the helper is off",
+         lambda: press(page, "screen_start", "turned off in her phone's Accessibility settings"))
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+    wait_helper()
+    adb("shell", "am", "start", "-W", "-n", ABOUT)
+    time.sleep(2)
+    # Where the helper's Open Accessibility button is, found before the look (the UI dump suspends the helper), and
+    # time for Android to bring the helper back afterwards.
+    try:
+        spot = spot_of("Open Accessibility")
+    except Exception as e:  # noqa: BLE001
+        spot = None
+        print("no Open Accessibility button found:", e, flush=True)
+    time.sleep(2)
+    wait_helper()
+
+    def looking():
+        press(page, "screen_start", "Looking at her screen.")
+        page.wait_for_function("() => document.getElementById('shot').naturalWidth > 0", timeout=SLOW)
+        expect(page.locator("#screen-meta")).to_contain_text("Screen helper", timeout=SLOW)
+
+    looked = step("her screen: a picture of it reaches the page", looking)
+    step("her screen: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh is looking at your phone screen, to help.", 30))
+    check("her screen: her phone shows that Josh is looking", notified("Josh is looking at your screen"))
+    if looked:
+        page.screenshot(path=str(OUT / "page-screen.png"), full_page=True)
+
+    def picture():
+        m = re.search(r"Picture (\d+) of", page.locator("#screen-meta").inner_text())
+        return int(m.group(1)) if m else 0
+
+    seen = {}
+
+    def settled(quiet=4, limit=40):
+        """Until no new picture has come for [quiet] seconds, as Josh would look before he taps."""
+        end = time.time() + limit
+        last, since = picture(), time.time()
+        while time.time() < end:
+            time.sleep(1)
+            now = picture()
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet:
+                return
+
+    def tap_through():
+        assert spot, "no Open Accessibility button to tap"
+        fx, fy = spot
+        settled()
+        # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
+        box = page.locator("#shot").bounding_box()
+        page.locator("#shot").click(position={"x": box["width"] * fx, "y": box["height"] * fy})
+        wait_top("com.android.settings")
+        expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=SLOW)
+        # The picture of Settings once it has finished opening, not one from the way there.
+        settled()
+        expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=5_000)
+        seen["settings"] = picture()
+
+    step("her screen: a tap on the picture taps her screen", tap_through)
+
+    def back():
+        page.click("#screen button[data-key=back]")
+        wait_top(HELPER)
+        expect(page.locator("#screen-meta")).to_contain_text("Screen helper", timeout=SLOW)
+
+    step("her screen: Back", back)
+
+    def stale_tap():
+        # A tap made on the Settings picture, arriving after Back: her screen no longer looks that way.
+        assert seen.get("settings"), "no Settings picture to tap on"
+        look = max((a for a in json.loads(page.evaluate("() => localStorage.getItem('st.asks') || '{}'")).items()
+                    if a[1]["act"] == "screen_start"), key=lambda a: a[1]["t"])[0]
+        fx, fy = spot
+        a = answer_to(page, send_ask(page, "screen_tap", x=fx, y=fy, visit=look, frame=seen["settings"]))
+        assert a.get("ok") is False and "changed before that arrived" in a["words"], a
+        time.sleep(3)
+        assert HELPER in on_top(), on_top()
+
+    step("her screen: a tap meant for an older picture is not done", stale_tap)
+
+    def stop_looking():
+        page.click("#screen-stop")
+        expect(page.locator("#screen")).to_be_hidden(timeout=5_000)
+        wait_log("Bridge: Josh's look at her screen ended.", 60)
+        end = time.time() + 20
+        while notified("Josh is looking at your screen") and time.time() < end:
+            time.sleep(2)
+        assert not notified("Josh is looking at your screen"), "the notice stayed"
+
+    step("her screen: Stop looking ends it on her phone too", stop_looking)
+
+    # Trouble goes out by itself, within a minute or so, with nothing pressed.
+    tell("GLASSES", "--es", "keep", "refused", "--es", "focus", "off", "--ez", "worn", "true")
+
+    def trouble():
+        end = time.time() + 150
+        while time.time() < end:
+            nudge(page)
+            if "The glasses refused it." in page.locator("#rows").inner_text():
+                return
+            time.sleep(10)
+        raise TimeoutError("no trouble report in 150s")
+
+    step("trouble is reported without asking", trouble)
+
+    step("update when she has the latest", lambda: press(page, "update", "She already has the latest, 9.0.0."))
+
+    release("9.0.1")
+    tell("GLASSES", "--es", "keep", "on", "--es", "focus", "on", "--ez", "worn", "true")
+    step("update: answered", lambda: press(page, "update", "Installing 9.0.1."))
+    step("update: her glasses tell her first", lambda: wait_log("Pretend glasses said: Josh is updating your glasses app.", 30))
+
+    def updated():
+        end = time.time() + 180
+        while time.time() < end:
+            if version() == "9.0.1":
+                return
+            time.sleep(5)
+        raise TimeoutError(f"still {version()} after 180s")
+
+    step("the update installs itself, with no tap", updated)
+    check("Android never asked for a tap", "wants a tap" not in logcat())
+
+    def after_update():
+        # The update restarted the app. On her phone the glasses service starts the bridge again; here, the test phone.
+        time.sleep(20)
+        tell("START")
+        time.sleep(10)
+        press(page, "check", "Sent the latest.")
+        expect(page.locator("#rows")).to_contain_text("Super Twila 9.0.1", timeout=SLOW)
+
+    step("after the update the page hears 9.0.1, with the same pairing", after_update)
+
+    # A release her phone refuses (here an older build, sold as 9.0.2: Android won't go back a version) shows on his
+    # page, with why, as an update Samsung's Auto Blocker stopped would.
+    shutil.copy(OLD, SERVE / "super-twila-9.0.2.apk")
+    (SERVE / "super-twila-9.0.2.apk.sha256").write_text(hashlib.sha256(OLD.read_bytes()).hexdigest() + "  super-twila-9.0.2.apk\n")
+    release("9.0.2")
+
+    def refused_update():
+        press(page, "update", "Installing 9.0.2.")
+        end = time.time() + 120
+        while time.time() < end:
+            time.sleep(10)
+            press(page, "check", "Sent the latest.")
+            rows = page.locator("#rows").inner_text()
+            if "didn't install" in rows:
+                print("    the page says:", rows[rows.find("Last install"):].replace("\n", " ")[:300], flush=True)
+                return
+        raise TimeoutError("the refused update never showed on his page")
+
+    step("an update her phone refuses shows on his page, with why", refused_update)
+    check("and her app is still 9.0.1", version() == "9.0.1", version())
+
+    page.screenshot(path=str(OUT / "page.png"), full_page=True)
+    check("no page errors", not errors, "; ".join(errors))
+    browser.close()
+
+try:
+    with urllib.request.urlopen("https://ntfy.sh/v1/account", timeout=20) as r:
+        print("ntfy.sh after the run:", json.dumps(json.load(r).get("stats")), flush=True)
+except Exception as e:  # noqa: BLE001
+    print("ntfy.sh after the run: couldn't read it,", e, flush=True)
+
+(OUT / "logcat.txt").write_text(adb("logcat", "-d", check_rc=False))
+passed = sum(ok for _, ok in checks)
+print(f"{passed}/{len(checks)} passed")
+sys.exit(0 if passed == len(checks) else 1)

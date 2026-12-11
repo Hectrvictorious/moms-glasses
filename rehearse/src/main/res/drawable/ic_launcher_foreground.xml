@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A page of lines with a speech wave beside it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#F4EBD9"
+        android:pathData="M34,30h30a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-30a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#1F2A44"
+        android:pathData="M37,38h24v3h-24zM37,45h24v3h-24zM37,52h18v3h-18zM37,59h24v3h-24zM37,66h14v3h-14z" />
+    <path
+        android:fillColor="#F2B84B"
+        android:pathData="M37,45h24v3h-24z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F2B84B"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M74,46c3,3 3,13 0,16M80,41c6,6 6,20 0,26" />
+</vector>

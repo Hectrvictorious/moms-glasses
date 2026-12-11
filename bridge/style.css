@@ -30,3 +30,25 @@ button.link { padding: 0; border: 0; background: none; color: var(--accent); tex
 pre { white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; margin: 0; color: var(--quiet); }
 code { display: block; word-break: break-all; font-size: 0.8rem; padding: 10px; border-radius: 8px; background: var(--bg); margin: 8px 0; }
 footer { margin-top: 24px; font-size: 0.85rem; }
+.actions .wide { grid-column: 1 / -1; }
+.actions.three { grid-template-columns: 1fr 1fr 1fr; margin-top: 12px; }
+#screen { margin-top: 20px; padding-top: 4px; border-top: 1px solid var(--line); }
+#screen h2 { margin-top: 12px; }
+#screen-meta { margin: 0 0 10px; font-size: 0.9rem; }
+#screen-note { min-height: 1.45em; margin: 10px 0 0; color: var(--warn); }
+#shot-box { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; line-height: 0; }
+#shot { display: block; max-width: 100%; max-height: 78vh; width: auto; height: auto; border-radius: 16px;
+  border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+#touch { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+  border: 3px solid var(--accent); background: rgba(179, 38, 30, 0.18); pointer-events: none;
+  animation: touch 0.9s ease-out forwards; }
+#touch.hold { border-style: double; border-width: 6px; }
+#touch.swipe { border-style: dashed; }
+@keyframes touch { from { transform: scale(0.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+#type-form { display: flex; gap: 10px; margin-top: 12px; }
+#type-form input { flex: 1; min-width: 0; font: inherit; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); }
+#screen .small { font-size: 0.85rem; margin: 12px 0; }
+#screen-stop { width: 100%; }
+#offer p { margin-top: 0; }
+#offer button { margin-right: 10px; }

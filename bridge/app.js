@@ -1,5 +1,6 @@
-// Josh's side of the bridge: finds her phone by its hello, shows what it reports, and sends the few asks it takes.
-import { seal, open, parseCode, makePageKeys, pageKeyText, helloTopic, openHello } from './crypto.js';
+// Josh's side of the bridge: finds her phone by its hello, shows what it reports, sends the few asks it takes, and
+// shows her screen when he asks to see it.
+import { seal, open, openBytes, splitFrame, parseCode, makePageKeys, pageKeyText, helloTopic, openHello } from './crypto.js';
 
 const NTFY = 'https://ntfy.sh';
 const $ = (id) => document.getElementById(id);
@@ -74,6 +75,33 @@ const ACTS = {
   reconnect: 'Reconnect the glasses',
   send_log: 'Get her log',
   update: 'Install the latest update',
+  screen_start: 'See her screen',
+  screen_stop: 'Stop looking',
+  screen_end: 'Her screen',
+  screen_tap: 'Tap on her screen',
+  screen_swipe: 'Swipe on her screen',
+  screen_key: 'Button on her screen',
+  screen_type: 'Typing on her screen',
+};
+// Asks her phone answers only when they fail: taps, swipes, buttons and typing on her screen, and "still looking".
+const HANDS = new Set(['screen_tap', 'screen_swipe', 'screen_key', 'screen_type', 'screen_still']);
+// Apps she is likely to have open, by the name she knows them by.
+const APPS = {
+  'com.android.settings': 'Settings',
+  'com.android.systemui': 'Phone menus',
+  'com.sec.android.app.launcher': 'Home screen',
+  'com.google.android.apps.nexuslauncher': 'Home screen',
+  'com.samsung.android.messaging': 'Messages',
+  'com.google.android.apps.messaging': 'Messages',
+  'com.samsung.android.dialer': 'Phone',
+  'com.google.android.dialer': 'Phone',
+  'com.samsung.android.app.contacts': 'Contacts',
+  'com.hectrvictorious.momsglasses': 'Super Twila',
+  'com.hectrvictorious.momsglasses.helper': 'Screen helper',
+  'com.facebook.stella': 'Meta AI',
+  'com.google.android.gm': 'Gmail',
+  'com.android.chrome': 'Chrome',
+  'com.sec.android.app.sbrowser': 'Samsung Internet',
 };
 
 let keys = null;
@@ -82,18 +110,31 @@ let phone = null;
 let note = '';
 let timer = null;
 let quickUntil = 0;
-const state = { report: store.get('report', null), asks: store.get('asks', {}), logs: {}, offer: null };
+const state = { report: store.get('report', null), asks: store.get('asks', {}), logs: {}, offer: null, hands: {} };
+
+// A look at her screen. While one is open her phone's topic is streamed, so each picture arrives as it is sent; a
+// picture is fetched only when it is the newest.
+const look = {
+  key: null, // the id of the ask that started it; her phone's pictures carry it
+  frame: null, // the note of the picture shown
+  url: null,
+  newest: null, // the newest picture's file, waiting to be fetched
+  fetching: false,
+  words: '',
+  askedAt: 0,
+  stillAt: 0,
+  stop: null, // a sealed "stop", ready for when the page closes
+};
 
 async function usePhone(saved) {
   const code = saved && (await parseCode(saved.code));
+  // A stream open on another phone's topic stops with the change.
+  endStream();
   phone = code ? { ...code, label: saved.label, app: saved.app } : null;
 }
 
-async function poll(topic, sinceKey) {
-  const since = store.get(sinceKey, '12h');
-  const res = await fetch(`${NTFY}/${topic}/json?poll=1&since=${encodeURIComponent(since)}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
-  const events = (await res.text())
+function parseLines(text) {
+  return text
     .split('\n')
     .filter(Boolean)
     .map((line) => {
@@ -104,6 +145,13 @@ async function poll(topic, sinceKey) {
       }
     })
     .filter((e) => e && e.event === 'message');
+}
+
+async function poll(topic, sinceKey) {
+  const since = store.get(sinceKey, '12h');
+  const res = await fetch(`${NTFY}/${topic}/json?poll=1&since=${encodeURIComponent(since)}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
+  const events = parseLines(await res.text());
   if (events.length) store.set(sinceKey, events[events.length - 1].id);
   return events;
 }
@@ -121,63 +169,104 @@ async function hellos() {
     if (!(await parseCode(hello.code))) continue;
     const known = store.get('phone', null);
     const saved = { code: hello.code, label: hello.phone, app: hello.app, t: hello.t };
-    if (!known) {
-      store.set('phone', saved);
-      await usePhone(saved);
-    } else if (known.code === hello.code) {
+    if (known && known.code === hello.code) {
       store.set('phone', { ...known, app: hello.app, t: hello.t });
       phone.app = hello.app;
     } else if (!state.offer || state.offer.t < hello.t) {
-      // A phone with a new code: a reinstall, or someone else's. Josh says which.
+      // This page's key is public, so any phone could say hello with it. Josh says which one is hers.
       state.offer = saved;
     }
   }
 }
 
-async function reports() {
-  for (const e of await poll(phone.up, 'since.up')) {
-    const plain = await open(phone.key, 'u', e.message || '');
-    if (!plain) continue;
-    let r;
-    try {
-      r = JSON.parse(plain);
-    } catch {
-      continue;
+/** One message on her phone's topic: a report, an answer, a part of her log, or a picture of her screen. */
+async function take(e) {
+  if (e.attachment && /^f\d+\.bin$/.test(e.attachment.name || '')) {
+    // A picture: only while a look is open, and only the newest is fetched.
+    if (look.key) {
+      look.newest = e.attachment.url;
+      fetchPicture();
     }
-    if (r.kind === 'status') {
-      if (!state.report || r.t >= state.report.t) {
-        state.report = r;
-        store.set('report', r);
-      }
-    } else if (r.kind === 'done' && r.ask) {
-      const a = state.asks[r.ask] || { act: '?', t: r.t };
-      Object.assign(a, { ok: r.ok, words: r.words, doneAt: r.t });
-      state.asks[r.ask] = a;
-    } else if (r.kind === 'log' && r.ask) {
-      const log = (state.logs[r.ask] ||= { parts: r.parts, got: {} });
-      log.got[r.part] = r.lines || [];
-    }
+    return;
   }
+  const plain = await open(phone.key, 'u', e.message || '');
+  if (!plain) return;
+  let r;
+  try {
+    r = JSON.parse(plain);
+  } catch {
+    return;
+  }
+  if (r.kind === 'status') {
+    if (!state.report || r.t >= state.report.t) {
+      state.report = r;
+      store.set('report', r);
+    }
+  } else if (r.kind === 'done' && r.ask) {
+    const hand = state.hands[r.ask];
+    if (hand) {
+      // Only a tap or button that didn't go is answered; it shows by the picture.
+      if (look.key) look.words = r.words;
+      state.asks[r.ask] = { ...hand, ok: r.ok, words: r.words, doneAt: r.t };
+      return;
+    }
+    const a = state.asks[r.ask] || { act: '?', t: r.t };
+    Object.assign(a, { ok: r.ok, words: r.words, doneAt: r.t });
+    state.asks[r.ask] = a;
+    if (r.ask === look.key) {
+      if (r.ok === false) endLook();
+      else if (!look.frame) look.words = r.words;
+    }
+  } else if (r.kind === 'log' && r.ask) {
+    const log = (state.logs[r.ask] ||= { parts: r.parts, got: {} });
+    log.got[r.part] = r.lines || [];
+  } else if (r.kind === 'screen_note' && r.ask && r.ask === look.key) {
+    look.words = r.words;
+  } else if (r.kind === 'screen_end' && r.ask && r.ask === look.key) {
+    state.asks[`${r.ask}-end`] = { act: 'screen_end', t: r.t, ok: true, words: r.words, doneAt: r.t };
+    endLook();
+  }
+}
+
+function keepAsks() {
   const kept = Object.entries(state.asks).sort((a, b) => b[1].t - a[1].t).slice(0, 20);
   state.asks = Object.fromEntries(kept);
   store.set('asks', state.asks);
 }
 
-async function ask(act) {
-  if (!phone) return;
-  const a = { id: crypto.randomUUID(), t: Date.now(), act };
-  state.asks[a.id] = { act, t: a.t };
+async function reports() {
+  for (const e of await poll(phone.up, 'since.up')) await take(e);
+  keepAsks();
+}
+
+/** Seals an ask for her phone: its id, the moment, the act and anything the act carries. */
+async function sealAsk(act, extra = {}) {
+  const a = { id: crypto.randomUUID(), t: Date.now(), act, ...extra };
+  return { a, body: await seal(phone.key, 'd', JSON.stringify(a)) };
+}
+
+async function ask(act, extra = {}) {
+  if (!phone) return null;
+  const { a, body } = await sealAsk(act, extra);
+  const quiet = HANDS.has(act);
+  if (quiet) state.hands[a.id] = { act, t: a.t };
+  else state.asks[a.id] = { act, t: a.t };
   render();
   try {
-    const res = await fetch(`${NTFY}/${phone.down}`, { method: 'POST', body: await seal(phone.key, 'd', JSON.stringify(a)) });
+    const res = await fetch(`${NTFY}/${phone.down}`, { method: 'POST', body });
     if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
   } catch (e) {
-    Object.assign(state.asks[a.id], { ok: false, words: `Couldn't send it: ${e.message}.` });
+    const failed = { act, t: a.t, ok: false, words: `Couldn't send it: ${e.message}.` };
+    state.asks[a.id] = failed;
+    if (quiet && look.key) look.words = failed.words;
   }
-  store.set('asks', state.asks);
-  quickUntil = Date.now() + 90_000;
+  if (!quiet) {
+    store.set('asks', state.asks);
+    quickUntil = Date.now() + 90_000;
+    listen();
+  }
   render();
-  schedule(1500);
+  return a.id;
 }
 
 function schedule(ms) {
@@ -185,12 +274,13 @@ function schedule(ms) {
   timer = setTimeout(tick, ms);
 }
 
-// ntfy.sh allows one request every 5 seconds from an address over time, so the page asks sparingly.
+// ntfy.sh allows a burst of requests from an address, then one every 5 seconds or so, so the page asks sparingly:
+// a poll every 15 seconds while it is open, and while an answer or a picture is awaited, one stream.
 let helloPolledAt = 0;
 
 async function tick() {
   if (document.hidden) return;
-  let wait = Date.now() < quickUntil ? 3000 : 15000;
+  let wait = 15000;
   try {
     if (keys) {
       // Once her phone is known, a new hello (a reinstall) is looked for every few minutes.
@@ -198,7 +288,9 @@ async function tick() {
         await hellos();
         helloPolledAt = Date.now();
       }
-      if (phone) await reports();
+      // While an answer is awaited or a look is open, the stream brings everything.
+      if (phone && !streaming) await reports();
+      if (look.key) stillLooking();
     }
     note = '';
   } catch (e) {
@@ -209,6 +301,261 @@ async function tick() {
   schedule(wait);
 }
 
+// --- her screen ------------------------------------------------------------------------------------------------------
+
+let streaming = null;
+let streamEnds = 0;
+let streamNote = '';
+
+/**
+ * Her phone's topic as one long request while a look is open or an answer is awaited: what she sends arrives the
+ * moment she sends it, for one request instead of a poll every few seconds.
+ */
+function listen() {
+  if (!phone) return;
+  stream();
+  clearTimeout(streamEnds);
+  if (!look.key) streamEnds = setTimeout(quieten, Math.max(0, quickUntil - Date.now()) + 100);
+}
+
+/** Back to the slow poll once nothing is awaited. */
+function quieten() {
+  if (look.key || Date.now() < quickUntil) listen();
+  else endStream();
+}
+
+async function stream() {
+  if (streaming) return;
+  const ctl = new AbortController();
+  streaming = ctl;
+  let wait = 1000;
+  while (streaming === ctl) {
+    try {
+      const since = store.get('since.up', '12h');
+      const res = await fetch(`${NTFY}/${phone.up}/json?since=${encodeURIComponent(since)}`, { cache: 'no-store', signal: ctl.signal });
+      if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
+      if (streamNote) {
+        streamNote = '';
+        render();
+      }
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const cut = buffer.lastIndexOf('\n');
+        if (cut < 0) continue;
+        const events = parseLines(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 1);
+        for (const e of events) {
+          store.set('since.up', e.id);
+          await take(e);
+        }
+        if (events.length) {
+          keepAsks();
+          render();
+        }
+      }
+      wait = 1000;
+    } catch (e) {
+      if (streaming !== ctl) break;
+      streamNote = `Can't reach ntfy right now (${e.message}). Trying again.`;
+      if (look.key) look.words = `The pictures can't get through right now (${e.message}). Trying again.`;
+      wait = Math.min(wait * 2, 30_000);
+      render();
+    }
+    await new Promise((r) => setTimeout(r, wait));
+  }
+}
+
+function endStream() {
+  clearTimeout(streamEnds);
+  streaming?.abort();
+  streaming = null;
+  streamNote = '';
+}
+
+/** Fetches the newest picture, opens it and shows it; any that came in meanwhile wait for the next round. */
+async function fetchPicture() {
+  if (look.fetching) return;
+  look.fetching = true;
+  try {
+    while (look.newest && look.key) {
+      const url = look.newest;
+      look.newest = null;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        look.words = res.status === 404 ? 'A picture expired before it arrived.' : `A picture didn't arrive (ntfy answered ${res.status}).`;
+        continue;
+      }
+      const frame = splitFrame(await openBytes(phone.key, 'f', new Uint8Array(await res.arrayBuffer())));
+      // Another look's picture, or something that isn't from her phone.
+      if (!frame || frame.note.v !== look.key) continue;
+      if (look.frame && frame.note.n < look.frame.n) continue;
+      const next = URL.createObjectURL(new Blob([frame.jpeg], { type: 'image/jpeg' }));
+      const old = look.url;
+      look.url = next;
+      look.frame = frame.note;
+      look.words = '';
+      $('shot').src = next;
+      if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+      renderLook();
+    }
+  } catch (e) {
+    look.words = `A picture didn't arrive (${e.message}).`;
+  } finally {
+    look.fetching = false;
+    renderLook();
+  }
+}
+
+async function startLook() {
+  if (!phone) return;
+  if (!look.key) {
+    look.frame = null;
+    look.words = 'Asking her phone…';
+    look.askedAt = Date.now();
+  }
+  look.key = 'pending';
+  renderLook();
+  $('screen').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const id = await ask('screen_start');
+  if (!id || state.asks[id]?.ok === false) {
+    endLook();
+    return;
+  }
+  look.key = id;
+  look.stillAt = Date.now();
+  await readyStop();
+  listen();
+  render();
+}
+
+/** A minute's "still looking" keeps the look going while this page stays open and in view. */
+function stillLooking() {
+  if (!look.key || look.key === 'pending' || document.hidden) return;
+  if (Date.now() - look.stillAt < 60_000) return;
+  look.stillAt = Date.now();
+  ask('screen_still');
+  readyStop();
+  if (!look.frame && Date.now() - look.askedAt > 60_000) look.words = 'No picture yet. Her phone may be offline or asleep.';
+}
+
+// A stop sealed ahead of time, so closing the page can still send it.
+async function readyStop() {
+  if (!phone) return;
+  look.stop = (await sealAsk('screen_stop')).body;
+}
+
+function endLook() {
+  look.key = null;
+  look.newest = null;
+  look.stop = null;
+  quieten();
+  render();
+}
+
+async function stopLook() {
+  endLook();
+  await ask('screen_stop');
+}
+
+/** Where on her screen a pointer is, as fractions of its width and height. */
+function spot(e) {
+  const box = $('shot').getBoundingClientRect();
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  return { x: clamp((e.clientX - box.left) / box.width), y: clamp((e.clientY - box.top) / box.height) };
+}
+
+// A tap or drag carries the picture it was made on, so her phone does it only if her screen still looks that way. The
+// keys and scroll buttons don't depend on where ([anchored] false), so a picture not shown here yet doesn't stop them.
+function hand(act, extra, anchored = true) {
+  if (!look.key || look.key === 'pending') return;
+  const on = look.frame && anchored ? { visit: look.frame.v, frame: look.frame.n } : {};
+  look.words = act === 'screen_type' ? 'Typing it…' : '';
+  ask(act, { ...extra, ...on });
+  renderLook();
+}
+
+function showTouch(x, y, kind) {
+  const dot = $('touch');
+  dot.hidden = true;
+  void dot.offsetWidth; // so the ring starts over for a quick second tap
+  dot.className = kind;
+  dot.style.left = `${x * 100}%`;
+  dot.style.top = `${y * 100}%`;
+  dot.hidden = false;
+  clearTimeout(showTouch.timer);
+  showTouch.timer = setTimeout(() => (dot.hidden = true), 900);
+}
+
+function wireScreen() {
+  const shot = $('shot');
+  let down = null;
+  shot.addEventListener('pointerdown', (e) => {
+    if (!look.frame) return;
+    e.preventDefault();
+    shot.setPointerCapture(e.pointerId);
+    down = { ...spot(e), at: performance.now() };
+  });
+  shot.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const to = spot(e);
+    const from = down;
+    down = null;
+    const ratio = look.frame ? look.frame.h / look.frame.w : 2;
+    if (Math.hypot(to.x - from.x, (to.y - from.y) * ratio) > 0.04) {
+      showTouch(to.x, to.y, 'swipe');
+      hand('screen_swipe', { x: from.x, y: from.y, x2: to.x, y2: to.y });
+    } else {
+      const hold = performance.now() - from.at > 600;
+      showTouch(from.x, from.y, hold ? 'hold' : 'tap');
+      hand('screen_tap', { x: from.x, y: from.y, hold });
+    }
+  });
+  shot.addEventListener('pointercancel', () => (down = null));
+  shot.addEventListener('contextmenu', (e) => e.preventDefault());
+  for (const b of document.querySelectorAll('[data-key]')) b.onclick = () => hand('screen_key', { text: b.dataset.key }, false);
+  // A scroll is a swipe in the middle of her screen: up shows what is above, down what is below.
+  const scroll = { up: [0.3, 0.75], down: [0.75, 0.3] };
+  for (const b of document.querySelectorAll('[data-scroll]')) {
+    b.onclick = () => {
+      const [y, y2] = scroll[b.dataset.scroll];
+      hand('screen_swipe', { x: 0.5, y, x2: 0.5, y2 }, false);
+    };
+  }
+  $('type-form').onsubmit = (e) => {
+    e.preventDefault();
+    const text = $('type-text').value;
+    if (!text) return;
+    hand('screen_type', { text });
+    $('type-text').value = '';
+  };
+  $('screen-stop').onclick = () => stopLook();
+  window.addEventListener('pagehide', () => {
+    if (look.key && look.stop && phone) fetch(`${NTFY}/${phone.down}`, { method: 'POST', body: look.stop, keepalive: true });
+  });
+}
+
+function renderLook() {
+  const open = !!look.key;
+  $('screen').hidden = !open;
+  if (!open) return;
+  const f = look.frame;
+  $('shot-box').hidden = !f;
+  const parts = [];
+  if (f) {
+    parts.push(`Picture ${f.n} of ${f.max}, ${time(f.t, true)}`);
+    if (f.app) parts.push(APPS[f.app] || f.app);
+  }
+  $('screen-meta').textContent = parts.join(' · ');
+  $('screen-note').textContent = look.words || (f ? '' : 'Waiting for the first picture…');
+  for (const b of document.querySelectorAll('#screen [data-key], #screen [data-scroll], #type-form button')) b.disabled = !f;
+}
+
+// --- the rest of the page --------------------------------------------------------------------------------------------
+
 function ago(t) {
   const s = Math.max(0, (Date.now() - t) / 1000);
   if (s < 60) return 'just now';
@@ -217,7 +564,8 @@ function ago(t) {
   return new Date(t).toLocaleString();
 }
 
-const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const time = (t, seconds = false) =>
+  new Date(t).toLocaleTimeString([], seconds ? { hour: 'numeric', minute: '2-digit', second: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
 const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
 
 function rows(r) {
@@ -233,18 +581,19 @@ function rows(r) {
   const app = [`Super Twila ${r.app || '?'}`, r.newer ? 'warn' : '', r.newer ? `${r.newer} is out.` : 'Up to date.'];
   app[2] += r.installs ? ' Updates install themselves.' : ' Updates need "Install unknown apps" allowed on her phone.';
   out.push(['App', ...app]);
+  if (r.install) out.push(['Last install', r.install, 'bad']);
   return out;
 }
 
 function render() {
   $('setup').hidden = !!keys;
-  $('waiting').hidden = !keys || !!phone;
+  $('waiting').hidden = !keys || !!phone || !!state.offer;
   $('status').hidden = !phone;
   const r = state.report;
-  $('heard').textContent = note || (!keys
+  $('heard').textContent = note || streamNote || (!keys
     ? 'Not set up yet.'
     : !phone
-      ? "Her phone hasn't said hello yet."
+      ? (state.offer ? 'A phone said hello. Is it hers?' : "Her phone hasn't said hello yet.")
       : r
         ? `${phone.label} · last heard ${ago(r.t)}`
         : `${phone.label} · waiting for the first report`);
@@ -268,44 +617,46 @@ function render() {
   }
 
   const offer = state.offer;
-  let banner = document.getElementById('offer');
-  if (offer && !banner) {
-    banner = document.createElement('section');
-    banner.id = 'offer';
-    $('status').before(banner);
-  }
-  if (banner) {
-    banner.hidden = !offer;
-    if (offer) {
-      banner.replaceChildren();
-      const p = document.createElement('p');
-      p.textContent = `A phone with a new code said hello (${offer.label}, Super Twila ${offer.app}, ${ago(offer.t)}). ` +
-        'Reinstalling Super Twila does this. Use it only if it is hers.';
-      const use = document.createElement('button');
-      use.className = 'primary';
-      use.textContent = 'Use this phone';
-      use.onclick = async () => {
-        store.set('phone', offer);
-        store.set('since.up', '12h');
-        store.set('report', null);
-        state.report = null;
-        state.offer = null;
-        await usePhone(offer);
-        schedule(0);
-      };
-      const ignore = document.createElement('button');
-      ignore.textContent = 'Ignore';
-      ignore.onclick = () => {
-        state.offer = null;
-        render();
-      };
-      banner.append(p, use, ignore);
-    }
+  const banner = $('offer');
+  banner.hidden = !offer;
+  if (offer) {
+    banner.replaceChildren();
+    const p = document.createElement('p');
+    p.textContent = phone
+      ? `A phone with a new code said hello (${offer.label}, Super Twila ${offer.app}, ${ago(offer.t)}). ` +
+        'Reinstalling Super Twila does this. Use it only if it is hers.'
+      : `A phone said hello: ${offer.label}, Super Twila ${offer.app}, ${ago(offer.t)}. ` +
+        'Use it if it is hers. This page answers only the phone you pick.';
+    const use = document.createElement('button');
+    use.className = 'primary';
+    use.textContent = 'Use this phone';
+    use.onclick = async () => {
+      endLook();
+      store.set('phone', offer);
+      store.set('since.up', '12h');
+      store.set('report', null);
+      state.report = null;
+      state.offer = null;
+      await usePhone(offer);
+      // Her phone hears from this page at once, so it stops saying hello and sends its first report.
+      await ask('check');
+    };
+    const ignore = document.createElement('button');
+    ignore.textContent = 'Ignore';
+    ignore.onclick = () => {
+      state.offer = null;
+      render();
+    };
+    banner.append(p, use, ignore);
   }
 
   const list = $('results');
   list.replaceChildren();
-  const asks = Object.values(state.asks).sort((a, b) => b.t - a.t).slice(0, 8);
+  // Answers to asks this page didn't make (his page in another browser) are kept, not shown.
+  const asks = Object.values(state.asks)
+    .filter((a) => a.act !== '?' && (!HANDS.has(a.act) || a.ok === false))
+    .sort((a, b) => b.t - a.t)
+    .slice(0, 8);
   for (const a of asks) {
     const li = document.createElement('li');
     const waiting = a.words == null;
@@ -323,6 +674,7 @@ function render() {
   $('lines').textContent = lines.join('\n') || 'Nothing yet.';
 
   for (const b of document.querySelectorAll('[data-act]')) b.disabled = !phone;
+  renderLook();
 }
 
 async function showKey() {
@@ -352,7 +704,10 @@ async function start() {
     $('copy').textContent = 'Copied';
   };
   $('key-show').onclick = () => (keys ? showKey() : null);
-  for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => ask(b.dataset.act);
+  for (const b of document.querySelectorAll('[data-act]')) {
+    b.onclick = () => (b.dataset.act === 'screen_start' ? startLook() : ask(b.dataset.act));
+  }
+  wireScreen();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     helloPolledAt = 0;

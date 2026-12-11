@@ -13,23 +13,40 @@ SITE = tempfile.mkdtemp(prefix="bridge-page-")
 shutil.copytree(HERE.parent, SITE, ignore=shutil.ignore_patterns("test"), dirs_exist_ok=True)
 for f in ("phone.html", "phone.js"):
     shutil.copy(HERE / f, SITE)
-PORT = 8765
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-server = socketserver.TCPServer(("127.0.0.1", PORT), functools.partial(Quiet, directory=SITE))
+# Any free port: a run just before may still hold the last one.
+server = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=SITE))
+PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 topics = {}
+files = {}
 def ntfy(route):
     req = route.request
     url = urlparse(req.url)
     parts = url.path.strip("/").split("/")
     topic = parts[0]
+    cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, PUT, POST", "Access-Control-Allow-Headers": "*"}
+    if req.method == "OPTIONS":
+        return route.fulfill(status=204, headers=cors, body="")
+    if topic == "file":
+        body = files.get(parts[1])
+        return route.fulfill(status=200 if body else 404, headers=cors, content_type="application/octet-stream", body=body or b"")
     msgs = topics.setdefault(topic, [])
-    cors = {"Access-Control-Allow-Origin": "*"}
+    if req.method == "PUT":
+        # A file, as ntfy keeps an attachment: the message names it and says where to fetch it.
+        fid = secrets.token_hex(6) + ".bin"
+        files[fid] = req.post_data_buffer
+        name = req.headers.get("filename", "file")
+        m = {"id": secrets.token_hex(6), "time": int(time.time()), "event": "message", "topic": topic,
+             "message": "You received a file: " + name,
+             "attachment": {"name": name, "type": "application/octet-stream", "size": len(files[fid]), "url": "https://ntfy.sh/file/" + fid}}
+        msgs.append(m)
+        return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(m))
     if req.method == "POST":
         m = {"id": secrets.token_hex(6), "time": int(time.time()), "event": "message", "topic": topic, "message": req.post_data or ""}
         msgs.append(m)
@@ -52,6 +69,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME") or None, headless=True)
     ctx = browser.new_context(viewport={"width": 420, "height": 900})
     ctx.route("https://ntfy.sh/**", ntfy)
+    gets = []
+    ctx.on("request", lambda r: gets.append(r.url) if r.method == "GET" and "/json?" in r.url and r.url.split("/")[3].endswith("u") else None)
     page = ctx.new_page()
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -70,7 +89,14 @@ with sync_playwright() as p:
     phone.goto(f"http://127.0.0.1:{PORT}/phone.html?key={key}")
     expect(phone.locator("#log")).to_contain_text("STATUS", timeout=10000)
     nudge(page)
+    # The page's key is public: even the first phone waits for Josh to say it is hers.
+    expect(page.locator("#offer")).to_be_visible(timeout=10000)
+    check("the first phone is offered, not taken", "SM-F741U" in page.locator("#offer").inner_text() and page.locator("#status").is_hidden())
+    page.click("#offer button.primary")
     expect(page.locator("#status")).to_be_visible(timeout=10000)
+    expect(phone.locator("#log")).to_contain_text("ASK check", timeout=15000)
+    check("picking it says hello back at once", True)
+    expect(page.locator("#rows")).to_contain_text("Connected", timeout=15000)
     rows = page.locator("#rows").inner_text()
     check("status: connected, wearing, hearing help on", "Connected" in rows and "On, and kept on." in rows and "Yes" in rows)
     check("battery, phone and app rows", "64%" in rows and "81%" in rows and "1.1.1 is out." in rows and "install themselves" in rows)
@@ -82,6 +108,8 @@ with sync_playwright() as p:
     expect(page.locator("#results")).to_contain_text("Voice boost is now +1.", timeout=15000)
     expect(page.locator("#rows")).to_contain_text("+1", timeout=15000)
     check("voice boost up answered and shown", True)
+    # ntfy.sh allows an address few requests: an awaited answer comes on one stream, not a poll every few seconds.
+    check("answers come on a stream, not quick polls", any("poll=1" not in u for u in gets))
 
     page.click("button[data-act=send_log]")
     expect(page.locator("#lines")).to_contain_text("Bridge: three", timeout=15000)
@@ -91,7 +119,57 @@ with sync_playwright() as p:
     page.click("button[data-act=focus_on]")
     expect(page.locator("#results")).to_contain_text("turn hearing help on.", timeout=15000)
     check("hearing help ask answered", True)
-    check("the phone read every ask", all(a in phone.locator("#log").inner_text() for a in ("ASK boost_up", "ASK send_log", "ASK focus_on")) and "UNREADABLE" not in phone.locator("#log").inner_text())
+    check("the phone read every ask", all(a in phone.locator("#log").inner_text() for a in ("ASK check", "ASK boost_up", "ASK send_log", "ASK focus_on")) and "UNREADABLE" not in phone.locator("#log").inner_text())
+
+    # Her screen: a picture arrives, a tap on it reaches her phone with where and on which picture, buttons and
+    # typing go, a refusal shows by the picture, and the look ends from either side.
+    page.click("button[data-act=screen_start]")
+    expect(page.locator("#screen")).to_be_visible(timeout=5000)
+    expect(phone.locator("#log")).to_contain_text("PICTURE 1 home", timeout=15000)
+    page.wait_for_function("() => document.getElementById('shot').naturalWidth === 360", timeout=15000)
+    check("a picture of her screen shows", "Picture 1 of 80" in page.locator("#screen-meta").inner_text() and "Home screen" in page.locator("#screen-meta").inner_text())
+    # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
+    box = page.locator("#shot").bounding_box()
+    page.locator("#shot").click(position={"x": box["width"] * 0.5, "y": box["height"] * 0.25})
+    expect(phone.locator("#log")).to_contain_text("HAND screen_tap", timeout=15000)
+    hand = [l for l in phone.locator("#log").inner_text().splitlines() if l.startswith("HAND screen_tap")][-1]
+    tap = json.loads(hand.split(" ", 2)[2])
+    check("a tap goes where it was made, on that picture", abs(tap["x"] - 0.5) < 0.02 and abs(tap["y"] - 0.25) < 0.02 and tap["visit"] and tap["frame"] == 1 and tap["hold"] is False)
+    page.wait_for_function("() => document.getElementById('screen-meta').textContent.includes('Picture 2 of 80')", timeout=15000)
+    check("the next picture follows the tap", "Settings" in page.locator("#screen-meta").inner_text())
+    page.screenshot(path=f"{SITE}/screen.png", full_page=True)
+    box = page.locator("#shot").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.8)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.3, steps=8)
+    page.mouse.up()
+    expect(phone.locator("#log")).to_contain_text("HAND screen_swipe", timeout=15000)
+    swipe = json.loads([l for l in phone.locator("#log").inner_text().splitlines() if l.startswith("HAND screen_swipe")][-1].split(" ", 2)[2])
+    check("a drag is a swipe", swipe["y"] > 0.75 and swipe["y2"] < 0.35 and swipe["frame"] == 2)
+    page.click("#screen button[data-key=back]")
+    expect(phone.locator("#log")).to_contain_text('"text":"back"', timeout=15000)
+    page.wait_for_function("() => document.getElementById('screen-meta').textContent.includes('Picture 3 of 80')", timeout=15000)
+    check("Back goes, and the picture follows", True)
+    back = json.loads([l for l in phone.locator("#log").inner_text().splitlines() if l.startswith("HAND screen_key")][-1].split(" ", 2)[2])
+    check("Back isn't tied to a picture, so a newer one can't stop it", back.get("frame") is None and not back.get("visit"))
+    page.fill("#type-text", "refuse me")
+    page.click("#type-form button")
+    expect(page.locator("#screen-note")).to_contain_text("no box has the cursor", timeout=15000)
+    check("a refused tap or typing shows by the picture and in what happened",
+          "no box has the cursor" in page.locator("#results").inner_text())
+    phone.evaluate("window.pretend.screenOff()")
+    expect(page.locator("#screen-note")).to_contain_text("Her screen is off", timeout=15000)
+    check("why no picture is coming shows", True)
+    page.click("#screen-stop")
+    expect(page.locator("#screen")).to_be_hidden(timeout=5000)
+    expect(page.locator("#results")).to_contain_text("Stopped looking at her screen.", timeout=15000)
+    check("Stop looking closes it, and her phone says so", "ASK screen_stop" in phone.locator("#log").inner_text())
+    page.click("button[data-act=screen_start]")
+    expect(phone.locator("#log")).to_contain_text("PICTURE 1 home", timeout=15000)
+    page.wait_for_function("() => document.getElementById('screen-meta').textContent.includes('Picture 1 of 80')", timeout=15000)
+    phone.evaluate("window.pretend.quiet()")
+    expect(page.locator("#screen")).to_be_hidden(timeout=15000)
+    check("a look her phone ends closes, with the reason", "went quiet for three minutes" in page.locator("#results").inner_text())
 
     other = ctx.new_page()
     other.goto(f"http://127.0.0.1:{PORT}/phone.html?key={key}&mode=other")
@@ -108,6 +186,12 @@ with sync_playwright() as p:
     time.sleep(1.5)
     check("rubbish on the topic changes nothing", "Connected" in page.locator("#rows").inner_text())
 
+    # On his phone the page goes on the home screen as an app: a manifest with its icons.
+    manifest = page.request.get(f"http://127.0.0.1:{PORT}/manifest.json").json()
+    icons = [page.request.get(f"http://127.0.0.1:{PORT}/{i['src']}") for i in manifest.get("icons", [])]
+    check("the page can go on a home screen, with its icon",
+          manifest.get("display") == "standalone" and len(icons) >= 2 and all(r.ok and r.headers.get("content-type") == "image/png" for r in icons))
+
     page.reload()
     expect(page.locator("#status")).to_be_visible(timeout=10000)
     check("reload keeps the phone and key", "SM-F741U" in page.locator("#heard").inner_text() and page.locator("#setup").is_hidden())
@@ -117,5 +201,5 @@ with sync_playwright() as p:
         print("\n".join(errors))
     browser.close()
 server.shutdown()
-print(f"{sum(ok for _, ok in checks)}/{len(checks)} passed")
+print(f"{sum(ok for _, ok in checks)}/{len(checks)} passed; screenshots in {SITE}")
 sys.exit(0 if all(ok for _, ok in checks) else 1)

@@ -1,5 +1,5 @@
 // A pretend Super Twila for page_test.py: says hello, reports, and answers asks as Bridge.kt does.
-import { b64u, aesKey, seal, open, makeHello, hex } from './crypto.js';
+import { b64u, aesKey, seal, open, sealBytes, makeHello, hex } from './crypto.js';
 const params = new URLSearchParams(location.search);
 const pageKeyText = params.get('key');
 const mode = params.get('mode') || 'full';
@@ -27,6 +27,44 @@ const status = (extra = {}) => ({
   charging: false, phone: 81, newer: '1.1.1', installs: true,
   lines: ['10:00:00.000  Link: connected [READY]', '10:00:15.000  Keep it on: starting conversation focus'], ...extra,
 });
+// A look at "her screen": a drawn phone screen with one wide button a quarter of the way down, as a sealed file.
+let look = null;
+async function picture(screen) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 360;
+  canvas.height = 780;
+  const g = canvas.getContext('2d');
+  g.fillStyle = screen === 'home' ? '#204060' : '#f0f0f0';
+  g.fillRect(0, 0, 360, 780);
+  g.fillStyle = '#c62828';
+  g.fillRect(36, 156, 288, 78);
+  g.fillStyle = '#ffffff';
+  g.font = '28px sans-serif';
+  g.fillText(screen === 'home' ? 'Settings' : 'Network', 60, 206);
+  const jpeg = new Uint8Array(await (await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.6))).arrayBuffer());
+  look.n += 1;
+  const meta = new TextEncoder().encode(JSON.stringify({
+    v: look.key, n: look.n, max: 80, t: Date.now(), w: 360, h: 780, app: screen === 'home' ? 'com.sec.android.app.launcher' : 'com.android.settings',
+  }));
+  const plain = new Uint8Array(4 + meta.length + jpeg.length);
+  new DataView(plain.buffer).setUint32(0, meta.length);
+  plain.set(meta, 4);
+  plain.set(jpeg, 4 + meta.length);
+  await fetch(`${NTFY}/${up}`, { method: 'PUT', headers: { Filename: `f${look.n}.bin` }, body: await sealBytes(key, 'f', plain) });
+  say(`PICTURE ${look.n} ${screen}`);
+}
+
+// For the test to play the phone's side of a look: her screen going off, and the look ending by itself.
+window.pretend = {
+  screenOff: () => report({ kind: 'screen_note', ask: look?.key, words: 'Her screen is off. Pictures come again when she turns it on.' }),
+  quiet: async () => {
+    const k = look?.key;
+    look = null;
+    await report({ kind: 'screen_end', ask: k, words: "Josh's page went quiet for three minutes." });
+    say('ENDED');
+  },
+};
+
 if (mode !== 'other') {
   await report(status());
   say('STATUS');
@@ -53,6 +91,25 @@ if (mode !== 'other') {
         await done(true, 'Sent her log.');
       } else if (a.act === 'focus_on') {
         await done(true, 'Asked the glasses to turn hearing help on.');
+      } else if (a.act === 'screen_start') {
+        look = { key: a.id, n: 0 };
+        await done(true, 'Looking at her screen. A new picture comes whenever it changes.');
+        await picture('home');
+      } else if (a.act === 'screen_tap' || a.act === 'screen_swipe' || a.act === 'screen_key' || a.act === 'screen_type') {
+        say(`HAND ${a.act} ${JSON.stringify({ x: a.x, y: a.y, x2: a.x2, y2: a.y2, hold: a.hold, text: a.text, visit: a.visit === look?.key, frame: a.frame })}`);
+        if (a.act === 'screen_type' && a.text === 'refuse me') {
+          await done(false, "Her screen didn't take that: no box has the cursor.");
+        } else if (a.act === 'screen_tap' && a.x > 0.1 && a.x < 0.9 && a.y > 0.2 && a.y < 0.3) {
+          await picture('settings');
+        } else if (a.act === 'screen_key' && a.text === 'back') {
+          await picture('home');
+        }
+      } else if (a.act === 'screen_still') {
+        say('STILL');
+      } else if (a.act === 'screen_stop') {
+        await done(true, 'Stopped looking at her screen.');
+        await report({ kind: 'screen_end', ask: look?.key, words: 'Josh stopped looking.' });
+        look = null;
       } else {
         await done(true, `Did ${a.act}.`);
       }
