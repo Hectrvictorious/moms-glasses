@@ -386,7 +386,7 @@ def main():
     res = agent("collect", work / "collect")
     check("the morning pass takes every tap from the phone and the glasses, refusing none",
           res.get("ok") is True and res.get("rejected") == 0 and res.get("held") == 0 and res.get("taps") == posts() - published,
-          json.dumps({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")})[:400])
+          json.dumps(dict({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")}, posted=posts() - published))[:400])
 
     # 10. Off again: the tools go.
     adb("shell", "am", "start", "-W", "-n", APP)

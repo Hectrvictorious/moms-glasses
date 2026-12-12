@@ -1,5 +1,8 @@
 package com.hectrvictorious.rehearse.landing
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -150,6 +153,20 @@ class LandingTest {
     }
 
     @Test
+    fun sendsThatOverlapSendEachTapOnce() = runBlocking {
+        val now = LandingFixture.NOW
+        val net = FakeNet().apply { pages[Ends.LIVE.edition] = LandingFixture.edition().toString(); takes = 50 }
+        val book = LandingBook(key, MemoryShelf(), net, clock = { now })
+        book.sync()
+        val before = net.posts.size
+        book.write(Landing.tick(book.docs.value, book.today()!!, "i/t2", true, now))
+        // On the phone the tap's own send, a sync and Claude's send can all start at once.
+        listOf(launch { book.flush() }, launch { book.flush() }, launch { book.sync() }).joinAll()
+        assertEquals(before + 1, net.posts.size)
+        assertEquals(0, book.status.value.waiting)
+    }
+
+    @Test
     fun aRefusingRelayKeepsTheTapForLater() = runBlocking {
         var now = LandingFixture.NOW
         val net = FakeNet().apply { pages[Ends.LIVE.edition] = LandingFixture.edition().toString(); answer = 429 }
@@ -221,11 +238,14 @@ class FakeNet : Net {
     val pages = mutableMapOf<String, String>()
     val posts = mutableListOf<Pair<String, String>>()
     var answer = 200
+    /** How long a post takes, in milliseconds. */
+    var takes = 0L
 
     override suspend fun get(url: String): String? = pages[url]
 
     override suspend fun post(url: String, body: String): Int {
         posts += url to body
+        if (takes > 0) delay(takes)
         return answer
     }
 }

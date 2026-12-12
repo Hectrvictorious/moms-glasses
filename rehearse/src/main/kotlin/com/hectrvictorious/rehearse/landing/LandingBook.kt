@@ -90,6 +90,9 @@ class LandingBook(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
+
+    /** One send at a time: two at once would both send the first tap that waits. */
+    private val sending = Mutex()
     private var base: JsonObject? = null
     private var ops = mutableListOf<Op>()
     private var out = mutableListOf<JsonObject>()
@@ -155,8 +158,8 @@ class LandingBook(
         flush()
     }
 
-    /** Sends the taps that wait, until the relay says not now. */
-    suspend fun flush() {
+    /** Sends the taps that wait, until the relay says not now. A tap, a sync and Claude can each start one: they take turns. */
+    suspend fun flush() = sending.withLock {
         while (true) {
             val next = lock.withLock {
                 if (clock() < backoffUntil) null else out.firstOrNull()
