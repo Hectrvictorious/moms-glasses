@@ -58,10 +58,13 @@ class GlassesLink(
                 add(launch { guard("tools") { v.assistant.tools(tools.specs).collect { call -> launch { answer(v, call) } } } })
             }
         }
-        // Until Visor closes the connection for good, or the app closes it to connect again.
-        v.state.first { it is VisorState.Closed }
-        jobs.forEach { it.cancel() }
-        say("visor closed")
+        try {
+            // Until Visor closes the connection for good, or the app closes it to connect again or to stop.
+            v.state.first { it is VisorState.Closed }
+        } finally {
+            jobs.forEach { it.cancel() }
+            say("visor closed")
+        }
     }
 
     /** One part failing leaves the others running. */

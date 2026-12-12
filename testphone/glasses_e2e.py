@@ -184,14 +184,41 @@ def shows(text, seconds=30):
     return False
 
 
-def seek(text, swipes=6):
-    """Scrolls down the list until [text] is on screen, as a person would: a long list only draws what shows."""
-    for _ in range(swipes + 1):
-        if f'text="{text}"' in screen():
-            return True
-        adb("shell", "input", "swipe", "540", "1700", "540", "900", "400")
-        time.sleep(1)
+_size = []
+
+
+def size():
+    """The screen's width and height in pixels (the test phone's is small: a list soon runs off it)."""
+    if not _size:
+        found = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size", check_rc=False))
+        _size.extend(map(int, found[-1]) if found else (1080, 2400))  # an override size, when set, comes last
+    return _size
+
+
+def swipe(down):
+    """One swipe on a list: [down] brings up what's below, otherwise what's above."""
+    w, h = size()
+    a, b = int(h * 0.7), int(h * 0.35)
+    if not down:
+        a, b = b, a
+    adb("shell", "input", "swipe", str(w // 2), str(a), str(w // 2), str(b), "400")
+    time.sleep(1)
+
+
+def seek(text, swipes=8):
+    """Scrolls until [text] is on screen, down and then back up, as a person would: a long list only draws what shows."""
+    for down in (True, False):
+        for i in range(swipes + 1):
+            if f'text="{text}"' in screen():
+                return True
+            if i < swipes:
+                swipe(down)
     return False
+
+
+def texts():
+    """The words on screen, for a failure's report."""
+    return [t for t in re.findall(r' text="([^"]*)"', screen()) if t][:40]
 
 
 def screenshot(name):
@@ -254,15 +281,15 @@ def main():
               "--es", "archive", phone + "site/data/sync.json")
     broadcast(SETUP, "test.LINK", "--es", "b64", b64(f"https://hectrvictorious.github.io/the-landing/#join={key}"))
     check("The Landing links from the link its app copies", wait_log("Glasses", r"test: linked", 15) is not None)
+    print(f"the test phone's screen: {size()[0]}x{size()[1]}", flush=True)
     check("today's list shows on the phone, the one thing and the reminders first",
-          shows("Draft Sunday's sermon outline", 45) and shows("Call the plumbing supply about the faucet", 5))
+          shows("Draft Sunday's sermon outline", 45) and seek("Call the plumbing supply about the faucet"), texts())
     screenshot("glasses-today.png")
-    check("and the day's list below them", seek("Walk the dog"), "no 'Walk the dog' on the Today tab")
+    check("and the day's list below them", seek("Walk the dog"), texts())
 
     # 2. A tap on the phone's list goes to The Landing, sealed.
     before = posts()
-    seek("Keyboard practice")
-    tap("text", "Keyboard practice")
+    seek("Keyboard practice") and tap("text", "Keyboard practice")
     end = time.time() + 20
     while posts() < before + 2 and time.time() < end:
         time.sleep(0.5)
@@ -273,18 +300,18 @@ def main():
     time.sleep(1)
     screenshot("glasses-tab-before.png")
     at = mark("Glasses")
-    switched = tap("text", "Connect to my glasses")
+    switched = seek("Connect to my glasses") and tap("text", "Connect to my glasses")
     opened = wait_log("Glasses", r"visor open: scopes (.*), card (\w+), tools (\w+)", 45, at)
-    check("Connect to my glasses reaches Visor", switched and opened is not None, f"switch={switched}")
+    check("Connect to my glasses reaches Visor", switched and opened is not None, f"switch={switched} {texts()}")
     check("before Visor's yes, no card and no tools", opened is not None and opened.group(2) == "false" and opened.group(3) == "false",
           opened.group(0) if opened else "")
 
     # 4. Visor's consent screen says yes; the app connects again with the Display and Claude.
     at = mark("Glasses")
-    asked = tap("text", "Allow the Display and Claude")
+    asked = seek("Allow the Display and Claude") and tap("text", "Allow the Display and Claude")
     opened = wait_log("Glasses", r"visor open: scopes (.*), card (\w+), tools (\w+)", 45, at)
     check("after Visor's yes, the card and the tools are on", asked and opened is not None and opened.group(2) == "true" and opened.group(3) == "true",
-          opened.group(0) if opened else f"asked={asked}")
+          opened.group(0) if opened else f"asked={asked} {texts()}")
     time.sleep(2)
     screenshot("glasses-tab-on.png")
 
@@ -335,13 +362,13 @@ def main():
     # 7. A sermon on the teleprompter, from the reader and from Claude.
     broadcast(EARS, "test.OPEN", "--es", "b64", b64(SERMON))
     check("the manuscript opens in the reader", wait_log("Rehearse", r"opened The Neighbor on the Road", 15) is not None)
-    shown = tap("text", "On glasses")
+    shown = shows("On glasses", 15) and tap("text", "On glasses")
     end = time.time() + 15
     while time.time() < end and not (state().get("prompter") or "").startswith("The Neighbor on the Road"):
         time.sleep(1)
     s = state()
     check("On glasses puts it on the teleprompter, following his voice", shown and (s.get("prompter") or "").startswith("The Neighbor on the Road") and s.get("followVoice") is True,
-          f"tapped={shown} prompter={str(s.get('prompter'))[:60]}")
+          f"tapped={shown} prompter={str(s.get('prompter'))[:60]} {texts() if not shown else ''}")
     screenshot("glasses-reader.png")
     a = call("sermon_close")
     check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, (a.get("text") or ""))
@@ -365,8 +392,8 @@ def main():
     adb("shell", "am", "start", "-W", "-n", APP)
     tap("text", "Glasses")
     at = mark("Glasses")
-    tap("text", "Connect to my glasses")
-    check("turning it off closes the connection", wait_log("Glasses", r"visor closed", 20, at) is not None)
+    off = seek("Connect to my glasses") and tap("text", "Connect to my glasses")
+    check("turning it off closes the connection", off and wait_log("Glasses", r"visor closed", 20, at) is not None, f"tapped={off} {texts()}")
     time.sleep(1)
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
 
@@ -375,6 +402,8 @@ def main():
     httpd.shutdown()
 
     passed = sum(ok for _, ok in checks)
+    if passed < len(checks):
+        print("--- the app's log (made-up data only) ---\n" + log("Glasses")[-6000:] + "\n--- the pretend Visor's ---\n" + log("PretendVisor")[-3000:])
     print(f"Josh's Glasses: {passed}/{len(checks)} passed")
     return 0 if passed == len(checks) else 1
 
