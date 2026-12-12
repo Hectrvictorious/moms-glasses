@@ -184,6 +184,16 @@ def shows(text, seconds=30):
     return False
 
 
+def seek(text, swipes=6):
+    """Scrolls down the list until [text] is on screen, as a person would: a long list only draws what shows."""
+    for _ in range(swipes + 1):
+        if f'text="{text}"' in screen():
+            return True
+        adb("shell", "input", "swipe", "540", "1700", "540", "900", "400")
+        time.sleep(1)
+    return False
+
+
 def screenshot(name):
     with open(OUT / name, "wb") as f:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=60)
@@ -244,12 +254,14 @@ def main():
               "--es", "archive", phone + "site/data/sync.json")
     broadcast(SETUP, "test.LINK", "--es", "b64", b64(f"https://hectrvictorious.github.io/the-landing/#join={key}"))
     check("The Landing links from the link its app copies", wait_log("Glasses", r"test: linked", 15) is not None)
-    check("today's list shows on the phone", shows("Walk the dog", 45), "no 'Walk the dog' on the Today tab")
-    check("the one thing and the reminders show too", shows("Draft Sunday's sermon outline", 5) and shows("Call the plumbing supply about the faucet", 5))
+    check("today's list shows on the phone, the one thing and the reminders first",
+          shows("Draft Sunday's sermon outline", 45) and shows("Call the plumbing supply about the faucet", 5))
     screenshot("glasses-today.png")
+    check("and the day's list below them", seek("Walk the dog"), "no 'Walk the dog' on the Today tab")
 
     # 2. A tap on the phone's list goes to The Landing, sealed.
     before = posts()
+    seek("Keyboard practice")
     tap("text", "Keyboard practice")
     end = time.time() + 20
     while posts() < before + 2 and time.time() < end:
@@ -261,7 +273,7 @@ def main():
     time.sleep(1)
     screenshot("glasses-tab-before.png")
     at = mark("Glasses")
-    switched = tap("class", "android.widget.Switch")
+    switched = tap("text", "Connect to my glasses")
     opened = wait_log("Glasses", r"visor open: scopes (.*), card (\w+), tools (\w+)", 45, at)
     check("Connect to my glasses reaches Visor", switched and opened is not None, f"switch={switched}")
     check("before Visor's yes, no card and no tools", opened is not None and opened.group(2) == "false" and opened.group(3) == "false",
@@ -308,17 +320,17 @@ def main():
 
     # 6. Claude's tools, called as the model calls them.
     a = call("landing_check_off", item="the plumbing supply")
-    check("check off by Claude", a.get("answered") and not a.get("error") and a.get("text", "").startswith('Checked off "Call the plumbing supply about the faucet".'),
-          a.get("text", "") or json.dumps(a))
+    check("check off by Claude", a.get("answered") and not a.get("error") and (a.get("text") or "").startswith('Checked off "Call the plumbing supply about the faucet".'),
+          (a.get("text") or "") or json.dumps(a))
     a = call("landing_check_off", item="plumbing")
-    check("checking it off twice says it's done already", a.get("text") == '"Call the plumbing supply about the faucet" is already checked off.', a.get("text", ""))
+    check("checking it off twice says it's done already", a.get("text") == '"Call the plumbing supply about the faucet" is already checked off.', (a.get("text") or ""))
     a = call("landing_today")
-    check("today's list for Claude", a.get("answered") and not a.get("error") and "Left (" in a.get("text", "") and "Walk the dog" in a.get("text", ""), a.get("text", "")[:300])
-    (OUT / "glasses-claude-reads-today.txt").write_text(a.get("text", ""))
+    check("today's list for Claude", a.get("answered") and not a.get("error") and "Left (" in (a.get("text") or "") and "Walk the dog" in (a.get("text") or ""), (a.get("text") or "")[:300])
+    (OUT / "glasses-claude-reads-today.txt").write_text((a.get("text") or ""))
     a = call("landing_add", text="call Sam about the youth retreat")
-    check("add to The Landing by Claude", a.get("answered") and not a.get("error") and a.get("text", "").startswith('Sent to The Landing: "call Sam about the youth retreat".'), a.get("text", ""))
+    check("add to The Landing by Claude", a.get("answered") and not a.get("error") and (a.get("text") or "").startswith('Sent to The Landing: "call Sam about the youth retreat".'), (a.get("text") or ""))
     a = call("landing_check_off", item="zebra")
-    check("a line that isn't there is an error that lists the lines", a.get("error") is True and "The lines are:" in a.get("text", ""), a.get("text", ""))
+    check("a line that isn't there is an error that lists the lines", a.get("error") is True and "The lines are:" in (a.get("text") or ""), (a.get("text") or ""))
 
     # 7. A sermon on the teleprompter, from the reader and from Claude.
     broadcast(EARS, "test.OPEN", "--es", "b64", b64(SERMON))
@@ -332,9 +344,9 @@ def main():
           f"tapped={shown} prompter={str(s.get('prompter'))[:60]}")
     screenshot("glasses-reader.png")
     a = call("sermon_close")
-    check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, a.get("text", ""))
+    check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, (a.get("text") or ""))
     a = call("sermon_show", title="neighbor")
-    check("Claude puts it on by its title", a.get("answered") and not a.get("error") and (state().get("prompter") or "").startswith("The Neighbor on the Road"), a.get("text", ""))
+    check("Claude puts it on by its title", a.get("answered") and not a.get("error") and (state().get("prompter") or "").startswith("The Neighbor on the Road"), (a.get("text") or ""))
     call("sermon_close")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
@@ -353,7 +365,7 @@ def main():
     adb("shell", "am", "start", "-W", "-n", APP)
     tap("text", "Glasses")
     at = mark("Glasses")
-    tap("class", "android.widget.Switch")
+    tap("text", "Connect to my glasses")
     check("turning it off closes the connection", wait_log("Glasses", r"visor closed", 20, at) is not None)
     time.sleep(1)
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))

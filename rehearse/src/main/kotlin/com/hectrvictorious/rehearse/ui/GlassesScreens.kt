@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -334,25 +336,26 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
         }
         item {
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // The whole row is the switch: a tap anywhere on it turns the connection on or off.
+                Row(
+                    Modifier.fillMaxWidth().toggleable(value = connecting, role = Role.Switch) { on ->
+                        if (!on) {
+                            glasses.connect(false)
+                        } else if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            turnOn()
+                        }
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text("Connect to my glasses", style = MaterialTheme.typography.titleMedium)
                         Text(linkText(link, connecting), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(
-                        checked = connecting,
-                        onCheckedChange = { on ->
-                            if (!on) {
-                                glasses.connect(false)
-                            } else if (Build.VERSION.SDK_INT >= 33 &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                turnOn()
-                            }
-                        },
-                    )
+                    Switch(checked = connecting, onCheckedChange = null)
                 }
             }
         }

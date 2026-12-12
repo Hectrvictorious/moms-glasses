@@ -61,7 +61,6 @@ object TodayCard {
                 return
             }
         }
-        today!!
         val left = today.left
         val next = today.next(view.now) ?: left.firstOrNull()
         header(ICON, if (today.isToday) "Today" else dayName(today.date))
