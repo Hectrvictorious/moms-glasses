@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Landing's key is sealed with a key that never leaves this phone, so a copy is no use elsewhere: it stays out of
+     backups, with the copy of The Landing beside it. Manuscripts and settings go as before. -->
+<full-backup-content>
+    <exclude domain="file" path="landing/" />
+</full-backup-content>

@@ -1,0 +1,371 @@
+"""Josh's Glasses on the test phone, end to end, with a pretend Visor and a pretend Landing.
+
+The real app (a debug build of :rehearse, now Josh's Glasses) runs on the emulator. In place of Visor, the pretend
+Visor (pretendvisor/) answers it over binder with the glasses kit's own server and FakeVisor, as Visor's kit service
+does. In place of The Landing's relay and editions branch, this computer serves the made-up day of landing_check.py,
+published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's name for this computer). The test
+links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
+Claude's tools as the model would, puts a sermon on the teleprompter, and lets the morning pass collect the taps.
+
+    LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
+
+Real glasses are still the test of what the Display itself draws and of Visor's own handling.
+"""
+import base64, datetime, json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from landing_check import ET, World, made_up_export, serve  # noqa: E402  the same pretend world as the desk check
+
+ROOT = Path(__file__).resolve().parent.parent
+PKG = "com.hectrvictorious.glasses"
+APP = f"{PKG}/com.hectrvictorious.rehearse.RehearseActivity"
+SETUP = f"{PKG}/com.hectrvictorious.rehearse.TestGlassesReceiver"
+EARS = f"{PKG}/com.hectrvictorious.rehearse.TestEarsReceiver"
+VISOR = "com.macedonga.visor"
+DRIVE = f"{VISOR}/com.hectrvictorious.pretendvisor.Drive"
+BRIEFING = f"{VISOR}/com.hectrvictorious.pretendvisor.BriefingActivity"
+LANDING = Path(os.environ.get("LANDING", ROOT / "the-landing")).resolve()
+OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
+OUT.mkdir(parents=True, exist_ok=True)
+
+SERMON = ("The Neighbor on the Road\n\nA made-up manuscript for the test phone. A lawyer asked who his neighbor was, "
+          "and Jesus told him a story.\n\nThe one who stopped on the road and showed mercy was the neighbor. Go and do "
+          "likewise.")
+
+checks = []
+
+
+def check(name, ok, detail=""):
+    checks.append((name, bool(ok)))
+    print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail and not ok else ""), flush=True)
+    return ok
+
+
+def adb(*args, check_rc=True, timeout=120):
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+    if check_rc and r.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def log(tag):
+    return adb("logcat", "-d", "-s", f"{tag}:I", check_rc=False)
+
+
+def wait_log(tag, pattern, seconds=30, after=0):
+    """The newest match of [pattern] in [tag]'s lines, among lines after the first [after]."""
+    end = time.time() + seconds
+    while time.time() < end:
+        lines = log(tag).splitlines()[after:]
+        found = [m for m in (re.search(pattern, line) for line in lines) if m]
+        if found:
+            return found[-1]
+        time.sleep(0.5)
+    return None
+
+
+def mark(tag):
+    return len(log(tag).splitlines())
+
+
+def broadcast(component, action, *extra):
+    out = adb("shell", "am", "broadcast", "-n", component, "-a", action, *extra)
+    if "Broadcast completed" not in out:
+        raise RuntimeError(f"{component} didn't take {action}: {out.strip()}")
+
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def pretend(name):
+    """A file the pretend Visor wrote, read as JSON."""
+    r = subprocess.run(["adb", "exec-out", "run-as", VISOR, "cat", f"files/{name}"], capture_output=True, timeout=60)
+    try:
+        return json.loads(r.stdout.decode())
+    except ValueError:
+        return None
+
+
+def state():
+    broadcast(DRIVE, "test.STATE")
+    time.sleep(0.5)
+    return pretend("state.json") or {}
+
+
+def call(tool, **args):
+    """Claude calling one of the app's tools, as Visor passes the call on."""
+    old = pretend("answer.json")
+    broadcast(DRIVE, "test.CALL", "--es", "tool", tool, "--es", "b64", b64(json.dumps(args)))
+    end = time.time() + 15
+    while time.time() < end:
+        a = pretend("answer.json")
+        if a and a != old and a.get("tool") == tool:
+            return a
+        time.sleep(0.5)
+    return {}
+
+
+def card_text(card):
+    """Every text on a card, face and detail, in order."""
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("text"), str):
+                out.append(node["text"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(card)
+    return out
+
+
+def row_id(card, title):
+    """The id of the detail's box whose texts include [title]: what a tap on that line sends."""
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("id") and title in card_text(node):
+                return node["id"]
+            for v in node.values():
+                hit = walk(v)
+                if hit:
+                    return hit
+        elif isinstance(node, list):
+            for v in node:
+                hit = walk(v)
+                if hit:
+                    return hit
+        return None
+    return walk(card.get("detail"))
+
+
+def to_go(card):
+    for t in card_text(card):
+        m = re.match(r"^(\d+) to go$", t)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def screen():
+    adb("shell", "uiautomator", "dump", "/sdcard/glasses.xml", check_rc=False)
+    return adb("shell", "cat", "/sdcard/glasses.xml", check_rc=False)
+
+
+def bounds(xml, attr, value):
+    m = re.search(attr + r'="' + re.escape(value) + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if not m:
+        return None
+    x1, y1, x2, y2 = map(int, m.groups())
+    return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def tap(attr, value, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        at = bounds(screen(), attr, value)
+        if at:
+            adb("shell", "input", "tap", str(at[0]), str(at[1]))
+            return True
+        time.sleep(1)
+    return False
+
+
+def shows(text, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if f'text="{text}"' in screen():
+            return True
+        time.sleep(1)
+    return False
+
+
+def screenshot(name):
+    with open(OUT / name, "wb") as f:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=60)
+
+
+def crashed():
+    return "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash", check_rc=False)
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="glasses-e2e-"))
+    export, sim = work / "export", work / "sim"
+    sim.mkdir()
+    today = datetime.datetime.now(ET).date().isoformat()
+    made_up_export(str(export), today)
+    key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    keyf = work / "key.txt"
+    keyf.write_text(key)
+
+    world = World(str(LANDING / "site"), str(sim))
+    httpd, base = serve(world)
+    port = httpd.server_address[1]
+    phone = f"http://10.0.2.2:{port}/"
+
+    def agent(cmd, out_dir, *extra):
+        r = subprocess.run([sys.executable, str(LANDING / "tools" / "landing_sync.py"), cmd, "--export", str(export),
+                            "--key-file", str(keyf), "--out", str(out_dir), "--relay", base + "relay/", "--site", base + "site/", *extra],
+                           capture_output=True, text=True, timeout=600)
+        lines = r.stdout.strip().splitlines()
+        if not lines:
+            raise SystemExit(f"the morning pass printed nothing ({cmd}): {r.stderr.strip()[-800:]}")
+        return json.loads(lines[-1])
+
+    def posts():
+        with world.lock:
+            return sum(len(v) for v in world.topics.values())
+
+    # The morning pass publishes the made-up day.
+    res = agent("publish", work / "edition-1", "--via", "relay")
+    check("the morning pass publishes the made-up day", res.get("ok") is True, json.dumps(res)[:300])
+    world.edition = (work / "edition-1" / "edition.json").read_bytes()
+    published = posts()
+
+    adb("logcat", "-c", check_rc=False)
+    adb("logcat", "-b", "crash", "-c", check_rc=False)
+
+    # Both apps opened once, as a person does after installing: Android holds back broadcasts from an app never opened.
+    adb("shell", "am", "start", "-W", "-n", BRIEFING)
+    time.sleep(2)
+    adb("shell", "am", "start", "-W", "-n", APP)
+    time.sleep(2)
+    if shows("‹ Shelf", 3):  # the sermon reader, left open by rehearse_e2e.py
+        tap("text", "‹ Shelf")
+    tap("text", "Today")
+
+    # 1. The Landing, linked from its link.
+    broadcast(SETUP, "test.ENDS", "--es", "edition", phone + "edition.json", "--es", "relay", phone + "relay/",
+              "--es", "archive", phone + "site/data/sync.json")
+    broadcast(SETUP, "test.LINK", "--es", "b64", b64(f"https://hectrvictorious.github.io/the-landing/#join={key}"))
+    check("The Landing links from the link its app copies", wait_log("Glasses", r"test: linked", 15) is not None)
+    check("today's list shows on the phone", shows("Walk the dog", 45), "no 'Walk the dog' on the Today tab")
+    check("the one thing and the reminders show too", shows("Draft Sunday's sermon outline", 5) and shows("Call the plumbing supply about the faucet", 5))
+    screenshot("glasses-today.png")
+
+    # 2. A tap on the phone's list goes to The Landing, sealed.
+    before = posts()
+    tap("text", "Keyboard practice")
+    end = time.time() + 20
+    while posts() < before + 2 and time.time() < end:
+        time.sleep(0.5)
+    check("a tap on the phone's list sends the line and the habit it builds", posts() == before + 2, f"{posts() - before} sent")
+
+    # 3. Connect to my glasses: the pretend Visor binds; nothing is allowed yet.
+    tap("text", "Glasses")
+    time.sleep(1)
+    screenshot("glasses-tab-before.png")
+    at = mark("Glasses")
+    switched = tap("class", "android.widget.Switch")
+    opened = wait_log("Glasses", r"visor open: scopes (.*), card (\w+), tools (\w+)", 45, at)
+    check("Connect to my glasses reaches Visor", switched and opened is not None, f"switch={switched}")
+    check("before Visor's yes, no card and no tools", opened is not None and opened.group(2) == "false" and opened.group(3) == "false",
+          opened.group(0) if opened else "")
+
+    # 4. Visor's consent screen says yes; the app connects again with the Display and Claude.
+    at = mark("Glasses")
+    asked = tap("text", "Allow the Display and Claude")
+    opened = wait_log("Glasses", r"visor open: scopes (.*), card (\w+), tools (\w+)", 45, at)
+    check("after Visor's yes, the card and the tools are on", asked and opened is not None and opened.group(2) == "true" and opened.group(3) == "true",
+          opened.group(0) if opened else f"asked={asked}")
+    time.sleep(2)
+    screenshot("glasses-tab-on.png")
+
+    # 5. The Today card on the Briefing, and a tap on one of its lines.
+    s = {}
+    end = time.time() + 20
+    while time.time() < end:
+        s = state()
+        if s.get("cards"):
+            break
+        time.sleep(1)
+    cards = s.get("cards") or []
+    card = cards[0] if cards else {}
+    check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
+    left = to_go(card)
+    check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
+    check("Claude has the five tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "sermon_show", "sermon_close"], str(s.get("tools")))
+    walk = row_id(card, "Walk the dog")
+    check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
+    before = posts()
+    at = mark("Glasses")
+    broadcast(DRIVE, "test.CLICK", "--es", "card", "landing-today", "--es", "id", walk or "none")
+    check("a tap on the card checks the line off", wait_log("Glasses", r"ticked i/t2", 15, at) is not None)
+    end = time.time() + 20
+    after = None
+    while time.time() < end:
+        after = to_go((state().get("cards") or [{}])[0])
+        if left is not None and after == left - 1:
+            break
+        time.sleep(1)
+    check("and the card shows one fewer to go", left is not None and after == left - 1, f"{left} then {after}")
+    check("and the tap went to The Landing", posts() > before)
+
+    # 6. Claude's tools, called as the model calls them.
+    a = call("landing_check_off", item="the plumbing supply")
+    check("check off by Claude", a.get("answered") and not a.get("error") and a.get("text", "").startswith('Checked off "Call the plumbing supply about the faucet".'),
+          a.get("text", "") or json.dumps(a))
+    a = call("landing_check_off", item="plumbing")
+    check("checking it off twice says it's done already", a.get("text") == '"Call the plumbing supply about the faucet" is already checked off.', a.get("text", ""))
+    a = call("landing_today")
+    check("today's list for Claude", a.get("answered") and not a.get("error") and "Left (" in a.get("text", "") and "Walk the dog" in a.get("text", ""), a.get("text", "")[:300])
+    (OUT / "glasses-claude-reads-today.txt").write_text(a.get("text", ""))
+    a = call("landing_add", text="call Sam about the youth retreat")
+    check("add to The Landing by Claude", a.get("answered") and not a.get("error") and a.get("text", "").startswith('Sent to The Landing: "call Sam about the youth retreat".'), a.get("text", ""))
+    a = call("landing_check_off", item="zebra")
+    check("a line that isn't there is an error that lists the lines", a.get("error") is True and "The lines are:" in a.get("text", ""), a.get("text", ""))
+
+    # 7. A sermon on the teleprompter, from the reader and from Claude.
+    broadcast(EARS, "test.OPEN", "--es", "b64", b64(SERMON))
+    check("the manuscript opens in the reader", wait_log("Rehearse", r"opened The Neighbor on the Road", 15) is not None)
+    shown = tap("text", "On glasses")
+    end = time.time() + 15
+    while time.time() < end and not (state().get("prompter") or "").startswith("The Neighbor on the Road"):
+        time.sleep(1)
+    s = state()
+    check("On glasses puts it on the teleprompter, following his voice", shown and (s.get("prompter") or "").startswith("The Neighbor on the Road") and s.get("followVoice") is True,
+          f"tapped={shown} prompter={str(s.get('prompter'))[:60]}")
+    screenshot("glasses-reader.png")
+    a = call("sermon_close")
+    check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, a.get("text", ""))
+    a = call("sermon_show", title="neighbor")
+    check("Claude puts it on by its title", a.get("answered") and not a.get("error") and (state().get("prompter") or "").startswith("The Neighbor on the Road"), a.get("text", ""))
+    call("sermon_close")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+    # 8. The Briefing as the Display simulator draws it, with the card as it stands.
+    adb("shell", "am", "start", "-W", "-n", BRIEFING)
+    time.sleep(5)
+    screenshot("glasses-briefing.png")
+
+    # 9. The morning pass takes every tap the phone sent, and refuses none.
+    res = agent("collect", work / "collect")
+    check("the morning pass takes every tap from the phone and the glasses, refusing none",
+          res.get("ok") is True and res.get("rejected") == 0 and res.get("held") == 0 and res.get("taps") == posts() - published,
+          json.dumps({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")})[:400])
+
+    # 10. Off again: the tools go.
+    adb("shell", "am", "start", "-W", "-n", APP)
+    tap("text", "Glasses")
+    at = mark("Glasses")
+    tap("class", "android.widget.Switch")
+    check("turning it off closes the connection", wait_log("Glasses", r"visor closed", 20, at) is not None)
+    time.sleep(1)
+    check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
+
+    check("Josh's Glasses and the pretend Visor never crashed", not crashed(), adb("logcat", "-d", "-b", "crash", check_rc=False)[-1500:])
+    (OUT / "glasses-logcat.txt").write_text(log("Glasses") + log("PretendVisor"))
+    httpd.shutdown()
+
+    passed = sum(ok for _, ok in checks)
+    print(f"Josh's Glasses: {passed}/{len(checks)} passed")
+    return 0 if passed == len(checks) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

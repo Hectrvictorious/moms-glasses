@@ -59,25 +59,34 @@ glasses.
    restricted settings**, and turn it on again.
 3. Back in Super Twila, the row says **When he asks**. From the page, **See her screen** shows it.
 
-## Rehearse, Josh's own app
+## Josh's Glasses, Josh's own app
 
-`rehearse/` is a separate app for Josh's phone, not part of Super Twila: his sermon manuscript in big type, kept in
-place as he reads it aloud, for practising. It shares this repository, the build and the release key, nothing else.
+`rehearse/` (app id `com.hectrvictorious.glasses`) is a separate app for Josh's phone, not part of Super Twila. It
+shares this repository, the build and the release key, nothing else. It works beside **Visor**
+(github.com/macedonga/visor), which runs his Meta Ray-Ban Display on his phone, through the Visor Development Kit
+(VDK 0.1.3, `glassesKit` in `gradle/libs.versions.toml`; Super Twila stays on its own kit version).
 
-- **Getting a manuscript in.** Paste it, open a .txt, .md or Word (.docx) file, or share it to Rehearse: from Word,
-  Share; from Google Docs, Share and export, Send a copy, Word. A shared link isn't the text, and the app says so. The
-  manuscripts stay in the app on his phone.
-- **Reading.** Press Listen and read. Android's speech recognizer listens, on the phone when it has an English model,
-  otherwise through Google's speech service; nothing is recorded or kept. The words said fade, the next few are
-  marked, and the page scrolls so the place sits a third of the way down. Misheard words, a remark off the page and a
-  sentence read again don't lose the place (`follow/Follower.kt`, with tests). Tap any word to start there. Pace, time
-  left and time so far show below. Leaving the app stops the listening.
-- **Releases.** Push a tag such as `rehearse-v0.1.0`. The **Rehearse release** workflow builds `rehearse-0.1.0.apk` and
-  publishes it without marking it the latest release, so Super Twila's updates are unaffected. Install it on his phone
-  from the release page.
-- **Testing.** Its unit tests run in both workflows, and the test phone opens a manuscript in it and "speaks" to it
-  over adb (`testphone/rehearse_e2e.py`).
-- **Glasses.** Not yet: once he chooses display glasses, the reader can send the next lines to them.
+- **The Landing.** Linked from The Landing's own link (Horizon, This device, Copy the link, then Paste the link in
+  the app). The key is sealed with an Android Keystore key and never shown, logged or backed up. The app reads today's
+  edition and the relay as The Landing's phone app does (`landing/`, the same envelopes and the same tap rules), and
+  its taps go out sealed for the morning pass to collect.
+- **On the Display.** A Today card on the Briefing: what's left and what's next, and in its detail every line, a tap
+  to check one off or put it back (`glasses/TodayCard.kt`).
+- **Claude's tools.** Visor's assistant ("Hey Meta", with Josh's own Anthropic key) gets five tools while the app is
+  connected: `landing_today`, `landing_check_off`, `landing_add`, `sermon_show` and `sermon_close`
+  (`glasses/Tools.kt`).
+- **Rehearse, the sermon reader.** As before: paste, open or share a manuscript in; press Listen and read; the place
+  keeps up. **On glasses** puts it on the Display's teleprompter, which scrolls as he reads (Visor's own follow-voice).
+- **Connect to my glasses** runs the connection under a quiet notification (`GlassesService`), and brings it back
+  after a restart. Visor asks once to allow "What the Display shows" and "Tools for the assistant's model".
+- **Releases.** Push a tag such as `glasses-v0.1.0`. The **Josh's Glasses release** workflow builds
+  `joshs-glasses-0.1.0.apk` and publishes it without marking it the latest release, so Super Twila's updates are
+  unaffected. Run it by hand for a draft.
+- **Testing.** Unit tests, six of them against the VDK's own FakeVisor (`GlassesLinkTest`). At a desk, with The
+  Landing's real page and morning-pass tools (`testphone/landing_check.py`) and with Claude itself
+  (`testphone/claude_check.py`, needs the `ANTHROPIC_API_KEY` secret). On the test phone, the real app with a pretend
+  Visor (`pretendvisor/`, never released) and a pretend Landing (`testphone/glasses_e2e.py`), and the reader "spoken"
+  to over adb (`testphone/rehearse_e2e.py`). What the real Display draws, and Visor's own handling, need the glasses.
 
 ## Keeping up with Visor
 

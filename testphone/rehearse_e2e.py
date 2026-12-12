@@ -1,4 +1,4 @@
-"""Rehearse, Josh's own app, on the test phone. An emulator has no voice, so a debug build takes the words "heard" over
+"""Rehearse, the sermon reader in Josh's own app (Josh's Glasses), on the test phone. An emulator has no voice, so a debug build takes the words "heard" over
 adb (TestEarsReceiver) and the follower does the rest: a manuscript opened, the place kept as it is read, a sentence read
 again, a shared link refused, and the Listen button pressed with whatever speech recognizer the emulator has.
 
@@ -8,9 +8,9 @@ import base64, os, re, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PKG = "com.hectrvictorious.rehearse"
-ACTIVITY = f"{PKG}/.RehearseActivity"
-RECEIVER = f"{PKG}/.TestEarsReceiver"
+PKG = "com.hectrvictorious.glasses"  # Josh's Glasses now; its classes keep Rehearse's names
+ACTIVITY = f"{PKG}/com.hectrvictorious.rehearse.RehearseActivity"
+RECEIVER = f"{PKG}/com.hectrvictorious.rehearse.TestEarsReceiver"
 OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
 OUT.mkdir(parents=True, exist_ok=True)
 

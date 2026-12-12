@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,7 +33,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -61,7 +65,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hectrvictorious.rehearse.Ears
+import com.hectrvictorious.rehearse.Glasses
 import com.hectrvictorious.rehearse.Import
+import com.hectrvictorious.rehearse.Link
 import com.hectrvictorious.rehearse.Opened
 import com.hectrvictorious.rehearse.Rehearsal
 import com.hectrvictorious.rehearse.Shelved
@@ -70,12 +76,13 @@ import com.hectrvictorious.rehearse.follow.Manuscript
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
-fun RehearseApp(model: Rehearsal) {
+fun RehearseApp(model: Rehearsal, glasses: Glasses) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val opened = model.opened
-        if (opened == null) Shelf(model) else Reader(model, opened)
+        if (opened == null) Home(model, glasses) else Reader(model, opened, glasses)
     }
     model.notice?.let { why ->
         AlertDialog(
@@ -85,6 +92,28 @@ fun RehearseApp(model: Rehearsal) {
         )
     }
 }
+
+// --- home: today, the sermons, the glasses -----------------------------------------------------------------------------
+
+@Composable
+private fun Home(model: Rehearsal, glasses: Glasses) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        PrimaryTabRow(selectedTabIndex = model.tab) {
+            TABS.forEachIndexed { i, name ->
+                Tab(selected = model.tab == i, onClick = { model.tab = i }, text = { Text(name, style = MaterialTheme.typography.titleSmall) })
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            when (model.tab) {
+                0 -> TodayTab(glasses) { model.notice = it }
+                1 -> Shelf(model)
+                else -> GlassesTab(glasses) { model.notice = it }
+            }
+        }
+    }
+}
+
+private val TABS = listOf("Today", "Sermons", "Glasses")
 
 // --- the shelf ---------------------------------------------------------------------------------------------------------
 
@@ -97,14 +126,15 @@ private fun Shelf(model: Rehearsal) {
     var removing by remember { mutableStateOf<Shelved?>(null) }
 
     LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Rehearse", style = MaterialTheme.typography.headlineLarge)
+            Text("Rehearse", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Your sermon in big type. Read it aloud and the page keeps your place.",
+                "Your sermon in big type. Read it aloud and the page keeps your place. With your glasses connected, " +
+                    "it can go on the Display's teleprompter too.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -175,9 +205,13 @@ private fun Shelf(model: Rehearsal) {
 // --- the reader --------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun Reader(model: Rehearsal, opened: Opened) {
+private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     val m = opened.manuscript
     val ears by model.ears.collectAsStateWithLifecycle()
+    val link by glasses.link.collectAsStateWithLifecycle()
+    val display = (link as? Link.Open)?.display == true
+    var onDisplay by remember(opened.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val on = ears is Ears.Listening || (ears as? Ears.Trouble)?.stopped == false
     val context = LocalContext.current
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -210,6 +244,19 @@ private fun Reader(model: Rehearsal, opened: Opened) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (display) {
+                TextButton(onClick = {
+                    scope.launch {
+                        if (onDisplay) {
+                            glasses.closeSermon()
+                            onDisplay = false
+                        } else {
+                            val why = glasses.showSermon(opened.id)
+                            if (why == null) onDisplay = true else model.notice = why
+                        }
+                    }
+                }) { Text(if (onDisplay) "Off glasses" else "On glasses") }
+            }
             TextButton(onClick = { model.smaller() }) { Text("A−", fontSize = 16.sp) }
             TextButton(onClick = { model.bigger() }) { Text("A+", fontSize = 20.sp) }
         }
