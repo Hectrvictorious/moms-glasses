@@ -45,6 +45,9 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
     var opened by mutableStateOf<Opened?>(null)
         private set
 
+    /** The home screen's tab: Today, Sermons or Glasses. Back on Sermons after a manuscript. */
+    var tab by mutableIntStateOf(0)
+
     /** The first word not yet said. */
     var position by mutableIntStateOf(0)
         private set
@@ -133,6 +136,7 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
         wordsPerMinute = null
         listenedMs = 0
         opened = Opened(id, Library.title(text), manuscript)
+        tab = 1
         shelf = library.all()
         say("opened ${opened?.title} (${manuscript.words.size} words), at word $position")
     }

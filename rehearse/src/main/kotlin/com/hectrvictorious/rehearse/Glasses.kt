@@ -1,0 +1,306 @@
+package com.hectrvictorious.rehearse
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.util.Log
+import com.hectrvictorious.rehearse.glasses.GlassesTools
+import com.hectrvictorious.rehearse.glasses.Sermon
+import com.hectrvictorious.rehearse.glasses.SermonShelf
+import com.hectrvictorious.rehearse.landing.Ends
+import com.hectrvictorious.rehearse.landing.FileShelf
+import com.hectrvictorious.rehearse.landing.HttpNet
+import com.hectrvictorious.rehearse.landing.Landing
+import com.hectrvictorious.rehearse.landing.LandingBook
+import com.hectrvictorious.rehearse.landing.LandingKey
+import com.macedonga.visor.kit.KitException
+import com.macedonga.visor.kit.Visor
+import com.macedonga.visor.kit.protocol.ErrorCode
+import com.macedonga.visor.kit.protocol.Scope
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** How Josh's Glasses stands with Visor, the app that runs the glasses. */
+sealed interface Link {
+    /** Not connecting: "Connect to my glasses" is off. */
+    data object Off : Link
+
+    /** Visor isn't on this phone. */
+    data object NoVisor : Link
+
+    data object Connecting : Link
+
+    /** Connected. [cards]: the Today card is on the Display. [tools]: Claude has the tools. */
+    data class Open(val scopes: Set<Scope>, val cards: Boolean, val tools: Boolean, val display: Boolean) : Link
+
+    /** Couldn't connect, and why; it tries again by itself. */
+    data class Trouble(val why: String) : Link
+}
+
+/**
+ * The glasses' side of the app, one for the whole app: The Landing as this phone holds it, and the connection to
+ * Visor that puts the Today card on the Display, hears its taps, answers Claude's tool calls and shows a sermon on the
+ * teleprompter. [GlassesService] runs the connection; the screens watch [book] and [link].
+ */
+class Glasses(context: Context) {
+    private val app = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val debuggable = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val prefs = app.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+    private val keys = KeyKeeper(File(app.filesDir, "landing/key.sealed"))
+    private val shelf = FileShelf(File(app.filesDir, "landing/book"))
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+
+    private val _book = MutableStateFlow<LandingBook?>(null)
+
+    /** The Landing, or null until it is linked. */
+    val book: StateFlow<LandingBook?> = _book.asStateFlow()
+
+    private val _link = MutableStateFlow<Link>(Link.Off)
+    val link: StateFlow<Link> = _link.asStateFlow()
+
+    @Volatile private var visor: Visor? = null
+
+    private val _connecting = MutableStateFlow(prefs.getBoolean(CONNECT, false))
+
+    /** Whether "Connect to my glasses" is on: the service runs, and starts again after a restart. */
+    val connecting: StateFlow<Boolean> = _connecting.asStateFlow()
+
+    /** Turns "Connect to my glasses" on or off, the service with it. */
+    fun connect(on: Boolean) {
+        prefs.edit().putBoolean(CONNECT, on).apply()
+        _connecting.value = on
+        if (on) GlassesService.start(app) else GlassesService.stop(app)
+    }
+
+    val tools = GlassesTools(
+        book = { _book.value },
+        shelf = object : SermonShelf {
+            override fun list() = Library(app).all().map { Sermon(it.id, it.title, it.words) }
+
+            override fun text(id: String) = Library(app).text(id)
+        },
+        prompter = { if ((_link.value as? Link.Open)?.display == true) teleprompter else null },
+        scope = scope,
+    )
+
+    private val teleprompter = VisorPrompter({ visor }, ::say)
+
+    private val served = GlassesLink(_book, tools, ::tick, ::say, debuggable)
+
+    init {
+        keys.read()?.let(LandingKey::from)?.let(::open)
+    }
+
+    // --- The Landing ---------------------------------------------------------------------------------------------------
+
+    /** Links The Landing from the link its phone app copies (or the key alone). False when [text] holds no key. */
+    fun linkLanding(text: String): Boolean {
+        val key = LandingKey.from(text) ?: return false
+        if (_book.value?.key?.raw == key.raw) return true
+        LandingBook.wipe(shelf)
+        keys.write(key.raw)
+        open(key)
+        say("linked The Landing (${key.fp})")
+        return true
+    }
+
+    fun unlinkLanding() {
+        keys.delete()
+        LandingBook.wipe(shelf)
+        _book.value = null
+        say("unlinked The Landing")
+    }
+
+    /** Checks for news now instead of at the next turn. */
+    fun syncNow() {
+        nudge.trySend(Unit)
+    }
+
+    /** Ticks or unticks [key] on today's page, as a tap on the card or the phone's list. */
+    fun tick(key: String, done: Boolean) {
+        val book = _book.value ?: return
+        val today = book.today() ?: return
+        val writes = Landing.tick(book.docs.value, today, key, done, System.currentTimeMillis())
+        if (writes.isEmpty()) return
+        scope.launch {
+            book.write(writes)
+            say("${if (done) "ticked" else "unticked"} $key")
+            runCatching { book.flush() }
+            nudge.trySend(Unit)
+        }
+    }
+
+    private fun open(key: LandingKey) {
+        _book.value = LandingBook(key, shelf, HttpNet("JoshsGlasses"), ends())
+        nudge.trySend(Unit)
+    }
+
+    /** Where The Landing lives. A debug build on the test phone may point it at a pretend relay instead. */
+    private fun ends(): Ends {
+        if (!debuggable) return Ends.LIVE
+        val relay = prefs.getString("test.relay", null) ?: return Ends.LIVE
+        return Ends(prefs.getString("test.edition", "")!!, relay, prefs.getString("test.archive", "")!!)
+    }
+
+    /** Debug builds only: The Landing's ends on the test phone, then links [text]. */
+    fun testEnds(edition: String, relay: String, archive: String) {
+        if (!debuggable) return
+        prefs.edit().putString("test.edition", edition).putString("test.relay", relay).putString("test.archive", archive).apply()
+        _book.value?.key?.let(::open)
+    }
+
+    // --- Visor ---------------------------------------------------------------------------------------------------------
+
+    /** Connects to Visor and serves the glasses until cancelled, connecting again whenever the connection ends. */
+    suspend fun run() {
+        val release = want()
+        try {
+            serveVisor()
+        } finally {
+            release()
+        }
+    }
+
+    private suspend fun serveVisor() {
+        var wait = 2_000L
+        while (true) {
+            if (!Visor.isInstalled(app)) {
+                _link.value = Link.NoVisor
+                delay(15_000)
+                continue
+            }
+            _link.value = Link.Connecting
+            val v = try {
+                withTimeout(45_000) { Visor.connect(app) }
+            } catch (x: TimeoutCancellationException) {
+                trouble("Visor didn't answer. Is it set up?")
+                null
+            } catch (x: KitException) {
+                trouble(
+                    when (x.code) {
+                        ErrorCode.VISOR_MISSING -> "Visor isn't installed."
+                        ErrorCode.VISOR_TOO_OLD -> "This Visor is too old for Josh's Glasses. Update Visor."
+                        else -> x.message ?: "Visor turned the connection down."
+                    },
+                )
+                null
+            }
+            if (v != null) {
+                wait = 2_000L
+                visor = v
+                try {
+                    served.serve(v) { _link.value = it }
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: Exception) {
+                    trouble(x.message ?: x.javaClass.simpleName)
+                } finally {
+                    visor = null
+                    v.close()
+                }
+            }
+            delay(wait)
+            wait = (wait * 2).coerceAtMost(60_000)
+        }
+    }
+
+    /** The connection ended: the service stopped. */
+    fun stopped() {
+        visor?.close()
+        visor = null
+        _link.value = Link.Off
+    }
+
+    /** Ends this connection so the next one sees what changed, such as new scopes. */
+    fun reconnect() {
+        visor?.close()
+    }
+
+    private var wanted = 0
+    private var keeping: Job? = null
+
+    /**
+     * Keeps The Landing fresh while something wants it, the connection to the glasses or a screen on view, and checks
+     * at once. Call what it returns when done.
+     */
+    fun want(): () -> Unit {
+        synchronized(this) {
+            if (wanted++ == 0) keeping = scope.launch { keepSynced() }
+        }
+        nudge.trySend(Unit)
+        var released = false
+        return {
+            synchronized(this) {
+                if (!released) {
+                    released = true
+                    if (--wanted == 0) {
+                        keeping?.cancel()
+                        keeping = null
+                    }
+                }
+            }
+        }
+    }
+
+    /** Fetches The Landing's news every few minutes, and sends waiting taps as soon as the relay takes them. */
+    private suspend fun keepSynced() {
+        while (true) {
+            val book = _book.value
+            if (book != null) {
+                try {
+                    book.sync()
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: Exception) {
+                    say("sync failed: ${x.message}")
+                }
+            }
+            val now = System.currentTimeMillis()
+            val wait = book?.retryAt()?.let { (it - now).coerceIn(5_000, SYNC_MS) } ?: SYNC_MS
+            withTimeoutOrNull(wait) { nudge.receive() }
+        }
+    }
+
+    // --- The reader ------------------------------------------------------------------------------------------------------
+
+    /** Puts manuscript [id] on the Display's teleprompter; the reason when it can't. */
+    suspend fun showSermon(id: String): String? {
+        if ((_link.value as? Link.Open)?.display != true) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        val library = Library(app)
+        val text = library.text(id) ?: return "That manuscript is gone."
+        return runCatching { teleprompter.show(Library.title(text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closeSermon() {
+        runCatching { teleprompter.close() }
+    }
+
+    private fun trouble(why: String) {
+        _link.value = Link.Trouble(why)
+        say("trouble: $why")
+    }
+
+    private fun say(what: String) {
+        Log.i(TAG, what)
+    }
+
+    companion object {
+        private const val TAG = "Glasses"
+        private const val CONNECT = "connect"
+        private const val SYNC_MS = 5 * 60_000L
+        private const val TOOL_MS = 13_000L
+    }
+}

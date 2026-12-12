@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The Display simulator's icon font comes from the web. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".Pretend"
+        android:label="Pretend Visor"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- The Briefing, as the Display simulator draws it. -->
+        <activity
+            android:name=".BriefingActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Visor's consent screen, answered yes at once. -->
+        <activity
+            android:name=".ScopesActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.macedonga.visor.kit.action.REQUEST_SCOPES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Visor's kit service, which apps bind to. -->
+        <service
+            android:name=".KitService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.macedonga.visor.kit.action.BIND" />
+            </intent-filter>
+        </service>
+
+        <!-- The test drives the glasses' side over adb: a tap on the card, a tool call from the model. Shell only. -->
+        <receiver
+            android:name=".Drive"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

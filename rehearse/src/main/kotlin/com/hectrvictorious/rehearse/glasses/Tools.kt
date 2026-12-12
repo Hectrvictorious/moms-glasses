@@ -1,0 +1,307 @@
+package com.hectrvictorious.rehearse.glasses
+
+import com.hectrvictorious.rehearse.landing.Item
+import com.hectrvictorious.rehearse.landing.Landing
+import com.hectrvictorious.rehearse.landing.LandingBook
+import com.hectrvictorious.rehearse.landing.Today
+import com.macedonga.visor.kit.protocol.ToolSpec
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+// What Claude can do for Josh through his glasses, offered to Visor's assistant as tools: read The Landing's list for
+// today, check a line off (or put it back), send it something new, and put a sermon on the Display's teleprompter.
+// Visor waits 15 seconds for an answer, so the network gets a few seconds and the rest waits for the next sync.
+
+/** A manuscript on Rehearse's shelf. */
+data class Sermon(val id: String, val title: String, val words: Int)
+
+/** Rehearse's shelf, newest first. */
+interface SermonShelf {
+    fun list(): List<Sermon>
+
+    fun text(id: String): String?
+}
+
+/** The Display's teleprompter. */
+interface Teleprompter {
+    suspend fun show(title: String, text: String)
+
+    suspend fun close()
+}
+
+/** What a tool tells Claude; [error] when it couldn't do it, and [text] says why. */
+data class ToolReply(val text: String, val error: Boolean = false)
+
+class GlassesTools(
+    /** The Landing as this phone holds it, or null before it is linked. */
+    private val book: () -> LandingBook?,
+    private val shelf: SermonShelf,
+    /** Null when the glasses have no display. */
+    private val prompter: () -> Teleprompter?,
+    /** Where a sync or a send carries on when Claude can't wait for it. */
+    private val scope: CoroutineScope,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    val specs: List<ToolSpec> = listOf(
+        ToolSpec {
+            name = TODAY
+            description = "Josh's list for today from The Landing, his daily page: the reminders, the day's list, the one " +
+                "thing, and which are done. Use it when he asks what's next, what's left, or what's on his list today."
+        },
+        ToolSpec {
+            name = CHECK_OFF
+            description = "Checks a line off Josh's list for today in The Landing (a reminder, a task or a line of the day's " +
+                "list), or with undo puts it back. Give the line in his words or its title from landing_today. When " +
+                "several lines fit, it lists them so you can ask which."
+            schema = schema(
+                "item" to prop("string", "The line, in Josh's words or as landing_today gave it."),
+                "undo" to prop("boolean", "True to put a checked-off line back on the list."),
+                required = listOf("item"),
+            )
+        },
+        ToolSpec {
+            name = ADD
+            description = "Sends something new to The Landing in Josh's words, a task, a reminder or a note, for its next " +
+                "pass to file. Use it when he says to add or remember something for The Landing or his list."
+            schema = schema("text" to prop("string", "What to add, in Josh's words."), required = listOf("text"))
+        },
+        ToolSpec {
+            name = SERMON_SHOW
+            description = "Puts one of Josh's sermon manuscripts from Rehearse on the Display's teleprompter, where it " +
+                "scrolls as he reads aloud. For rehearsing, not the pulpit. Without a title it shows the one he opened last."
+            schema = schema("title" to prop("string", "Words from the sermon's title. Leave out for the last one opened."))
+        },
+        ToolSpec {
+            name = SERMON_CLOSE
+            description = "Takes the sermon off the Display's teleprompter."
+        },
+    )
+
+    suspend fun answer(tool: String, arguments: JsonElement): ToolReply {
+        val args = arguments as? JsonObject ?: JsonObject(emptyMap())
+        return try {
+            when (tool) {
+                TODAY -> today()
+                CHECK_OFF -> checkOff(args.text("item"), args.flag("undo"))
+                ADD -> add(args.text("text"))
+                SERMON_SHOW -> sermonShow(args.text("title"))
+                SERMON_CLOSE -> sermonClose()
+                else -> ToolReply("No tool called $tool here.", error = true)
+            }
+        } catch (x: kotlinx.coroutines.CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            ToolReply("It didn't work: ${x.message ?: x.javaClass.simpleName}.", error = true)
+        }
+    }
+
+    private suspend fun today(): ToolReply {
+        val book = book() ?: return NOT_LINKED
+        fresh(book)
+        val today = book.today() ?: return NO_EDITION
+        return ToolReply(describe(today, book))
+    }
+
+    private suspend fun checkOff(words: String, undo: Boolean): ToolReply {
+        val book = book() ?: return NOT_LINKED
+        if (words.isBlank()) return ToolReply("Say which line.", error = true)
+        fresh(book)
+        val today = book.today() ?: return NO_EDITION
+        val candidates = if (undo) today.all.filter { it.done } else today.all.filter { !it.done }
+        val item = when (val m = Match.find(words, candidates)) {
+            is Match.One -> m.item
+            is Match.Several -> return ToolReply(
+                "Several lines fit \"$words\": " + m.items.joinToString("; ") { "\"${it.title}\"" } + ". Ask Josh which one.",
+                error = true,
+            )
+            Match.None -> {
+                val other = Match.find(words, if (undo) today.all.filter { !it.done } else today.all.filter { it.done })
+                if (other is Match.One) {
+                    return ToolReply(if (undo) "\"${other.item.title}\" isn't checked off." else "\"${other.item.title}\" is already checked off.")
+                }
+                return ToolReply(
+                    "No line on today's list fits \"$words\". " +
+                        if (candidates.isEmpty()) "There's nothing ${if (undo) "checked off" else "left"} to ${if (undo) "put back" else "check off"}."
+                        else "The lines are: " + candidates.joinToString("; ") { "\"${it.title}\"" } + ".",
+                    error = true,
+                )
+            }
+        }
+        val writes = Landing.tick(book.docs.value, today, item.key, !undo, clock())
+        if (writes.isEmpty()) return ToolReply("\"${item.title}\" can't be changed from the glasses.", error = true)
+        book.write(writes)
+        val sent = send(book)
+        val after = book.today()
+        val left = after?.left.orEmpty()
+        return ToolReply(
+            buildString {
+                append(if (undo) "Put \"${item.title}\" back on the list." else "Checked off \"${item.title}\".")
+                append(if (left.isEmpty()) " Everything on today's list is done." else " ${left.size} to go.")
+                after?.next(clock())?.let { append(" Next: \"${it.title}\" at ${it.time}.") }
+                if (!sent) append(" It's saved on the phone and reaches The Landing when the phone has a connection.")
+            },
+        )
+    }
+
+    private suspend fun add(words: String): ToolReply {
+        val book = book() ?: return NOT_LINKED
+        val write = Landing.add(words, clock()) ?: return ToolReply("Say what to add.", error = true)
+        book.write(listOf(write))
+        val sent = send(book)
+        return ToolReply(
+            "Sent to The Landing: \"${words.trim()}\". Its next pass files it, ${nextPass(clock())}." +
+                if (sent) "" else " For now it's saved on the phone, and goes when the phone has a connection.",
+        )
+    }
+
+    private suspend fun sermonShow(title: String): ToolReply {
+        val screen = prompter() ?: return NO_DISPLAY
+        val all = shelf.list()
+        if (all.isEmpty()) return ToolReply("Rehearse has no manuscripts yet. Josh can share one to it from his phone.", error = true)
+        val sermon = if (title.isBlank()) all.first() else when (val m = Match.find(title, all.map { Item(it.id, it.title, "", "", false, true) })) {
+            is Match.One -> all.first { it.id == m.item.key }
+            is Match.Several -> return ToolReply("Several manuscripts fit \"$title\": " + m.items.joinToString("; ") { "\"${it.title}\"" } + ".", error = true)
+            Match.None -> return ToolReply("No manuscript fits \"$title\". Rehearse has: " + all.take(8).joinToString("; ") { "\"${it.title}\"" } + ".", error = true)
+        }
+        val text = shelf.text(sermon.id) ?: return ToolReply("That manuscript is gone from the phone.", error = true)
+        screen.show(sermon.title, text)
+        return ToolReply("On the Display's teleprompter now: \"${sermon.title}\", ${sermon.words} words. It scrolls as Josh reads aloud.")
+    }
+
+    private suspend fun sermonClose(): ToolReply {
+        val screen = prompter() ?: return NO_DISPLAY
+        screen.close()
+        return ToolReply("The teleprompter is closed.")
+    }
+
+    /** A sync first when the phone's copy is more than a couple of minutes old, given a few seconds. */
+    private suspend fun fresh(book: LandingBook) {
+        if (clock() - book.status.value.lastOk < FRESH_MS) return
+        val job = scope.async { book.sync() }
+        withTimeoutOrNull(SYNC_WAIT_MS) { job.await() }
+    }
+
+    /** Sends what waits, given a few seconds; true when nothing waits after. */
+    private suspend fun send(book: LandingBook): Boolean {
+        val job = scope.async { book.flush() }
+        withTimeoutOrNull(SEND_WAIT_MS) { job.await() }
+        return book.status.value.waiting == 0
+    }
+
+    private fun describe(today: Today, book: LandingBook): String = buildString {
+        append("The Landing, ${TodayCard.dayName(today.date)}")
+        append(if (today.isToday) ", today's edition" else ", yesterday's edition (today's hasn't come yet)")
+        book.status.value.lastOk.takeIf { it > 0 }?.let { append(", checked ${clockText(it)}") }
+        append(".\n")
+        if (today.name.isNotBlank()) append("The day's name: ${today.name}\n")
+        today.one?.let { one ->
+            append("The one thing: ${one.title}${if (one.done) " (done)" else ""}")
+            if (one.firstStep.isNotBlank() && !one.done) append(". First step: ${one.firstStep}")
+            append(".\n")
+        }
+        fun line(it: Item, kind: String) = "- ${it.title}" + listOf(kind, it.time, it.note).filter(String::isNotBlank).joinToString(", ", " (", ")")
+        val left = today.left
+        append(if (left.isEmpty()) "Nothing left to do.\n" else "Left (${left.size}):\n")
+        left.forEach { append(line(it, if (it.key.startsWith("i/")) "" else "reminder")).append('\n') }
+        val done = today.all.filter { it.done }
+        if (done.isNotEmpty()) append("Done (${done.size}): ").append(done.joinToString("; ") { it.title }).append(".\n")
+        val events = today.items.filter { !it.tickable }
+        if (events.isNotEmpty()) append("On the calendar: ").append(events.joinToString("; ") { listOf(it.title, it.time).filter(String::isNotBlank).joinToString(" at ") }).append(".\n")
+        today.next(clock())?.let { append("Next on the clock: ${it.title} at ${it.time}.\n") }
+        if (book.status.value.waiting > 0) append("${book.status.value.waiting} change(s) wait on the phone for a connection.\n")
+    }.trim()
+
+    private fun clockText(ms: Long): String = Instant.ofEpochMilli(ms).atZone(Landing.ZONE).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+
+    companion object {
+        const val TODAY = "landing_today"
+        const val CHECK_OFF = "landing_check_off"
+        const val ADD = "landing_add"
+        const val SERMON_SHOW = "sermon_show"
+        const val SERMON_CLOSE = "sermon_close"
+
+        private const val FRESH_MS = 2 * 60_000L
+        private const val SYNC_WAIT_MS = 5_000L
+        private const val SEND_WAIT_MS = 3_000L
+
+        private val NOT_LINKED = ToolReply(
+            "The Landing isn't linked on Josh's phone yet. In Josh's Glasses he pastes the link from The Landing (Horizon, This device, Copy the link).",
+            error = true,
+        )
+        private val NO_EDITION = ToolReply("No edition of The Landing has reached the phone yet.", error = true)
+        private val NO_DISPLAY = ToolReply("The Display isn't available: these glasses have no display, or Josh's Glasses may not use it.", error = true)
+
+        /** When The Landing's next pass runs, as its page says it. */
+        fun nextPass(nowMs: Long): String {
+            val c = Landing.clockNow(nowMs)
+            return if (c < 8) "before 9 this morning" else if (c < 13) "about 1:15 this afternoon" else "before 9 tomorrow morning"
+        }
+
+        private fun prop(type: String, description: String) = JsonObject(mapOf("type" to JsonPrimitive(type), "description" to JsonPrimitive(description)))
+
+        private fun schema(vararg props: Pair<String, JsonObject>, required: List<String> = emptyList()) = JsonObject(
+            buildMap {
+                put("type", JsonPrimitive("object"))
+                put("properties", JsonObject(props.toMap()))
+                if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
+            },
+        )
+
+        private fun JsonObject.text(name: String): String = (this[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+        private fun JsonObject.flag(name: String): Boolean = (this[name] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "true") } ?: false
+    }
+}
+
+/** Finds the line Josh means from a few of his words. */
+internal object Match {
+    sealed interface Result
+    class One(val item: Item) : Result
+    class Several(val items: List<Item>) : Result
+    data object None : Result
+
+    private val SKIP = setOf(
+        "a", "an", "the", "my", "to", "for", "of", "and", "on", "about", "with", "in", "at", "up", "i", "it", "that", "this",
+        "off", "check", "checked", "done", "mark", "item", "line", "task", "reminder", "list", "please", "today", "today's",
+    )
+    private val WORD = Regex("[\\p{L}\\p{N}']+")
+
+    fun words(text: String): Set<String> = WORD.findAll(text.lowercase()).map { it.value.trim('\'').removeSuffix("'s") }
+        .filter { it.isNotEmpty() && it !in SKIP }.map(::stem).toSet()
+
+    private fun stem(w: String): String = when {
+        w.length > 5 && w.endsWith("ing") -> w.dropLast(3)
+        w.length > 4 && w.endsWith("ed") -> w.dropLast(2)
+        w.length > 3 && w.endsWith("s") && !w.endsWith("ss") -> w.dropLast(1)
+        else -> w
+    }
+
+    private fun same(a: String, b: String) = a == b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)))
+
+    fun find(query: String, items: List<Item>): Result {
+        val norm = query.trim().lowercase()
+        items.filter { it.title.trim().lowercase() == norm }.let { if (it.size == 1) return One(it[0]) }
+        val q = words(query)
+        if (q.isEmpty() || items.isEmpty()) return None
+        // How many of his words the title has, then how much of the title his words cover.
+        val scored = items.map { item ->
+            val t = words(item.title)
+            val hits = q.count { w -> t.any { same(w, it) } }
+            Triple(item, hits.toDouble() / q.size, if (t.isEmpty()) 0.0 else t.count { w -> q.any { same(w, it) } }.toDouble() / t.size)
+        }.filter { it.second >= 0.5 }.sortedWith(compareByDescending<Triple<Item, Double, Double>> { it.second }.thenByDescending { it.third })
+        if (scored.isEmpty()) return None
+        val best = scored.first()
+        val tied = scored.filter { it.second == best.second && it.third == best.third }
+        return if (tied.size == 1) One(best.first) else Several(tied.map { it.first })
+    }
+}

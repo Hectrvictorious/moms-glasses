@@ -38,8 +38,10 @@ apply(from = "gradle/pins.settings.gradle.kts")
 include(":app")
 // Super Twila's screen helper: lets Josh see and tap her screen, through Super Twila's bridge.
 include(":helper")
-// Rehearse, Josh's own app: his sermon manuscript, kept in place as he reads it aloud.
+// Josh's Glasses (Rehearse before): The Landing on his glasses, Claude's tools in Visor, and his sermon reader.
 include(":rehearse")
+// The test phone's pretend Visor, for Josh's Glasses' checks on the emulator. Never released.
+include(":pretendvisor")
 
 include(":core:protocol")
 include(":core:transport")

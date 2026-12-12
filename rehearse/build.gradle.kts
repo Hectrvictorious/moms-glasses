@@ -1,5 +1,7 @@
-// Rehearse: Josh's own app. His sermon manuscript in big type on his phone, kept in place as he reads it aloud, for
-// practising (not for the pulpit). Not part of Super Twila: it shares this repository, the build and the release key.
+// Josh's Glasses: Josh's own app. The Landing on his glasses (a Today card on the Display's Briefing, and tools for Claude
+// in Visor) and Rehearse, his sermon manuscript in big type that keeps his place as he reads aloud, for practising (not
+// for the pulpit). Not part of Super Twila: it shares this repository, the build and the release key. It works with
+// Visor (github.com/macedonga/visor) on his phone, through the Visor Development Kit.
 plugins {
     id("visor.android.application")
     id("visor.android.compose")
@@ -9,10 +11,11 @@ android {
     namespace = "com.hectrvictorious.rehearse"
 
     defaultConfig {
-        applicationId = "com.hectrvictorious.rehearse"
-        // A release takes both from its tag, rehearse-vX.Y.Z (.github/workflows/rehearse-release.yml).
-        versionCode = providers.environmentVariable("REHEARSE_VERSION_CODE").orNull?.toInt() ?: 1
-        versionName = providers.environmentVariable("REHEARSE_VERSION_NAME").orNull ?: "0.1"
+        // Its own id, not Rehearse's: Rehearse was never released, and a new name says what the app is now.
+        applicationId = "com.hectrvictorious.glasses"
+        // A release takes both from its tag, glasses-vX.Y.Z (.github/workflows/glasses-release.yml).
+        versionCode = providers.environmentVariable("GLASSES_VERSION_CODE").orNull?.toInt() ?: 1
+        versionName = providers.environmentVariable("GLASSES_VERSION_NAME").orNull ?: "0.1"
     }
 
     val keystore = providers.environmentVariable("VISOR_KEYSTORE").orNull?.let(::file)
@@ -43,6 +46,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    // Visor's kit: the Today card, the taps on it, Claude's tools and the teleprompter.
+    implementation(libs.glasses.kit)
 
     testImplementation(libs.junit)
+    // Visor in the test's own process, answering as Visor does.
+    testImplementation(libs.glasses.kit.fake)
 }

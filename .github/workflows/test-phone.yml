@@ -1,6 +1,8 @@
 # Super Twila's test phone: the real app on an Android emulator, with pretend glasses, talking to Josh's real page
 # through the real ntfy.sh, and updating itself from a pretend release with no tap. Only the glasses' own radio talk
 # is left out; that still needs real glasses. See testphone/e2e.py.
+# Josh's Glasses on the same phone, with a pretend Visor and a pretend Landing (testphone/glasses_e2e.py), and before
+# the phone starts, at a desk with The Landing's own page and tools, and with Claude itself.
 name: Test phone
 
 on:
@@ -23,6 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The Landing's own page and morning-pass tools, as they are today, for Josh's Glasses to be checked against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Hectrvictorious/the-landing
+          path: the-landing
+          persist-credentials: false
+
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
@@ -39,21 +48,22 @@ jobs:
 
       # Two builds of the same code: 9.0.0 goes on the phone, 9.0.1 is the "latest release" it updates itself to.
       # The screen helper is built beside them, with the same debug key, as a release builds it with the release key,
-      # and Rehearse, Josh's own app, with its tests.
-      - name: Build the test phone's two versions, the screen helper and Rehearse
+      # and Josh's Glasses, Josh's own app, with its tests and the pretend Visor it is tried with.
+      - name: Build the test phone's two versions, the screen helper, Josh's Glasses and the pretend Visor
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug :rehearse:assembleDebug :rehearse:testDebugUnitTest
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug :rehearse:assembleDebug :rehearse:testDebugUnitTest :pretendvisor:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk out/old.apk
           cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
-          cp rehearse/build/outputs/apk/debug/rehearse-debug.apk out/rehearse.apk
+          cp rehearse/build/outputs/apk/debug/rehearse-debug.apk out/glasses.apk
+          cp pretendvisor/build/outputs/apk/debug/pretendvisor-debug.apk out/pretendvisor.apk
           VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 ./gradlew :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk out/super-twila-9.0.1.apk
 
       - name: A browser for Josh's page
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install --quiet playwright==1.65.3 cryptography==46.0.3
+          .venv/bin/pip install --quiet playwright==1.65.3 cryptography==46.0.3 anthropic==2.20.0
           .venv/bin/python -m playwright install --with-deps chromium
 
       # Quick, and no phone needed: the page's sealing against the phone's, and the page with a pretend phone.
@@ -61,6 +71,20 @@ jobs:
         run: |
           node --test bridge/test/crypto.test.mjs
           .venv/bin/python bridge/test/page_test.py
+
+      # No phone needed: Josh's Glasses' own code at a desk, with The Landing's real page in a browser and its real
+      # morning-pass tools, on a made-up day with a throwaway key (testphone/landing_check.py).
+      - name: Josh's Glasses with The Landing, at a desk
+        run: |
+          ./gradlew -p testphone/desk installDist
+          .venv/bin/python testphone/landing_check.py --landing the-landing --desk testphone/desk/build/install/desk/bin/desk --out testphone-out/landing-check
+
+      # Claude itself, asked as Visor asks it, with the app's five tools run at the desk (testphone/claude_check.py).
+      # Needs the ANTHROPIC_API_KEY secret; without it this step says so and passes.
+      - name: Claude with the glasses' tools
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: .venv/bin/python testphone/claude_check.py --landing the-landing --desk testphone/desk/build/install/desk/bin/desk --out testphone-out
 
       - name: Let the emulator use the processor's virtualization
         run: |
@@ -72,6 +96,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           PY: .venv/bin/python
+          LANDING: the-landing
         with:
           api-level: 35
           target: google_apis
