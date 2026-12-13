@@ -50,6 +50,9 @@ def step(name, fn):
 
 def explain():
     """Her phone's last log lines and the page's own note, for a failure: the run's artifacts can be hard to reach."""
+    if adb("get-state", check_rc=False).strip() != "device":
+        print("    the test phone itself has stopped (run.sh prints its last log lines)", flush=True)
+        return
     lines = [l for l in logcat().splitlines() if "Visor" in l]
     print("    her phone's last lines:\n      " + "\n      ".join(l[-220:] for l in lines[-25:]), flush=True)
     if PAGE is not None:
@@ -333,8 +336,10 @@ with sync_playwright() as p:
     check("starts with installs not allowed and no helper", not installs_allowed() and helper_installer() is None,
           f"allowed={installs_allowed()} helper={helper_installer()}")
     tell("ONBOARDED")
-    adb("shell", "am", "start", "-W", "-n", MAIN)
+    opened = adb("shell", "am", "start", "-W", "-n", MAIN)
     time.sleep(4)
+    print("    her home screen:", " ".join(l.strip() for l in opened.splitlines() if l.startswith(("Status", "TotalTime"))),
+          "| shows:", texts(), flush=True)
 
     def card_at(n, button):
         assert seek(f"Step {n} of 3"), f"her home screen has no step {n}: {texts()}"

@@ -102,8 +102,18 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          # Software drawing, as the emulator picks it (-gpu software, since emulator 36.4.9). With the older
+          # swiftshader_indirect, now deprecated (an OpenGL ES 3.0 translator), the whole emulator closed within a
+          # minute of Super Twila's home screen opening, with its 3D glasses.
+          emulator-options: -no-window -gpu software -noaudio -no-boot-anim -camera-back none -no-snapshot-save
           script: ./testphone/run.sh
+
+      # If the emulator itself stopped: whether the runner ran out of memory. Its last log lines are in the step above.
+      - name: If the test phone stopped, why
+        if: failure()
+        run: |
+          free -m
+          sudo dmesg -T | grep -iE "out of memory|killed process" | tail -n 5 || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
