@@ -109,7 +109,7 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             val assets = json.optJSONArray("assets")
             val all = assets?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
             // A release can carry more than one app; this one is super-twila-<version>.apk, with its sum beside it.
-            val apk = all.firstOrNull { APK.matches(it.optString("name")) }
+            val apk = all.firstOrNull { SUPER_TWILA_APK.matches(it.optString("name")) }
             val sum = apk?.let { a -> all.firstOrNull { it.optString("name") == a.optString("name") + ".sha256" } }
             val helper = all.firstOrNull { HELPER_APK.matches(it.optString("name")) }
             val helperSum = helper?.let { h -> all.firstOrNull { it.optString("name") == h.optString("name") + ".sha256" } }
@@ -155,10 +155,17 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val KEY_SUM = "sum"
         const val KEY_TOLD = "told"
         const val KEY_TEST_LATEST = "test_latest"
-        val APK = Regex("super-twila-[0-9][0-9A-Za-z.+-]*\\.apk")
-        val HELPER_APK = Regex("screen-helper-[0-9][0-9A-Za-z.+-]*\\.apk")
     }
 }
+
+/** Super Twila's own APK in a release. */
+internal val SUPER_TWILA_APK = Regex("super-twila-[0-9][0-9A-Za-z.+-]*\\.apk")
+
+/**
+ * The screen helper's APK in a release. Named to come after Super Twila's own when GitHub lists a release's files by
+ * name, because Super Twila 1.0.1 opens the first APK it finds.
+ */
+internal val HELPER_APK = Regex("super-twila-screen-helper-[0-9][0-9A-Za-z.+-]*\\.apk")
 
 /** 1.2.10 against 1.2.9 by number; a release is newer than its own pre-releases (1.2.0-beta.1). */
 internal fun newerThan(a: String, b: String): Boolean {

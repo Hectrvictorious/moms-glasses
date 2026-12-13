@@ -1,7 +1,12 @@
 # Builds Super Twila's signed release APK for a version tag (v1.2.3) and publishes it as a GitHub release, with the
 # screen helper (helper/) beside it, signed with the same key. The app checks this repository's latest release twice a
 # day, installs its own APK while the glasses are off, and keeps the screen helper up to date once it has installed it.
-# Run it by hand for a draft release of the branch it runs on.
+# Run it by hand for a draft release of the branch it runs on. Publishing that draft pushes its tag, which starts this
+# workflow again: that run finds the release already there, checks it and stops.
+#
+# Super Twila 1.0.1 and earlier open the first APK the release lists, and GitHub lists a release's files by name. So
+# the helper is named super-twila-screen-helper-X.apk, after super-twila-X.apk, and super-twila-X.apk goes up last
+# (newest first, were GitHub ever to list them that way). The release is checked for it before anyone can publish it.
 #
 # Secrets: VISOR_KEYSTORE_BASE64 (the PKCS12 keystore, base64), VISOR_KEYSTORE_PASSWORD, VISOR_KEY_ALIAS,
 # and Meta's app tokens VISOR_META_HW_TOKEN, VISOR_META_AR_TOKEN and VISOR_META_FRL_TOKEN (README, Build from source).
@@ -27,7 +32,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A tag pushed by publishing the draft this workflow made: the release is already there, so only check it.
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      already: ${{ steps.look.outputs.already }}
+    steps:
+      - name: Look for the release
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Only a published release answers here; a draft doesn't.
+          if [ "$GITHUB_EVENT_NAME" != "push" ] || ! release=$(gh api "repos/$GH_REPO/releases/tags/$GITHUB_REF_NAME" 2>/dev/null); then
+            exit 0
+          fi
+          echo "already=true" >> "$GITHUB_OUTPUT"
+          name="${GITHUB_REF_NAME#v}"
+          first=$(jq -r '[.assets[].name | select(endswith(".apk"))][0]' <<< "$release")
+          echo "$GITHUB_REF_NAME was published from its draft. The first APK it lists: $first"
+          if [ "$first" != "super-twila-$name.apk" ]; then
+            echo "error: Super Twila 1.0.1 would download $first from this release, not super-twila-$name.apk" >&2
+            exit 1
+          fi
+
   release:
+    needs: published
+    if: needs.published.outputs.already != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -120,15 +153,17 @@ jobs:
           fi
           mkdir -p dist
           cp "$apk" "dist/super-twila-$NAME.apk"
-          cp "$helper" "dist/screen-helper-$NAME.apk"
+          cp "$helper" "dist/super-twila-screen-helper-$NAME.apk"
           (cd dist && sha256sum "super-twila-$NAME.apk" > "super-twila-$NAME.apk.sha256" \
-            && sha256sum "screen-helper-$NAME.apk" > "screen-helper-$NAME.apk.sha256")
+            && sha256sum "super-twila-screen-helper-$NAME.apk" > "super-twila-screen-helper-$NAME.apk.sha256")
 
       # Ties the APK to this workflow and commit: gh attestation verify super-twila-1.2.3.apk -R Hectrvictorious/moms-glasses
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.apk
 
+      # Made as a draft, so no phone sees it half uploaded; Super Twila's own APK goes up last. Then the order is
+      # checked as GitHub lists it, and only a tag push publishes it.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -136,11 +171,24 @@ jobs:
           DRAFT: ${{ steps.version.outputs.draft }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          flags=(--title "Super Twila $NAME" --generate-notes)
-          if [ "$DRAFT" = "true" ]; then flags+=(--draft --target "$GITHUB_SHA"); fi
+          flags=(--title "Super Twila $NAME" --generate-notes --draft)
+          if [ "$DRAFT" = "true" ]; then flags+=(--target "$GITHUB_SHA"); fi
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "v$NAME" "dist/super-twila-$NAME.apk" "dist/super-twila-$NAME.apk.sha256" \
-            "dist/screen-helper-$NAME.apk" "dist/screen-helper-$NAME.apk.sha256" "${flags[@]}"
+          drafts() { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$NAME\") | .id"; }
+          # A draft of this version from an earlier run makes way for this one: no phone has seen a draft.
+          for old in $(drafts); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$old"; done
+          gh release create "v$NAME" "dist/super-twila-screen-helper-$NAME.apk" "dist/super-twila-screen-helper-$NAME.apk.sha256" \
+            "dist/super-twila-$NAME.apk.sha256" "${flags[@]}"
+          gh release upload "v$NAME" "dist/super-twila-$NAME.apk"
+          id=$(drafts | head -1)
+          names=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '[.assets[].name] | join(" ")')
+          first=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '[.assets[].name | select(endswith(".apk"))][0]')
+          echo "The release lists: $names"
+          if [ "$first" != "super-twila-$NAME.apk" ]; then
+            echo "error: Super Twila 1.0.1 would download $first from this release, not super-twila-$NAME.apk" >&2
+            exit 1
+          fi
+          if [ "$DRAFT" != "true" ]; then gh release edit "v$NAME" --draft=false; fi
 
       - name: Remove the release key
         if: always()

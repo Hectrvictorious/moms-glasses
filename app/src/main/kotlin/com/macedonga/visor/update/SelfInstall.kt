@@ -21,6 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Super Twila's screen helper, which [SelfInstall.installHelper] puts on her phone and keeps up to date. */
 const val HELPER_PACKAGE = "com.hectrvictorious.momsglasses.helper"
@@ -38,6 +41,10 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
     @Volatile
     var trouble: String? = null
         private set
+
+    private val _helperAnswer = MutableStateFlow<Int?>(null)
+    /** Android's last answer about installing the screen helper, a PackageInstaller status: null while none is due. */
+    val helperAnswer: StateFlow<Int?> = _helperAnswer.asStateFlow()
 
     // The release last handed to Android, and the one that last failed, and when: see [worthTrying].
     @Volatile
@@ -61,6 +68,11 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
     fun answered(why: String?) {
         trouble = why
         failed = if (why == null) null else handed?.let { it to System.currentTimeMillis() }
+    }
+
+    /** Android's answer to the screen helper's install, for her home screen's setup card. */
+    fun helperAnswered(status: Int?) {
+        _helperAnswer.value = status
     }
 
     private fun didntGo(version: String, why: String) {
@@ -97,6 +109,7 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
         if (!allowed()) return false to "Super Twila isn't allowed to install apps on her phone yet (Install unknown apps)."
         val url = release.helper ?: return false to "Release ${release.version} has no screen helper in it."
         val sumUrl = release.helperSum ?: return false to "The screen helper in ${release.version} has no checksum file."
+        helperAnswered(null)
         return installApk(url, sumUrl, HELPER_PACKAGE, "helper.apk", InstallResult.ACTION_HELPER).fold(
             onSuccess = {
                 handed = release.version
@@ -208,10 +221,14 @@ class InstallResult : BroadcastReceiver() {
         val helper = intent.action == ACTION_HELPER
         if (intent.action != ACTION && !helper) return
         val what = if (helper) "the screen helper" else "the update"
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (helper) installer.helperAnswered(status)
+        when (status) {
             PackageInstaller.STATUS_SUCCESS -> {
                 log.add("Bridge: $what installed")
                 installer.answered(null)
+                // A tap it asked for earlier is no longer needed.
+                context.getSystemService(NotificationManager::class.java).cancel(if (helper) HELPER_NOTIFICATION_ID else NOTIFICATION_ID)
             }
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 log.add("Bridge: Android wants a tap on her phone to install $what")
