@@ -338,10 +338,20 @@ with sync_playwright() as p:
     tell("ONBOARDED")
     opened = adb("shell", "am", "start", "-W", "-n", MAIN)
     time.sleep(4)
+
+    def past_full_screen_note():
+        """Android's note the first time an app fills the whole screen ("Viewing full screen"). It covers everything
+        until Got it is tapped, as she did on 1.0.1 long ago; Android doesn't show it to her again."""
+        if "Got it" in texts():
+            tap_text("Got it")
+            time.sleep(1)
+
+    past_full_screen_note()
     print("    her home screen:", " ".join(l.strip() for l in opened.splitlines() if l.startswith(("Status", "TotalTime"))),
           "| shows:", texts(), flush=True)
 
     def card_at(n, button):
+        past_full_screen_note()
         assert seek(f"Step {n} of 3"), f"her home screen has no step {n}: {texts()}"
         assert seek(button), f"step {n} has no {button!r} button: {texts()}"
 
