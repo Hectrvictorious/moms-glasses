@@ -354,7 +354,7 @@ private fun firstRun(context: Context): Boolean =
     !context.getSharedPreferences(ONBOARDING, Context.MODE_PRIVATE).getBoolean(DONE, false) &&
         File(context.filesDir, IdentityStore.DIRECTORY).list().isNullOrEmpty()
 
-private fun onboarded(context: Context) {
+internal fun onboarded(context: Context) {
     context.getSharedPreferences(ONBOARDING, Context.MODE_PRIVATE).edit().putBoolean(DONE, true).apply()
 }
 

@@ -1250,4 +1250,27 @@
     <string name="bridge_screen_installing" translatable="false">Installing the screen helper…</string>
     <string name="bridge_helper_tap" translatable="false">Tap to finish installing the screen helper</string>
     <string name="keep_battery_why" translatable="false">So the phone\'s battery saver never stops it.</string>
+    <!-- The card on her home screen that sets up Josh's help, one step at a time. -->
+    <string name="help_card" translatable="false">Help from Josh</string>
+    <string name="help_card_step" translatable="false">Help from Josh · Step %1$d of 3</string>
+    <string name="help_allow_title" translatable="false">Let Super Twila install Josh\'s helper</string>
+    <string name="help_allow_body" translatable="false">Tap Allow. On the next screen, turn on Allow from this source, then tap the back arrow to come back here.</string>
+    <string name="help_allow_button" translatable="false">Allow</string>
+    <string name="help_get_title" translatable="false">Get Josh\'s screen helper</string>
+    <string name="help_get_body" translatable="false">It lets Josh see your screen when he is helping you. Tap Get the helper, and when your phone asks, tap Install.</string>
+    <string name="help_get_button" translatable="false">Get the helper</string>
+    <string name="help_get_asking" translatable="false">Your phone is asking now: tap Install.</string>
+    <string name="help_get_stopped" translatable="false">It stopped before it finished. Tap Get the helper, then tap Install.</string>
+    <string name="help_get_blocked" translatable="false">Your phone blocked it. Josh will help you turn off Auto Blocker, then tap Get the helper again.</string>
+    <string name="help_get_failed" translatable="false">It didn\'t install. Tap Get the helper to try again.</string>
+    <string name="help_get_offline" translatable="false">Your phone couldn\'t reach the internet. Check that Wi-Fi is on, then try again.</string>
+    <string name="help_on_title" translatable="false">Turn on Josh\'s screen helper</string>
+    <string name="help_on_body" translatable="false">Tap Open settings. Then tap Installed apps, then Super Twila screen helper. Turn it on, tap Allow, and come back here.</string>
+    <string name="help_on_button" translatable="false">Open settings</string>
+    <string name="help_on_grey" translatable="false">Is the switch grey? Tap here</string>
+    <string name="help_on_grey_then" translatable="false">Tap the three dots at the top right, then Allow restricted settings. Then come back and tap Open settings again.</string>
+    <string name="help_done_title" translatable="false">All set</string>
+    <string name="help_done_body" translatable="false">Josh can now see your screen when he is helping you. The top of your screen will say when he is looking.</string>
+    <string name="help_done_button" translatable="false">OK</string>
+    <string name="help_for_josh" translatable="false">For Josh: %1$s</string>
 </resources>

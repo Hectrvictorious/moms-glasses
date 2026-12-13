@@ -73,6 +73,7 @@ import androidx.lifecycle.viewModelScope
 import com.macedonga.visor.R
 import com.macedonga.visor.band.BandLink
 import com.macedonga.visor.band.Bands
+import com.macedonga.visor.bridge.JoshHelpCard
 import com.macedonga.visor.connection.GlassesService
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.GlassesState
@@ -468,6 +469,8 @@ fun HomeScreen(
         ) {
             // The open stage's room as the first item, so the feed moves only with the finger, never with the fold.
             item(key = "stage") { Spacer(Modifier.fillMaxWidth().height(stageHeight)) }
+            // Until Josh's help is set up on her phone, its next step comes first, right under the glasses.
+            item(key = "josh-help") { JoshHelpCard(Modifier.padding(top = GAP)) }
             // At rest the moments and the four numbers fill the screen under the stage; the rest of the feed waits below.
             val memories = moments(shots)
             // The waiting captures are the connected pair's: not on another pair's page.

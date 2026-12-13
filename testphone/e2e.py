@@ -1,10 +1,11 @@
 """Super Twila's test phone: the real app on an Android emulator, with pretend glasses, talking to Josh's real page
 through the real ntfy.sh. Run by .github/workflows/test-phone.yml (testphone/run.sh), which builds two debug APKs:
-OLD (9.0.0, installed first) and NEW (9.0.1, served as the "latest release" so the app can update itself).
+OLD (9.0.0, installed first) and NEW (9.0.1, served as the "latest release" so the app can update itself), and the
+screen helper (HELPER), which her home screen's card installs from the release she has.
 
 Debug builds never use the page key built into Super Twila, so this phone only ever talks to the page made here.
 
-    OLD=out/old.apk NEW=out/super-twila-9.0.1.apk python3 testphone/e2e.py
+    OLD=out/old.apk NEW=out/super-twila-9.0.1.apk HELPER=out/helper.apk python3 testphone/e2e.py
 """
 import base64, functools, hashlib, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
 import urllib.request, uuid
@@ -22,6 +23,8 @@ OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
 OUT.mkdir(parents=True, exist_ok=True)
 OLD = Path(os.environ["OLD"])
 NEW = Path(os.environ["NEW"])
+HELPER_APK = Path(os.environ["HELPER"])
+MAIN = f"{PKG}/com.macedonga.visor.MainActivity"
 SLOW = 60_000  # ms: an ask to her phone and its answer, through ntfy.sh both ways
 
 checks = []
@@ -143,6 +146,64 @@ def spot_of(text):
     return (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
 
 
+def screen():
+    """What her screen shows, as Android's UI dump has it; empty when the dump failed, never an older one. The dump
+    suspends the screen helper while it runs."""
+    adb("shell", "rm", "-f", "/sdcard/ui.xml", check_rc=False)
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check_rc=False)
+    return adb("shell", "cat", "/sdcard/ui.xml", check_rc=False)
+
+
+def texts(xml=None):
+    """The words on her screen, for a failure's report."""
+    return [t for t in re.findall(r' text="([^"]*)"', xml if xml is not None else screen()) if t][:40]
+
+
+def tap_text(text, seconds=15):
+    """Taps what shows exactly [text] on her screen, as she would; False when it never shows."""
+    end = time.time() + seconds
+    while time.time() < end:
+        m = re.search(r'text="' + re.escape(text) + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+            return True
+        time.sleep(1)
+    return False
+
+
+def swipe(down):
+    """One swipe on her screen's list: [down] brings up what's below. The test phone's screen is small."""
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    a, b = (int(h * 0.7), int(h * 0.35)) if down else (int(h * 0.35), int(h * 0.7))
+    adb("shell", "input", "swipe", str(w // 2), str(a), str(w // 2), str(b), "400")
+    time.sleep(1)
+
+
+def seek(text, swipes=4):
+    """Scrolls until [text] shows somewhere on her screen, down and then back up; False when it never does."""
+    for down in (True, False):
+        for i in range(swipes + 1):
+            if text in screen():
+                return True
+            if i < swipes:
+                swipe(down)
+    return False
+
+
+def installs_allowed():
+    return "allow" in adb("shell", "appops", "get", PKG, "REQUEST_INSTALL_PACKAGES", check_rc=False).lower()
+
+
+def helper_installer():
+    """Who installed the screen helper: Super Twila's package, another, or None when it isn't installed."""
+    out = adb("shell", "dumpsys", "package", HELPER, check_rc=False)
+    if f"Package [{HELPER}]" not in out:
+        return None
+    m = re.search(r"installerPackageName=(\S+)", out)
+    return m.group(1) if m else "unknown"
+
+
 def notified(text):
     return text in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False)
 
@@ -173,15 +234,23 @@ def answer_to(page, ask_id, seconds=60):
 SERVE = Path(tempfile.mkdtemp(prefix="releases-"))
 shutil.copy(NEW, SERVE / "super-twila-9.0.1.apk")
 (SERVE / "super-twila-9.0.1.apk.sha256").write_text(hashlib.sha256(NEW.read_bytes()).hexdigest() + "  super-twila-9.0.1.apk\n")
-# Other apps' APKs first, as a release with the screen helper would have them: the update must still pick Super Twila's.
+# The screen helper, in the release she has (9.0.0), as the Release workflow names it: her home screen's card gets it.
+shutil.copy(HELPER_APK, SERVE / "super-twila-screen-helper-9.0.0.apk")
+(SERVE / "super-twila-screen-helper-9.0.0.apk.sha256").write_text(
+    hashlib.sha256(HELPER_APK.read_bytes()).hexdigest() + "  super-twila-screen-helper-9.0.0.apk\n")
+# Other apps' APKs, one listed before Super Twila's: the update must still pick its own.
 (SERVE / "screen-helper-9.0.1.apk").write_bytes(b"not this one")
 (SERVE / "super-twila-helper-9.0.1.apk").write_bytes(b"nor this one")
 
 
 def release(v):
     base = "http://10.0.2.2:8001"
-    names = [f"screen-helper-{v}.apk", f"super-twila-helper-{v}.apk", f"super-twila-{v}.apk", f"super-twila-{v}.apk.sha256"]
-    assets = [] if v == "9.0.0" else [{"name": n, "browser_download_url": f"{base}/{n}"} for n in names]
+    if v == "9.0.0":
+        names = [f"super-twila-screen-helper-{v}.apk", f"super-twila-screen-helper-{v}.apk.sha256"]
+    else:
+        names = [f"screen-helper-{v}.apk", f"super-twila-helper-{v}.apk", f"super-twila-{v}.apk", f"super-twila-{v}.apk.sha256"]
+    # Listed by name, as GitHub lists a release's files.
+    assets = [{"name": n, "browser_download_url": f"{base}/{n}"} for n in sorted(names)]
     (SERVE / "latest.json").write_text(json.dumps({"tag_name": f"v{v}", "html_url": f"{base}/", "assets": assets}))
 
 
@@ -258,6 +327,87 @@ with sync_playwright() as p:
 
     tell("KEY", "--es", "key", f"{key},{key2}")
     tell("RELEASES", "--es", "url", "http://10.0.2.2:8001/latest.json")
+
+    # --- her home screen: the card that sets up Josh's help, one step at a time ----------------------------------
+    # As on her phone after the update from 1.0.1: Super Twila may not install apps yet, and there is no helper.
+    check("starts with installs not allowed and no helper", not installs_allowed() and helper_installer() is None,
+          f"allowed={installs_allowed()} helper={helper_installer()}")
+    tell("ONBOARDED")
+    adb("shell", "am", "start", "-W", "-n", MAIN)
+    time.sleep(4)
+
+    def card_at(n, button):
+        assert seek(f"Step {n} of 3"), f"her home screen has no step {n}: {texts()}"
+        assert seek(button), f"step {n} has no {button!r} button: {texts()}"
+
+    def allow_installs():
+        card_at(1, "Allow")
+        assert tap_text("Allow"), "couldn't tap Allow"
+        wait_top("com.android.settings")
+        # Android's own switch, as she turns it on.
+        assert tap_text("Allow from this source"), f"Android's page has no switch: {texts()}"
+        end = time.time() + 15
+        while not installs_allowed() and time.time() < end:
+            time.sleep(1)
+        assert installs_allowed(), "the switch didn't allow installs"
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        wait_top(MAIN)
+        card_at(2, "Get the helper")
+
+    def get_helper():
+        card_at(2, "Get the helper")
+        assert tap_text("Get the helper"), "couldn't tap Get the helper"
+        # A new app always asks first: she taps Install. Google's Play Protect may ask too, and is answered as she would.
+        asked = False
+        end = time.time() + 150
+        while helper_installer() is None and time.time() < end:
+            xml = screen()
+            for button in ("Install", "Install anyway", "Install without scanning", "Don't send", "Got it"):
+                m = re.search(r'text="' + re.escape(button) + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+                if m:
+                    asked = asked or button == "Install"
+                    x1, y1, x2, y2 = map(int, m.groups())
+                    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                    break
+            time.sleep(2)
+        assert helper_installer() is not None, f"the helper never installed: {texts()}"
+        check("Android asked her before installing the helper", asked)
+        check("the helper was installed by Super Twila, so it keeps it up to date", helper_installer() == PKG, helper_installer())
+        wait_top(MAIN)
+        card_at(3, "Open settings")
+
+    def turn_on():
+        card_at(3, "Open settings")
+        assert tap_text("Open settings"), "couldn't tap Open settings"
+        wait_top("com.android.settings")
+        # Her switch in Accessibility, as Android keeps it.
+        adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
+        adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+        wait_helper()
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        wait_top(MAIN)
+        # The card looks again for a few seconds; the UI dump pauses the helper, so it waits before reading the screen.
+        time.sleep(8)
+        assert seek("All set"), f"no All set: {texts()}"
+        assert tap_text("OK"), "couldn't tap OK"
+        time.sleep(2)
+        xml = screen()
+        assert "Help from Josh" not in xml, f"the card stayed: {texts(xml)}"
+
+    if step("card, step 1: Allow takes her to Android's switch, and back to step 2", allow_installs):
+        if step("card, step 2: Get the helper installs it, with her tap on Install", get_helper):
+            step("card, step 3: Open settings, the helper on, All set, and the card is gone", turn_on)
+
+    # Whatever the card managed, the rest of the run starts from installs allowed and the helper installed but off.
+    if not installs_allowed():
+        adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
+    if helper_installer() is None:
+        adb("install", "-r", "-g", str(HELPER_APK))
+    adb("shell", "settings", "delete", "secure", "enabled_accessibility_services", check_rc=False)
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "0", check_rc=False)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(3)
+
     tell("START")
 
     def first_hello():

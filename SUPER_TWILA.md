@@ -16,8 +16,8 @@ Visor does still works. Thank you, Marco.
 | Connects again after the phone **restarts**, not only after an update. | `connection/AfterUpdate.kt`, the manifest |
 | **Help from Josh.** The phone tells Josh's page how the glasses are doing (link, worn, focus, voice boost, both batteries, app version, and the Keep it on, link and bridge lines of the event log), never what she says, hears or asks. From the page Josh can check, turn focus on, move the voice boost, reconnect, fetch the log and update the app. When he changes something while she wears the glasses, they tell her in their own voice ("Josh turned up the voice boost."), so nothing happens behind her back. Always on, with nothing for her to set up: the phone says hello to the page by itself. Sealed end to end (AES-256-GCM) through ntfy.sh, which takes 250 messages a day from one address for free; the phone sends at most 200 reports a day. | `bridge/` in the app (`GlassesPort.kt` is all it asks of the glasses; the spoken lines are `Spoken` in `Bridge.kt`, said through Visor's `GlassesMotion.say`), the page in `bridge/` at the top of the repo, `ConversationFocusScreen.kt` |
 | **Updates install themselves** while the glasses are off, once Super Twila may install unknown apps (Android 12 and later). It takes only `super-twila-<version>.apk` from a release, which also carries the screen helper, and nothing without its `.apk.sha256`. Asked from Josh's page while she wears the glasses, it answers him and tells her once the download checks out, then installs. If Android refuses one, the page's **Last install** row says why (Samsung's Auto Blocker, under Settings, Security and privacy, blocks installs while it is on), and her phone waits 12 hours before downloading that release again by itself; Josh's Update button always tries. | `update/SelfInstall.kt`, `update/Updates.kt` |
-| **See her screen.** From his page Josh can see her phone's screen and tap, swipe, press Back, Home or Recent apps, open the notifications and type, through the same sealed bridge. A separate app, the **screen helper**, takes the pictures and makes the taps as an accessibility service; it has no internet of its own, answers only apps signed with Super Twila's key, and does nothing unless Super Twila announces Josh. While he looks, the top of her screen says "Josh is looking at your screen", her phone shows a notification, and her glasses tell her. Pictures go only when the screen changes, with ntfy.sh's limits kept, and a look ends when he stops, when his page goes quiet for three minutes, or after 80 pictures. A tap lands only if her screen still looks like the picture he tapped on. Nothing of her screen is kept. Its setup needs one visit to her phone (below). | `helper/`, `bridge/ScreenVisit.kt`, the screen acts in `Bridge.kt`, the page in `bridge/` |
-| **A test phone.** A debug build can run the bridge with pretend glasses, driven over adb. The **Test phone** workflow puts it on an Android emulator with the screen helper and plays Josh's page against it in a browser through the real ntfy.sh: hello, status, every button and its answer, the spoken notes, trouble reported unasked, a look at her screen with a tap and Back made from the page (and a tap meant for an older picture refused), an update that installs itself with no tap, and one Android refuses showing on the page with why. Only the glasses' own radio talk is left out. Debug builds never use the page key in `bridge/josh-key.txt`, so a test phone can't reach Josh's page. Before that, the page runs against a pretend phone (`bridge/test/page_test.py`). | `app/src/debug/.../testphone/`, `testphone/`, `.github/workflows/test-phone.yml` |
+| **See her screen.** From his page Josh can see her phone's screen and tap, swipe, press Back, Home or Recent apps, open the notifications and type, through the same sealed bridge. A separate app, the **screen helper**, takes the pictures and makes the taps as an accessibility service; it has no internet of its own, answers only apps signed with Super Twila's key, and does nothing unless Super Twila announces Josh. While he looks, the top of her screen says "Josh is looking at your screen", her phone shows a notification, and her glasses tell her. Pictures go only when the screen changes, with ntfy.sh's limits kept, and a look ends when he stops, when his page goes quiet for three minutes, or after 80 pictures. A tap lands only if her screen still looks like the picture he tapped on. Nothing of her screen is kept. A card on her home screen sets it up, one step at a time, with no visit needed (below). | `helper/`, `bridge/ScreenVisit.kt`, the screen acts in `Bridge.kt`, the page in `bridge/` |
+| **A test phone.** A debug build can run the bridge with pretend glasses, driven over adb. The **Test phone** workflow puts it on an Android emulator, walks her home screen's setup card as she would (Allow, Get the helper and Android's Install, Open settings, All set), and plays Josh's page against it in a browser through the real ntfy.sh: hello, status, every button and its answer, the spoken notes, trouble reported unasked, a look at her screen with a tap and Back made from the page (and a tap meant for an older picture refused), an update that installs itself with no tap, and one Android refuses showing on the page with why. Only the glasses' own radio talk is left out. Debug builds never use the page key in `bridge/josh-key.txt`, so a test phone can't reach Josh's page. Before that, the page runs against a pretend phone (`bridge/test/page_test.py`). | `app/src/debug/.../testphone/`, `testphone/`, `.github/workflows/test-phone.yml` |
 | Named **Super Twila**, with a red icon and its own install ID (`com.hectrvictorious.momsglasses`), so it can sit beside Visor. Updates come from this repository's releases. No ask for a GitHub star. | `strings.xml`, `app/build.gradle.kts`, `update/` |
 
 Two small additions in `core/assistant/Hearing.kt` feed it: when the phone last asked to stop focus, and when the glasses
@@ -29,8 +29,12 @@ last sent its sound level, which they do while it runs.
    reads: `VISOR_KEYSTORE_BASE64`, `VISOR_KEYSTORE_PASSWORD`, `VISOR_KEY_ALIAS`, and Meta's three app tokens
    `VISOR_META_HW_TOKEN`, `VISOR_META_AR_TOKEN`, `VISOR_META_FRL_TOKEN` (Visor's README, Build from source, says where
    they come from). Keep a copy of the keystore and its password somewhere safe: every update has to be signed with it.
-2. Push a tag such as `v1.0.0`. The **Release** workflow builds `super-twila-1.0.0.apk` and `screen-helper-1.0.0.apk`,
-   both signed with the release key, and publishes them.
+2. Push a tag such as `v1.0.0`. The **Release** workflow builds `super-twila-1.0.0.apk` and
+   `super-twila-screen-helper-1.0.0.apk`, both signed with the release key, and publishes them. Or run it by hand
+   (**Actions, Release, Run workflow**, a version such as `1.1.0`) for a draft, and publish the draft with **Set as the
+   latest release** ticked once the run is green; the run that publishing starts only checks it. Super Twila 1.0.1
+   opens the first APK a release lists, and GitHub lists them by name, so the helper's name sorts after Super Twila's,
+   and the workflow fails before anything is published if the order ever comes out otherwise.
 3. The app looks for a newer release every hour and installs it while the glasses are off. Without the install
    permission it offers it in a notification instead, twice a day.
 
@@ -50,14 +54,23 @@ own key, added as above. If one is lost, make a new one, commit it and release; 
 to the new page. On his phone, Chrome's menu, **Add to Home screen**, puts the page there as an app called Mom's
 glasses.
 
-## Setting up "See her screen" (one visit to her phone)
+## Setting up Josh's help (over the phone, no visit)
 
-1. In Super Twila, **Help from Josh**, tap **Josh can see the screen**, **Tap to install**, and approve the install.
-   Super Twila keeps it up to date after that, with no taps.
-2. **Settings, Accessibility, Installed apps, Super Twila screen helper**, turn it on and accept. If Android says it is
-   a restricted setting, open **Settings, Apps, Super Twila screen helper**, the menu at the top right, **Allow
-   restricted settings**, and turn it on again.
-3. Back in Super Twila, the row says **When he asks**. From the page, **See her screen** shows it.
+Until it is all set up, a card right under the glasses on her home screen shows the one step left, with one big
+button (`bridge/JoshHelpCard.kt`):
+
+1. **Allow**: Android's **Install unknown apps** page for Super Twila; she turns on **Allow from this source** and goes
+   back. Updates install themselves from then on.
+2. **Get the helper**: Super Twila downloads the screen helper from the latest release, checks it against its
+   `.sha256`, and hands it to Android, which asks her once; she taps **Install**. Super Twila keeps it up to date after
+   that, with no taps. If Samsung's Auto Blocker refuses it, the card says so, and so does Josh's page.
+3. **Open settings**: **Accessibility, Installed apps, Super Twila screen helper**, turn it on and tap **Allow**. Installed
+   by Super Twila, the helper is not a restricted setting on stock Android; if her phone greys the switch anyway, the
+   card's **Is the switch grey?** opens its App info, where the menu at the top right has **Allow restricted
+   settings**.
+
+Then the card says **All set** until she taps OK, and is gone. The same three rows stay under **Help from Josh** on the
+Conversation focus page. From the page, **See her screen** shows it.
 
 ## Josh's Glasses, Josh's own app
 
