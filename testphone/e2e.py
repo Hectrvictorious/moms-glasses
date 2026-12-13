@@ -600,7 +600,8 @@ with sync_playwright() as p:
         raise TimeoutError(f"still {version()} after 180s")
 
     step("the update installs itself, with no tap", updated)
-    check("Android never asked for a tap", "wants a tap" not in logcat())
+    # The helper's first install asked her for a tap (the card, step 2), as a new app's always does; this update didn't.
+    check("Android never asked for a tap", "wants a tap on her phone to install the update" not in logcat())
 
     def after_update():
         # The update restarted the app. On her phone the glasses service starts the bridge again; here, the test phone.
