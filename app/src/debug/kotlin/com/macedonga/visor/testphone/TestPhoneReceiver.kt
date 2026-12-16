@@ -4,11 +4,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.core.assistant.CallAsks
+import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
+import com.macedonga.visor.phone.PhoneLine
 import com.macedonga.visor.update.Updates
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Debug only: the test phone, driven over adb. Only the shell can send it (DUMP). Each action ends its name:
@@ -18,6 +24,7 @@ import javax.inject.Inject
  *     ... -a test.START
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
+ *     ... -a test.CALL --es said "call Josh"
  */
 @AndroidEntryPoint
 class TestPhoneReceiver : BroadcastReceiver() {
@@ -26,6 +33,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
     @Inject lateinit var updates: Updates
 
     @Inject lateinit var log: EventLog
+
+    @Inject lateinit var line: PhoneLine
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action?.substringAfterLast('.')) {
@@ -55,6 +64,22 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s
                 log.add("Test phone: pretend glasses now $s")
+            }
+            // Words as the glasses would hear them: a call placed with no model, as "Hey Meta, call Josh" is, and how it went.
+            "CALL" -> {
+                val said = intent.getStringExtra("said").orEmpty()
+                val ask = CallAsks.parse(said) ?: return log.add("Test phone: \"$said\" is not a call")
+                val done = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val dialed = line.dial(ask)
+                        log.add("Test phone: call ${dialed.outcome.name.lowercase()}: ${callWords(dialed, ask)}")
+                    } catch (e: Exception) {
+                        log.add("Test phone: the call failed: $e")
+                    } finally {
+                        done.finish()
+                    }
+                }
             }
         }
     }

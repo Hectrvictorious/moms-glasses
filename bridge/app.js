@@ -67,6 +67,23 @@ const KEEP = {
   gave_up: 'The glasses refused it. It tries again the next time they go on.',
 };
 const TROUBLE = new Set(['bouncing', 'retrying', 'refused', 'gave_up']);
+// What Super Twila needs for calls by voice, as its Settings > Phone access names them.
+const CALL_NEEDS = { calls: 'Place and answer calls', contacts: 'Contacts', history: 'Call history (for "call them back")' };
+// How her last call by voice that didn't go went, and what fixes it. Never whom she asked for.
+const CALL_TROUBLE = {
+  not_found: ['No contact matched the name she said.', 'Check how the person is saved in her Contacts. A nickname works too: add one such as "son" to your contact.'],
+  several_people: ['More than one contact matched the name.', 'She can say the full name, or answer "which one?" when asked.'],
+  several_numbers: ['That contact has more than one number and none is the main one.', 'In her Contacts, open the person and set one number as the default.'],
+  no_such_number: ['That contact has no number of the kind she asked for.', ''],
+  no_calls: ['Super Twila was not allowed to place calls.', 'On her phone: Super Twila > Settings > Phone access > Place and answer calls.'],
+  no_contacts: ['Super Twila could not see her contacts.', 'On her phone: Super Twila > Settings > Phone access > Contacts.'],
+  no_call_log: ['Super Twila could not see her recent calls, to call one back.', 'On her phone: Super Twila > Settings > Phone access > Call history.'],
+  no_caller: ['There was no recent call to call back.', ''],
+  hidden_caller: ['The call to return came from a hidden number.', ''],
+  busy: ['A call was already under way.', ''],
+  failed: ['The phone did not place the call.', 'If it keeps happening, look at her screen right after she tries.'],
+};
+const SAMSUNG_SLEEP = 'On a Samsung, also check Settings > Battery > Background usage limits: Super Twila must not be in Sleeping apps or Deep sleeping apps.';
 const ACTS = {
   check: 'Check now',
   focus_on: 'Turn hearing help on',
@@ -582,6 +599,52 @@ function rows(r) {
   app[2] += r.installs ? ' Updates install themselves.' : ' Updates need "Install unknown apps" allowed on her phone.';
   out.push(['App', ...app]);
   if (r.install) out.push(['Last install', r.install, 'bad']);
+  out.push(...callRows(r));
+  return out;
+}
+
+// Calls by voice, the sound of calls, the AI, and whether Android lets the app run: what "not connected" and calls that
+// don't work come down to. Older builds of her app send none of these.
+function callRows(r) {
+  const out = [];
+  if (r.calls) {
+    const missing = r.calls === 'ready' ? [] : r.calls.split(',');
+    if (!missing.length) out.push(['Calls by voice', 'Ready', 'good', 'She says "Hey Meta, call" and the name.']);
+    else {
+      const needs = missing.map((m) => CALL_NEEDS[m] || m);
+      const tone = missing.includes('calls') || missing.includes('contacts') ? 'bad' : 'warn';
+      out.push(['Calls by voice', missing.includes('calls') ? 'Not allowed yet' : 'Partly set up', tone,
+        `On her phone: Super Twila > Settings > Phone access, turn on ${needs.join(', ')}.`]);
+    }
+  }
+  if (r.sound) {
+    const linked = r.link === 'connected';
+    const sound = {
+      glasses: ['In her glasses', 'good', ''],
+      headset: ['Another Bluetooth device', 'warn', "Calls go to a Bluetooth device that isn't her glasses, such as hearing aids or a speaker."],
+      phone: linked
+        ? ['On the phone itself', 'bad', "Her glasses are connected to Super Twila but not for calls. On her phone: Settings > Connections > Bluetooth, tap her glasses. If they aren't listed, they need pairing again."]
+        : ['On the phone itself', '', 'Her glasses are away, so calls ring on the phone.'],
+    }[r.sound];
+    if (sound) out.push(['Call sound', ...sound]);
+  }
+  if (r.callTrouble) {
+    const [what, fix] = CALL_TROUBLE[r.callTrouble] || ['It did not go.', ''];
+    out.push(["Last voice call that didn't go", what, 'warn', [r.callTroubleAt ? `${ago(r.callTroubleAt)}.` : '', fix].join(' ').trim()]);
+  }
+  if (r.ai) {
+    out.push(r.ai === 'ready'
+      ? ['AI answers', 'Set up', 'good']
+      : ['AI answers', 'Not set up', 'warn', `"Hey Meta" places calls only. Anything else gets "I can't answer questions yet."`]);
+  }
+  if (r.background) {
+    const bg = {
+      free: ['Yes', 'good', SAMSUNG_SLEEP],
+      optimized: ['Battery saver may stop it', 'warn', 'On her phone: Settings > Apps > Super Twila > Battery > Unrestricted. ' + SAMSUNG_SLEEP],
+      restricted: ['Restricted', 'bad', 'Android stops it in the background, and her glasses lose it. On her phone: Settings > Apps > Super Twila > Battery > Unrestricted.'],
+    }[r.background];
+    if (bg) out.push(['Runs in the background', ...bg]);
+  }
   return out;
 }
 

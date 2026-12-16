@@ -1,0 +1,305 @@
+package com.macedonga.visor.core.assistant
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Who looks after Super Twila on her phone: the words for what she can't fix herself name him. */
+const val HELPER = "Josh"
+
+/**
+ * A call the wearer asked for in so many words: [who] as they said it, or a number; the number's [kind] (mobile, home,
+ * work) when they said one; on WhatsApp; back to whoever called last ([back]); or for help ([emergency]).
+ */
+data class CallAsk(
+    val who: String,
+    val kind: String = "",
+    val whatsApp: Boolean = false,
+    val back: Boolean = false,
+    val emergency: Boolean = false,
+)
+
+/**
+ * How a call asked for in so many words went. [name] is whom it is to, or the number; [choices] are the names or the
+ * kinds of number to pick from; [onPhone]: the call sounds on the phone, as the glasses aren't connected for calls.
+ */
+data class Dialed(val outcome: Outcome, val name: String = "", val choices: List<String> = emptyList(), val onPhone: Boolean = false) {
+    enum class Outcome {
+        CALLING,
+        /** An emergency number: Android lets only the phone's own dialer call it. */
+        EMERGENCY,
+        NOT_FOUND,
+        /** Several contacts match: [choices] are their names. */
+        SEVERAL_PEOPLE,
+        /** The contact has several numbers and none is the main one: [choices] are their kinds, when they differ. */
+        SEVERAL_NUMBERS,
+        /** The contact has no number of the kind asked for: [choices] are the kinds it has. */
+        NO_SUCH_NUMBER,
+        /** Super Twila may not place calls. */
+        NO_CALLS,
+        /** Super Twila may not read the contacts. */
+        NO_CONTACTS,
+        /** Super Twila may not read the call history, which calling back needs. */
+        NO_CALL_LOG,
+        /** No one has called. */
+        NO_CALLER,
+        /** The last call came from a hidden number. */
+        HIDDEN_CALLER,
+        /** A call is already under way. */
+        BUSY,
+        FAILED,
+    }
+
+    /** Outcomes that end on "Which one?": the next words may be the answer. */
+    val asks: Boolean get() = choices.isNotEmpty() && outcome in CHOOSING
+
+    private companion object {
+        val CHOOSING = setOf(Outcome.SEVERAL_PEOPLE, Outcome.SEVERAL_NUMBERS, Outcome.NO_SUCH_NUMBER)
+    }
+}
+
+/** What the glasses say about [dialed]: plain words, ending with what to say or do next when there is something. */
+fun callWords(dialed: Dialed, ask: CallAsk): String {
+    val name = dialed.name.ifEmpty { ask.who }
+    return when (dialed.outcome) {
+        Dialed.Outcome.CALLING -> "Calling $name${if (ask.whatsApp) " on WhatsApp" else ""}." +
+            if (dialed.onPhone) " Hold your phone to your ear, because your glasses aren't connected for calls." else ""
+        Dialed.Outcome.EMERGENCY -> "I can't call $name from your glasses. Please dial $name on your phone."
+        Dialed.Outcome.NOT_FOUND -> "I couldn't find $name in your contacts. Say the name the way it's saved in your phone."
+        Dialed.Outcome.SEVERAL_PEOPLE -> "More than one contact matches $name: ${spokenList(dialed.choices)}. Which one?"
+        Dialed.Outcome.SEVERAL_NUMBERS -> if (dialed.choices.isEmpty()) {
+            "$name has more than one number, and none is set as the main one. $HELPER can set one for you."
+        } else {
+            "$name has ${kinds(dialed.choices)}. Which one?"
+        }
+        Dialed.Outcome.NO_SUCH_NUMBER -> "I don't see ${withArticle(ask.kind)} number for $name." +
+            if (dialed.choices.isEmpty()) "" else " There's ${kinds(dialed.choices)}. Which one?"
+        Dialed.Outcome.NO_CALLS -> "Super Twila isn't allowed to make calls yet. $HELPER can turn that on."
+        Dialed.Outcome.NO_CONTACTS -> "Super Twila can't see your contacts yet. $HELPER can turn that on. Until then, say the phone number."
+        Dialed.Outcome.NO_CALL_LOG -> "Super Twila can't see your recent calls yet. $HELPER can turn that on."
+        Dialed.Outcome.NO_CALLER -> "I don't see a recent call to return."
+        Dialed.Outcome.HIDDEN_CALLER -> "The last call came from a hidden number, so I can't call it back."
+        Dialed.Outcome.BUSY -> "You're already on a call."
+        Dialed.Outcome.FAILED -> "The call to $name didn't go through. Try again, or call from your phone."
+    }
+}
+
+/** "Anna, Anna Rossi and 2 more", for the ear. */
+private fun spokenList(names: List<String>): String {
+    val shown = names.take(3)
+    val more = names.size - shown.size
+    return when {
+        more > 0 -> shown.joinToString(", ") + ", and $more more"
+        shown.size > 1 -> shown.dropLast(1).joinToString(", ") + " and " + shown.last()
+        else -> shown.joinToString()
+    }
+}
+
+/** "a mobile and a home number". */
+private fun kinds(kinds: List<String>): String {
+    val each = kinds.map(::withArticle)
+    val list = if (each.size > 1) each.dropLast(1).joinToString(", ") + " and " + each.last() else each.joinToString()
+    return "$list number"
+}
+
+/** "a home", "an office", "another". */
+private fun withArticle(kind: String): String = when {
+    kind.isEmpty() || kind == "other" -> "another"
+    kind.first() in "aeiou" -> "an $kind"
+    else -> "a $kind"
+}
+
+/**
+ * Calls asked for in plain English, read without the model so they work with no AI set up: "call Josh", "phone my
+ * sister at home", "give Anna a ring", "call him back", "call 911". Anything else is left to the model.
+ */
+object CallAsks {
+
+    /** [said] as a call, or null when it asks for something else. */
+    fun parse(said: String): CallAsk? {
+        val s = plainWords(said)
+        if (s.isEmpty()) return null
+        if (BACK.any { it.matches(s) }) return CallAsk("", back = true)
+        EMERGENCY.matchEntire(s)?.let { m ->
+            val spoken = m.groupValues[1]
+            return CallAsk(if (spoken.any(Char::isDigit) || spoken.startsWith("nine")) "911" else "", emergency = true)
+        }
+        GIVE.matchEntire(s)?.let { return person(it.groupValues[1], false) }
+        MAKE.matchEntire(s)?.let { return person(it.groupValues[2], it.groupValues[1].startsWith("whatsapp")) }
+        VERB.matchEntire(s)?.let { return person(it.groupValues[1], false) }
+        return null
+    }
+
+    /**
+     * [said] as the answer to the "Which one?" after [dialed]: one of its names or kinds, by name, kind or place in the
+     * list ("the second one"). Null when it isn't one.
+     */
+    fun followUp(said: String, ask: CallAsk, dialed: Dialed): CallAsk? {
+        if (!dialed.asks) return null
+        val s = plainWords(said).replace(LEAD_IN, "").trim()
+        if (s.isEmpty()) return null
+        val nth = ORDINAL.find(s)?.let { ORDINALS.getValue(it.groupValues[1]) }
+            ?.let { if (it < 0) dialed.choices.lastIndex else it }?.let { dialed.choices.getOrNull(it) }
+        return if (dialed.outcome == Dialed.Outcome.SEVERAL_PEOPLE) {
+            val name = dialed.choices.firstOrNull { plain(it) == plain(s) }
+                ?: dialed.choices.filter { " ${words(it)} ".contains(" ${words(s)} ") }.singleOrNull()
+                ?: nth
+                ?: return null
+            ask.copy(who = name)
+        } else {
+            val kind = KIND_WORD.find(s)?.let { kindOf(it.groupValues[1]) }
+                ?: dialed.choices.firstOrNull { " $s ".contains(" $it ") }
+                ?: nth
+                ?: return null
+            ask.copy(who = dialed.name, kind = kind)
+        }
+    }
+
+    /** "Never mind", "no", "cancel": the wearer gives up the call. */
+    fun cancels(said: String): Boolean = CANCEL.matches(plainWords(said))
+
+    /** The number in [who], said as digits or as words ("five five five, one two three four"), else null. */
+    private fun digits(who: String): String? {
+        val out = StringBuilder()
+        for (t in who.split(' ')) {
+            val d = DIGIT_WORDS[t]
+            when {
+                d != null -> out.append(d)
+                t.isNotEmpty() && t.all { it.isDigit() || it in "+-()." } -> out.append(t.filter { it.isDigit() || it == '+' })
+                else -> return null
+            }
+        }
+        return out.toString().takeIf { n -> n.count(Char::isDigit) >= 3 }
+    }
+
+    /** The person part of a call: a name, maybe a kind of number, maybe WhatsApp. Null when it isn't a person. */
+    private fun person(said: String, whatsAppAsked: Boolean): CallAsk? {
+        var who = said
+        var whatsApp = whatsAppAsked
+        WHATSAPP.find(who)?.let {
+            whatsApp = true
+            who = who.removeRange(it.range)
+        }
+        if (OTHER_APP.containsMatchIn(who)) return null
+        who = trimEnd(trimEnd(who).removeSuffix(" back"))
+        var kind = ""
+        (KIND_AFTER.find(who) ?: KIND_PLAIN.find(who))?.let {
+            kind = kindOf(it.groupValues[1])
+            // "Josh's cell phone" is Josh's.
+            who = who.removeRange(it.range).trim().removeSuffix("'s")
+        }
+        if (kind.isEmpty()) {
+            POSSESSIVE.matchEntire(who)?.let {
+                who = it.groupValues[1]
+                kind = it.groupValues[2].ifEmpty { it.groupValues[3] }.let { k -> if (k.isEmpty()) "" else kindOf(k) }
+            }
+        }
+        who = digits(who) ?: who.trim()
+        if (!fits(who)) return null
+        return CallAsk(who, kind, whatsApp)
+    }
+
+    /** A name or a number, not "me", "it off" or a whole sentence. */
+    private fun fits(who: String): Boolean {
+        if (who.isEmpty() || who.length > MAX_CHARS || who in NOT_A_NAME) return false
+        val words = who.split(' ')
+        if (words.size > MAX_WORDS || words.first() in NOT_A_NAME_START) return false
+        return BREAKS.none { " $who ".contains(it) }
+    }
+
+    /** Lower case, the wake word, politeness and punctuation gone, one space between words. */
+    private fun plainWords(said: String): String {
+        var s = Normalizer.normalize(said, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+            .replace('’', '\'').replace('‘', '\'')
+            .replace(PUNCTUATION, " ").replace(SPACES, " ").trim()
+            .replaceFirst(WAKE, "")
+        while (true) {
+            val t = s.replaceFirst(POLITE, "")
+            if (t == s) break
+            s = t
+        }
+        return trimEnd(s)
+    }
+
+    /** Without "please", "for me", "right now" and the like at the end. */
+    private fun trimEnd(said: String): String {
+        var s = said.trim()
+        while (true) {
+            val t = s.replaceFirst(FILLER_END, "").trim()
+            if (t == s) return s
+            s = t
+        }
+    }
+
+    private fun kindOf(word: String): String = when (word) {
+        "mobile", "cell", "cellphone", "cell phone", "mobile phone" -> "mobile"
+        "home", "house", "landline", "home phone", "house phone" -> "home"
+        "work", "office", "work phone", "office phone" -> "work"
+        else -> word
+    }
+
+    private fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
+
+    /** Letters and digits only, one space between words: "Josh (son)" is "josh son". */
+    private fun words(s: String) = plain(s).replace(NOT_WORD, " ").trim()
+
+    private const val MAX_CHARS = 60
+    private const val MAX_WORDS = 6
+    private const val KINDS = "mobile phone|mobile|cell phone|cellphone|cell|home phone|house phone|home|house|landline|work phone|work|office phone|office"
+
+    private val SPACES = Regex("\\s+")
+    private val MARKS = Regex("\\p{M}+")
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+    private val PUNCTUATION = Regex("[,;:!?\"“”«»()]|\\.(?=\\s|$)")
+    private val WAKE = Regex("^(?:(?:hey|hi|ok|okay|ehi|ei) )?(?:meta|mata|metta|matta|meda) ")
+    private val POLITE = Regex(
+        "^(?:please|can you|could you|would you|will you|can u|i want to|i wanna|i'd like to|i would like to|i need to|" +
+            "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay) ",
+    )
+    private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
+    private val VERB = Regex("^(?:call|phone|ring|dial|telephone)(?: up)? (.+)$")
+    private val GIVE = Regex("^(?:give|gimme) (.+?) a (?:call|ring|buzz|phone call)$")
+    private val MAKE = Regex("^(?:make|place|start) an? (whatsapp |phone |voice )?call (?:to|with) (.+)$")
+    private val BACK = listOf(
+        Regex("^(?:call|ring|phone) (?:(?:him|her|them|it|that number|that person|the last caller|the last number|whoever (?:just )?called(?: me)?) )?back$"),
+        Regex("^(?:call|ring|phone) (?:back )?(?:the )?last (?:caller|number|person|call)$"),
+        Regex("^(?:call|ring|phone) (?:back )?(?:whoever|the person who|the one who) (?:just )?called(?: me)?$"),
+        Regex("^return (?:the|that|my|this|his|her|their) (?:last |missed )?(?:phone )?call$"),
+    )
+    private val EMERGENCY = Regex(
+        "^(?:call|phone|ring|dial|get(?: me)?) (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
+            "fire service|paramedics|emergency services|emergency|emergency number|9-1-1|9 1 1|nine one one|nine eleven)$",
+    )
+    private val WHATSAPP = Regex(" (?:on|with|using|via|over|through|in) whatsapp$")
+    private val OTHER_APP = Regex(
+        " (?:on|with|using|via|over|through|in) (?:a )?(?:video(?: call)?|facetime|zoom|messenger|facebook|teams|skype|signal|" +
+            "telegram|duo|google meet|meet|instagram)$",
+    )
+    private val KIND_AFTER = Regex(" (?:on|at) (?:(?:his|her|their|the|my|your) )?($KINDS)(?: (?:phone|number|line))?$")
+    private val KIND_PLAIN = Regex("(?<=\\S) (mobile phone|mobile|cell phone|cellphone|cell|home phone|house phone|landline|work phone|office phone)(?: (?:number|line))?$")
+    private val POSSESSIVE = Regex("^(.+?)'s (?:phone number|phone|number|($KINDS)(?: (?:phone|number|line))?|([a-z]+) number)$")
+    private val KIND_WORD = Regex("\\b($KINDS)\\b")
+    private val LEAD_IN = Regex("^(?:(?:no|yes|yeah|i mean|it's|its|it is|the|call|ring|phone|try|on|at) )+")
+    private val ORDINAL = Regex("\\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd)\\b")
+    private val ORDINALS = mapOf(
+        "first" to 0, "1st" to 0, "second" to 1, "2nd" to 1, "third" to 2, "3rd" to 2, "fourth" to 3, "fifth" to 4,
+        "sixth" to 5, "last" to -1,
+    )
+    private val CANCEL = Regex(
+        "^(?:no|nope|never ?mind|cancel|cancel that|cancel it|stop|forget it|forget about it|none|neither|nobody|no one|" +
+            "not now|no thanks|no thank you|don't call|do not call|don't call anyone)$",
+    )
+    private val DIGIT_WORDS = mapOf(
+        "zero" to '0', "oh" to '0', "o" to '0', "one" to '1', "two" to '2', "three" to '3', "four" to '4', "five" to '5',
+        "six" to '6', "seven" to '7', "eight" to '8', "nine" to '9',
+    )
+    private val NOT_A_NAME = setOf(
+        "my phone", "my cell", "my cell phone", "my cellphone", "my mobile", "my mobile phone", "the phone", "phone", "my number",
+    )
+    private val NOT_A_NAME_START = setOf(
+        "me", "myself", "it", "it's", "off", "out", "for", "him", "her", "them", "us", "someone", "somebody", "anyone",
+        "anybody", "everyone", "everybody", "this", "that", "these", "those", "in", "on", "at", "to", "up", "down", "of",
+        "about", "what", "when", "where", "how", "why", "who", "if", "whether", "and", "or", "attention", "a", "an", "back",
+        "time", "dibs", "shotgun",
+    )
+    private val BREAKS = listOf(" and ", " to ", " tell ", " say ", " ask ", " about ", " that ", " if ", " when ", " because ", " so ", " then ")
+}

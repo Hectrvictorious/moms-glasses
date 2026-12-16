@@ -29,6 +29,17 @@ data class Report(
     val installs: Boolean? = null,
     /** Why the last install (an update or the screen helper) didn't go; null once one goes. */
     val install: String? = null,
+    /** Calls by voice: "ready", or what Super Twila still lacks for them, as "calls,contacts,history". */
+    val calls: String? = null,
+    /** Where a call would sound now: "glasses", "headset" (another Bluetooth one) or "phone". */
+    val sound: String? = null,
+    /** The last call asked for by voice that didn't go, as how it went ("not_found"), never whom; and when. */
+    val callTrouble: String? = null,
+    val callTroubleAt: Long? = null,
+    /** "ready" with an AI model set up, "none" without: then only calls work by voice. */
+    val ai: String? = null,
+    /** Whether Android may stop the app in the background: "free", "optimized" (its battery saver may) or "restricted". */
+    val background: String? = null,
     val lines: List<String> = emptyList(),
     /** The ask a [LOG] or [DONE] answers. */
     val ask: String? = null,

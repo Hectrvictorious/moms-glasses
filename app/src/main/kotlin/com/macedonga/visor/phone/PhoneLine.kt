@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -18,11 +20,16 @@ import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import android.provider.CallLog
 import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import com.macedonga.visor.connection.PhoneCallControl
 import com.macedonga.visor.connection.PhoneMessages
 import com.macedonga.visor.connection.PhonePosition
+import com.macedonga.visor.core.assistant.CallAsk
+import com.macedonga.visor.core.assistant.Dialed
+import com.macedonga.visor.core.assistant.HELPER
 import com.macedonga.visor.core.assistant.Handset
 import com.macedonga.visor.core.assistant.HandsetDone
+import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.ui.allows
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -50,24 +57,130 @@ class PhoneLine @Inject constructor(
     private val ringer: PhoneRinger,
     private val position: PhonePosition,
     private val log: EventLog,
+    private val health: CallHealth,
 ) : Handset {
 
     override suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone = withContext(Dispatchers.IO) {
+        val said = who.takeIf(::isPhoneNumber)?.filter { it.isDigit() || it == '+' }
+        if (said != null && isEmergency(said)) return@withContext emergencyForModel(said)
         if (!whatsApp && !context.allows(Manifest.permission.CALL_PHONE)) {
+            health.went(Dialed.Outcome.NO_CALLS)
             return@withContext HandsetDone(
-                "Visor may not place calls. Tell the wearer to allow Place and answer calls in Visor, Settings > Phone access.", failed = true,
+                "Super Twila may not place calls yet. Tell the wearer that $HELPER can turn on Place and answer calls in Super " +
+                    "Twila's Settings > Phone access.",
+                failed = true,
             )
         }
         if (inCall()) return@withContext HandsetDone("A call is already under way on the phone.", failed = true)
         val number = when (val pick = contacts.pick(who, kind)) {
-            is Pick.Not -> return@withContext HandsetDone(pick.text, failed = !pick.ask, asked = pick.ask)
+            is Pick.Not -> {
+                health.went(pick.outcome)
+                return@withContext HandsetDone(pick.text, failed = !pick.ask, asked = pick.ask)
+            }
             is Pick.One -> pick.number
         }
+        if (isEmergency(number.number)) return@withContext emergencyForModel(number.number.filter { it.isDigit() })
         val why = if (whatsApp) calls.whatsAppCall(number.number) else calls.call(number.number)
         log.add("Phone: ${if (why == null) "calling" else "could not call"} ${number.label}${if (whatsApp) " on WhatsApp" else ""}${why?.let { ": $it" }.orEmpty()}")
+        health.went(if (why == null) Dialed.Outcome.CALLING else Dialed.Outcome.FAILED)
         if (why != null) HandsetDone("The call to ${number.label} did not start: $why.", failed = true, subject = number.name)
-        else HandsetDone("Calling ${number.label}${if (whatsApp) " on WhatsApp" else ""}. Say only that, in a few words.", subject = number.name)
+        else HandsetDone(
+            "Calling ${number.label}${if (whatsApp) " on WhatsApp" else ""}. Say only that, in a few words." +
+                if (!whatsApp && health.sound() == CallSound.PHONE) " Add that the glasses aren't connected for calls, so the call is on the phone itself." else "",
+            subject = number.name,
+        )
     }
+
+    override suspend fun dial(ask: CallAsk): Dialed = withContext(Dispatchers.IO) {
+        placed(ask).also { health.went(it.outcome) }
+    }
+
+    private fun placed(ask: CallAsk): Dialed {
+        // Android lets only the phone's own dialer call an emergency number, from any other app it calls no one.
+        val said = ask.who.takeIf(::isPhoneNumber)?.filter { it.isDigit() || it == '+' }
+        if (ask.emergency) return emergency(said ?: localEmergencyNumber())
+        if (said != null && isEmergency(said)) return emergency(said)
+        if (!ask.whatsApp && !context.allows(Manifest.permission.CALL_PHONE)) return Dialed(Dialed.Outcome.NO_CALLS)
+        if (inCall()) return Dialed(Dialed.Outcome.BUSY)
+        val target = if (ask.back) {
+            if (!context.allows(Manifest.permission.READ_CALL_LOG)) return Dialed(Dialed.Outcome.NO_CALL_LOG)
+            val last = lastCaller() ?: return Dialed(Dialed.Outcome.NO_CALLER)
+            if (last.number.isEmpty()) return Dialed(Dialed.Outcome.HIDDEN_CALLER)
+            last
+        } else {
+            when (val pick = contacts.pick(ask.who, ask.kind, strict = true)) {
+                is Pick.Not -> return Dialed(pick.outcome, pick.name, pick.choices)
+                is Pick.One -> pick.number
+            }
+        }
+        if (isEmergency(target.number)) return emergency(target.number.filter { it.isDigit() })
+        val why = if (ask.whatsApp) calls.whatsAppCall(target.number) else calls.call(target.number)
+        log.add(
+            "Phone: ${if (why == null) "calling" else "could not call"} ${target.label.ifEmpty { target.number }} by voice" +
+                "${if (ask.whatsApp) " on WhatsApp" else ""}${why?.let { ": $it" }.orEmpty()}",
+        )
+        val name = spoken(target)
+        return if (why != null) Dialed(Dialed.Outcome.FAILED, name)
+        else Dialed(Dialed.Outcome.CALLING, name, onPhone = !ask.whatsApp && health.sound() == CallSound.PHONE)
+    }
+
+    /** An emergency number asked for: the phone's dialer opens with it, ready for her tap, as no app but the dialer may call it. */
+    private fun emergency(number: String): Dialed {
+        val opened = mayOpenApps(context) && runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        log.add("Phone: $number asked for; only the phone's dialer may call it${if (opened) ", so it is open with the number" else ""}")
+        return Dialed(Dialed.Outcome.EMERGENCY, number)
+    }
+
+    private fun emergencyForModel(number: String): HandsetDone {
+        val dialed = emergency(number)
+        return HandsetDone(
+            "No call was made: Android lets only the phone's own dialer call $number. Tell the wearer exactly this: " +
+                callWords(dialed, CallAsk(number)),
+            failed = true,
+        )
+    }
+
+    /** Android's own list where it has one, and the common ones where it doesn't. */
+    private fun isEmergency(number: String): Boolean {
+        if (number.filter { it.isDigit() } in EMERGENCY_NUMBERS) return true
+        return runCatching { context.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(number) == true }.getOrDefault(false)
+    }
+
+    /** The emergency number where the phone is, by its network's country, else its SIM's or its language's. */
+    private fun localEmergencyNumber(): String {
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        val country = runCatching { phone?.networkCountryIso?.ifEmpty { phone.simCountryIso } }.getOrNull().orEmpty()
+            .ifEmpty { Locale.getDefault().country }.lowercase(Locale.ROOT)
+        return when (country) {
+            "us", "ca", "mx", "pr", "gu", "vi", "as", "mp" -> "911"
+            "gb" -> "999"
+            "au" -> "000"
+            "nz" -> "111"
+            else -> "112"
+        }
+    }
+
+    /** The newest incoming call in the call log, answered or not: its number is empty when it was hidden. Null when none. */
+    private fun lastCaller(): ContactNumber? = runCatching {
+        context.contentResolver.query(
+            CallLog.Calls.CONTENT_URI,
+            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER_PRESENTATION),
+            "${CallLog.Calls.TYPE} IN (${CallLog.Calls.INCOMING_TYPE}, ${CallLog.Calls.MISSED_TYPE}, " +
+                "${CallLog.Calls.REJECTED_TYPE}, ${CallLog.Calls.VOICEMAIL_TYPE})",
+            null, "${CallLog.Calls.DATE} DESC",
+        )?.use { c ->
+            if (!c.moveToFirst()) return@use null
+            val number = c.getString(0).orEmpty()
+            val shown = c.getInt(2) == CallLog.Calls.PRESENTATION_ALLOWED && isPhoneNumber(number)
+            ContactNumber(0, c.getString(1)?.takeIf { it.isNotBlank() }.orEmpty(), if (shown) number else "", "", false)
+        }
+    }.getOrNull()
+
+    /** A contact's name, or a number read digit by digit. */
+    private fun spoken(n: ContactNumber): String =
+        n.name.takeIf { it.isNotBlank() && !isPhoneNumber(it) } ?: n.number.filter { it.isDigit() }.toList().joinToString(" ")
 
     override suspend fun text(who: String, kind: String, message: String): HandsetDone = withContext(Dispatchers.IO) {
         if (!context.allows(Manifest.permission.SEND_SMS)) {
@@ -235,6 +348,8 @@ class PhoneLine @Inject constructor(
         runCatching { context.getSystemService(TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
 
     private companion object {
+        // Calls to these go only from the phone's own dialer.
+        val EMERGENCY_NUMBERS = setOf("911", "112", "999", "000", "111", "110", "119")
         const val FIX_MS = 8_000L
         const val STALE_MS = 15 * 60_000L
         const val GEOCODE_MS = 5_000L
@@ -255,3 +370,13 @@ class PhoneLine @Inject constructor(
         }
     }
 }
+
+/** A pick that named no one number, as a call asked for by voice that didn't go. */
+private val Pick.Not.outcome: Dialed.Outcome
+    get() = when (why) {
+        Miss.NO_CONTACTS -> Dialed.Outcome.NO_CONTACTS
+        Miss.NOT_FOUND -> Dialed.Outcome.NOT_FOUND
+        Miss.SEVERAL_PEOPLE -> Dialed.Outcome.SEVERAL_PEOPLE
+        Miss.SEVERAL_NUMBERS -> Dialed.Outcome.SEVERAL_NUMBERS
+        Miss.NO_SUCH_NUMBER -> Dialed.Outcome.NO_SUCH_NUMBER
+    }
