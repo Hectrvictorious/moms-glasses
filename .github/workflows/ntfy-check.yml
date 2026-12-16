@@ -39,6 +39,9 @@ jobs:
           done
           send "PUT, from Josh's page" -X PUT -A "$chrome" -H 'Origin: https://hectrvictorious.github.io'
           send "Chrome, from Josh's page, with a referrer" -A "$chrome" -H 'Origin: https://hectrvictorious.github.io' -H 'Referer: https://hectrvictorious.github.io/moms-glasses/'
+          send "Chrome, from Josh's page, with a made-up token" -A "$chrome" -H 'Origin: https://hectrvictorious.github.io' -H 'Authorization: Bearer tk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          send "Chrome, from Josh's page, with a made-up user" -A "$chrome" -H 'Origin: https://hectrvictorious.github.io' -u 'nobody:nothing'
+          send "curl, with a made-up token" -H 'Authorization: Bearer tk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
           echo "== GET /publish, from Josh's page"
           curl -sS -G -o body.txt -D head.txt "https://ntfy.sh/$topic/publish" --data-urlencode 'message=a test by GET' -A "$chrome" -H 'Origin: https://hectrvictorious.github.io' || echo "curl failed: $?"
           head -1 head.txt; grep -i '^access-control' head.txt || true; head -c 300 body.txt; echo
