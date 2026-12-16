@@ -10,10 +10,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The Landing's key on this phone, sealed with a key the phone's keystore made and never lets out. The sealed file is
- * useless anywhere else, so it is also left out of backups.
+ * A secret on this phone (The Landing's key, Mom's phone's code), sealed with a key the phone's keystore made under
+ * [alias] and never lets out. The sealed file is useless anywhere else, so it is also left out of backups.
  */
-class KeyKeeper(private val file: File) {
+class KeyKeeper(private val file: File, private val alias: String = "the-landing") {
     fun read(): String? = runCatching {
         val bytes = file.takeIf { it.exists() }?.readBytes() ?: return null
         val cipher = Cipher.getInstance(MODE)
@@ -40,10 +40,10 @@ class KeyKeeper(private val file: File) {
 
     private fun secret(): SecretKey {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
         val maker = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE)
         maker.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -54,7 +54,6 @@ class KeyKeeper(private val file: File) {
 
     private companion object {
         const val STORE = "AndroidKeyStore"
-        const val ALIAS = "the-landing"
         const val MODE = "AES/GCM/NoPadding"
         const val IV = 12
     }

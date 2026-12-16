@@ -25,6 +25,8 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 topics = {}
 files = {}
+# While set, sends fail as ntfy.sh's refusal of a web page's sends does in a browser: no answer the page can read.
+refuse = [False]
 def ntfy(route):
     req = route.request
     url = urlparse(req.url)
@@ -33,6 +35,8 @@ def ntfy(route):
     cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, PUT, POST", "Access-Control-Allow-Headers": "*"}
     if req.method == "OPTIONS":
         return route.fulfill(status=204, headers=cors, body="")
+    if refuse[0] and req.method in ("POST", "PUT"):
+        return route.abort()
     if topic == "file":
         body = files.get(parts[1])
         return route.fulfill(status=200 if body else 404, headers=cors, content_type="application/octet-stream", body=body or b"")
@@ -189,6 +193,22 @@ with sync_playwright() as p:
     nudge(page)
     time.sleep(1.5)
     check("rubbish on the topic changes nothing", "Connected" in page.locator("#rows").inner_text())
+
+    # ntfy.sh refusing the page's sends, as it has since December 2026: the page says what sends them now.
+    refuse[0] = True
+    page.click("button[data-act=check]")
+    expect(page.locator("#results")).to_contain_text("The Mom tab in Josh's Glasses sends it.", timeout=10000)
+    refuse[0] = False
+    # The browser reports the refused request itself as a console error.
+    errors[:] = [e for e in errors if "ERR_FAILED" not in e]
+    check("a send ntfy.sh refuses says what sends it now", True)
+
+    # Her code, copied for the Mom tab in Josh's Glasses, with words that say what it is.
+    ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=f"http://127.0.0.1:{PORT}")
+    page.click("#code-copy")
+    copied = page.evaluate("navigator.clipboard.readText()")
+    code = json.loads(page.evaluate("localStorage.getItem('st.phone')"))["code"]
+    check("her code copies for Josh's Glasses", code in copied and "Josh's Glasses" in copied and page.locator("#code-note").is_visible())
 
     # On his phone the page goes on the home screen as an app: a manifest with its icons.
     manifest = page.request.get(f"http://127.0.0.1:{PORT}/manifest.json").json()

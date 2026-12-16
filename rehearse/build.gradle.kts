@@ -1,7 +1,8 @@
 // Josh's Glasses: Josh's own app. The Landing on his glasses (a Today card on the Display's Briefing, and tools for Claude
-// in Visor) and Rehearse, his sermon manuscript in big type that keeps his place as he reads aloud, for practising (not
-// for the pulpit). Not part of Super Twila: it shares this repository, the build and the release key. It works with
-// Visor (github.com/macedonga/visor) on his phone, through the Visor Development Kit.
+// in Visor), Rehearse, his sermon manuscript in big type that keeps his place as he reads aloud, for practising (not
+// for the pulpit), and Mom's phone: her glasses' status and his page's buttons, through ntfy.sh. Not part of Super
+// Twila: it shares this repository, the build and the release key. It works with Visor (github.com/macedonga/visor) on
+// his phone, through the Visor Development Kit.
 plugins {
     id("visor.android.application")
     id("visor.android.compose")
@@ -53,4 +54,6 @@ dependencies {
     testImplementation(libs.junit)
     // Visor in the test's own process, answering as Visor does.
     testImplementation(libs.glasses.kit.fake)
+    // Mom's link on a pretend ntfy, on the test's own clock.
+    testImplementation(libs.kotlinx.coroutines.test)
 }

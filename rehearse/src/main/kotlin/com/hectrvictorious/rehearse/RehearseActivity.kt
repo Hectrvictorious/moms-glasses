@@ -8,12 +8,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
+import com.hectrvictorious.rehearse.ui.MOM_TAB
 import com.hectrvictorious.rehearse.ui.RehearseApp
 import com.hectrvictorious.rehearse.ui.RehearseTheme
 
 class RehearseActivity : ComponentActivity() {
     private val model: Rehearsal by viewModels()
     private val glasses get() = (application as GlassesApp).glasses
+    private val mom get() = (application as GlassesApp).mom
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -21,7 +23,7 @@ class RehearseActivity : ComponentActivity() {
         if (savedInstanceState == null) take(intent)
         setContent {
             RehearseTheme {
-                RehearseApp(model, glasses)
+                RehearseApp(model, glasses, mom)
             }
         }
     }
@@ -33,12 +35,18 @@ class RehearseActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Leaving the app stops the listening: the microphone is never kept open behind his back. Folding or turning
-        // the phone isn't leaving.
-        if (!isChangingConfigurations) model.stopListening()
+        // Leaving the app stops the listening: the microphone is never kept open behind his back. A look at Mom's
+        // screen ends too: her screen crosses only while he is looking at it. Folding or turning the phone isn't leaving.
+        if (!isChangingConfigurations) {
+            model.stopListening()
+            mom.away()
+        }
     }
 
-    /** A manuscript shared to the app, or opened with it; or The Landing's link, shared from its page. */
+    /**
+     * A manuscript shared to the app, or opened with it; The Landing's link, shared from its page; or Mom's phone's code,
+     * shared from Josh's page.
+     */
     private fun take(intent: Intent?) {
         intent ?: return
         when (intent.action) {
@@ -49,6 +57,10 @@ class RehearseActivity : ComponentActivity() {
                     file == null && text != null && text.contains("#join=") && glasses.linkLanding(text) -> {
                         model.tab = 0
                         model.notice = "The Landing is linked. Today's list shows here and on your glasses."
+                    }
+                    file == null && text != null && text.contains("ST1:") && mom.pair(text) -> {
+                        model.tab = MOM_TAB
+                        model.notice = "Paired with Mom's phone. Her phone's status shows here, and the buttons reach her phone."
                     }
                     file != null -> model.takeFile(contentResolver, file)
                     text != null -> model.take(Import.shared(text))

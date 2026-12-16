@@ -68,6 +68,7 @@ import com.hectrvictorious.rehearse.Ears
 import com.hectrvictorious.rehearse.Glasses
 import com.hectrvictorious.rehearse.Import
 import com.hectrvictorious.rehearse.Link
+import com.hectrvictorious.rehearse.Mom
 import com.hectrvictorious.rehearse.Opened
 import com.hectrvictorious.rehearse.Rehearsal
 import com.hectrvictorious.rehearse.Shelved
@@ -79,10 +80,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun RehearseApp(model: Rehearsal, glasses: Glasses) {
+fun RehearseApp(model: Rehearsal, glasses: Glasses, mom: Mom) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val opened = model.opened
-        if (opened == null) Home(model, glasses) else Reader(model, opened, glasses)
+        if (opened == null) Home(model, glasses, mom) else Reader(model, opened, glasses)
     }
     model.notice?.let { why ->
         AlertDialog(
@@ -93,10 +94,14 @@ fun RehearseApp(model: Rehearsal, glasses: Glasses) {
     }
 }
 
-// --- home: today, the sermons, the glasses -----------------------------------------------------------------------------
+// --- home: today, the sermons, the glasses, Mom's phone ----------------------------------------------------------------
 
 @Composable
-private fun Home(model: Rehearsal, glasses: Glasses) {
+private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
+    // A look at Mom's screen lasts only while her tab is on view.
+    LaunchedEffect(model.tab) {
+        if (model.tab != MOM_TAB) mom.act { stopLook() }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         PrimaryTabRow(selectedTabIndex = model.tab) {
             TABS.forEachIndexed { i, name ->
@@ -107,13 +112,17 @@ private fun Home(model: Rehearsal, glasses: Glasses) {
             when (model.tab) {
                 0 -> TodayTab(glasses) { model.notice = it }
                 1 -> Shelf(model)
-                else -> GlassesTab(glasses) { model.notice = it }
+                2 -> GlassesTab(glasses) { model.notice = it }
+                else -> MomTab(mom) { model.notice = it }
             }
         }
     }
 }
 
-private val TABS = listOf("Today", "Sermons", "Glasses")
+private val TABS = listOf("Today", "Sermons", "Glasses", "Mom")
+
+/** The Mom tab's place in [TABS]. */
+const val MOM_TAB = 3
 
 // --- the shelf ---------------------------------------------------------------------------------------------------------
 
