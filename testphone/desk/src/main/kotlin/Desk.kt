@@ -19,8 +19,21 @@ import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.KitJson
 import com.macedonga.visor.kit.protocol.problem
 import java.io.File
+import com.hectrvictorious.rehearse.mom.Act
+import com.hectrvictorious.rehearse.mom.MomCode
+import com.hectrvictorious.rehearse.mom.MomLink
+import com.hectrvictorious.rehearse.mom.MomState
+import com.hectrvictorious.rehearse.mom.NtfyRelay
+import com.hectrvictorious.rehearse.mom.rows
 import kotlin.system.exitProcess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -35,8 +48,14 @@ import kotlinx.serialization.json.JsonPrimitive
 //   sync | today | flush | tick KEY [undo] | add WORDS | card | click ID | tool NAME [ARGS_JSON] | specs | simulator DIR
 //
 // Each prints one line of JSON.
+//
+//   desk mom --code-file F [--ntfy URL]
+//
+// The Mom tab's link to her phone through ntfy.sh, kept open: one command a line on stdin, one line of JSON back
+// (see momDesk below).
 
 fun main(args: Array<String>) = runBlocking {
+    if (args.firstOrNull() == "mom") return@runBlocking momDesk(args.drop(1))
     val opts = mutableMapOf<String, String>()
     val rest = mutableListOf<String>()
     var i = 0
@@ -158,4 +177,86 @@ private class FilePrompter(private val file: File) : Teleprompter {
     override suspend fun close() {
         file.delete()
     }
+}
+
+/**
+ * The Mom tab's own code, kept open as the app keeps it while the tab is on view:
+ *
+ *   refresh | ask ACT | look | tap X Y [hold] | swipe X Y X2 Y2 | key NAME | type WORDS | still | stop | state |
+ *   save FILE (the picture shown) | quit
+ *
+ * Fractions of her screen for X and Y. ask, and the hands on a look, print the ask's id; state prints what the tab shows.
+ */
+private suspend fun momDesk(args: List<String>) {
+    val file = args.getOrNull(args.indexOf("--code-file") + 1)?.takeIf { "--code-file" in args } ?: fail("--code-file is needed")
+    val code = MomCode.parse(File(file).readText()) ?: fail("no code in the code file")
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val ntfy = args.getOrNull(args.indexOf("--ntfy") + 1)?.takeIf { "--ntfy" in args } ?: "https://ntfy.sh"
+    val link = MomLink(code, NtfyRelay(ntfy, "desk"), scope)
+    // As the tab does while on view: a look is kept going with a "still looking" once a minute.
+    scope.launch {
+        while (true) {
+            delay(15_000)
+            link.stillLooking()
+        }
+    }
+    val input = System.`in`.bufferedReader()
+    while (true) {
+        val line = withContext(Dispatchers.IO) { input.readLine() }?.trim() ?: break
+        if (line.isEmpty()) continue
+        val words = line.split(Regex("\\s+"))
+        fun num(i: Int) = words.getOrNull(i)?.toDoubleOrNull() ?: fail("$line: a number is missing")
+        val out: JsonElement = when (words[0]) {
+            "refresh" -> JsonPrimitive(link.refresh())
+            "ask" -> JsonPrimitive(link.ask(words.getOrElse(1) { fail("ask needs an act") }))
+            "look" -> JsonPrimitive(link.startLook())
+            "tap" -> JsonPrimitive(link.hand(Act.SCREEN_TAP, num(1), num(2), hold = words.getOrNull(3) == "hold"))
+            "swipe" -> JsonPrimitive(link.hand(Act.SCREEN_SWIPE, num(1), num(2), num(3), num(4)))
+            "key" -> JsonPrimitive(link.hand(Act.SCREEN_KEY, text = words.getOrElse(1) { fail("key needs a name") }, anchored = false))
+            "type" -> JsonPrimitive(link.hand(Act.SCREEN_TYPE, text = line.substringAfter(' ')))
+            "still" -> {
+                link.stillLooking()
+                JsonPrimitive(true)
+            }
+            "stop" -> {
+                link.stopLook()
+                JsonPrimitive(true)
+            }
+            "state" -> momState(link.state.value)
+            "save" -> {
+                val jpeg = link.state.value.look?.jpeg
+                jpeg?.let { File(words.getOrElse(1) { fail("save needs a file") }).writeBytes(it) }
+                JsonPrimitive(jpeg != null)
+            }
+            "quit" -> break
+            else -> JsonPrimitive("say one of: refresh, ask, look, tap, swipe, key, type, still, stop, state, save, quit")
+        }
+        println(out)
+        System.out.flush()
+    }
+    link.quieten()
+    scope.cancel()
+}
+
+private fun momState(s: MomState): JsonElement {
+    val now = System.currentTimeMillis()
+    return obj(
+        "trouble" to JsonPrimitive(s.trouble),
+        "report" to (s.report?.let { r -> obj("t" to JsonPrimitive(r.t), "app" to JsonPrimitive(r.app), "link" to JsonPrimitive(r.link)) } ?: JsonNull),
+        // The status rows, in the tab's words.
+        "rows" to JsonArray(s.report?.let { rows(it, now) }.orEmpty().map { row ->
+            obj("name" to JsonPrimitive(row.name), "value" to JsonPrimitive(row.value), "tone" to JsonPrimitive(row.tone.name), "note" to JsonPrimitive(row.note))
+        }),
+        "answers" to JsonArray(s.answers.map { a ->
+            obj("id" to JsonPrimitive(a.id), "act" to JsonPrimitive(a.act), "t" to JsonPrimitive(a.t), "ok" to JsonPrimitive(a.ok), "words" to JsonPrimitive(a.words))
+        }),
+        "look" to (s.look?.let { l ->
+            obj(
+                "key" to JsonPrimitive(l.key), "words" to JsonPrimitive(l.words),
+                "n" to JsonPrimitive(l.note?.n), "app" to JsonPrimitive(l.note?.app), "w" to JsonPrimitive(l.note?.w), "h" to JsonPrimitive(l.note?.h),
+                "bytes" to JsonPrimitive(l.jpeg?.size),
+            )
+        } ?: JsonNull),
+        "log" to JsonArray((s.log ?: s.report?.lines.orEmpty()).map(::JsonPrimitive)),
+    )
 }

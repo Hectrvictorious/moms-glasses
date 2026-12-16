@@ -1,7 +1,11 @@
 """Super Twila's test phone: the real app on an Android emulator, with pretend glasses, talking to Josh's real page
-through the real ntfy.sh. Run by .github/workflows/test-phone.yml (testphone/run.sh), which builds two debug APKs:
-OLD (9.0.0, installed first) and NEW (9.0.1, served as the "latest release" so the app can update itself), and the
-screen helper (HELPER), which her home screen's card installs from the release she has.
+and Josh's Glasses through the real ntfy.sh. Run by .github/workflows/test-phone.yml (testphone/run.sh), which builds
+two debug APKs: OLD (9.0.0, installed first) and NEW (9.0.1, served as the "latest release" so the app can update
+itself), and the screen helper (HELPER), which her home screen's card installs from the release she has.
+
+Since December 2026 ntfy.sh refuses a web page's sends, so Josh's asks go from the Mom tab in Josh's Glasses: its own
+code, run here by the desk (testphone/desk, built with installDist), and at the end the app itself on this phone. His
+page still shows her status: reads aren't refused.
 
 Debug builds never use the page key built into Super Twila, so this phone only ever talks to the page made here.
 
@@ -27,9 +31,13 @@ HELPER_APK = Path(os.environ["HELPER"])
 MAIN = f"{PKG}/com.macedonga.visor.MainActivity"
 SLOW = 60_000  # ms: an ask to her phone and its answer, through ntfy.sh both ways
 
+DESK = ROOT / "testphone/desk/build/install/desk/bin/desk"
+GLASSES = "com.hectrvictorious.glasses/com.hectrvictorious.rehearse.RehearseActivity"
+
 checks = []
 PAGE = None  # Josh's page, once open: a failure prints what it says
 CONSOLE = []  # its console's errors, such as a send ntfy.sh refused
+TAB = None  # the Mom tab's link to her phone, once paired
 
 
 def check(name, ok, detail=""):
@@ -65,6 +73,13 @@ def explain():
                 print("    its console:\n      " + "\n      ".join(c[:300] for c in CONSOLE[-4:]), flush=True)
         except Exception as e:  # noqa: BLE001
             print("    the page didn't say:", e, flush=True)
+    if TAB is not None:
+        try:
+            st = TAB.state()
+            print("    the Mom tab:", st["trouble"], "| look:", json.dumps(st["look"]), flush=True)
+            print("    its answers:", json.dumps(st["answers"][:6])[:600], flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("    the Mom tab didn't say:", e, flush=True)
     tasks = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities", check_rc=False).splitlines()
              if "ActivityRecord{" in l and ("Hist" in l or "Resumed" in l)]
     print("    her phone's activities:\n      " + "\n      ".join(l[:200] for l in tasks[:8]), flush=True)
@@ -343,6 +358,76 @@ def answer_to(page, ask_id, seconds=60):
     raise TimeoutError(f"no answer to {ask_id}")
 
 
+class MomTab:
+    """The Mom tab in Josh's Glasses: the app's own code (rehearse/.../mom), run here by the desk and kept open as the
+    app keeps it, paired with her code as Josh pairs it from his page."""
+
+    def __init__(self, code):
+        f = Path(tempfile.mkdtemp(prefix="mom-")) / "code.txt"
+        f.write_text(f"Her phone's code, for Josh's Glasses only: {code}")
+        self.errors = OUT / "desk-mom.txt"
+        self.p = subprocess.Popen([str(DESK), "mom", "--code-file", str(f)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=self.errors.open("w"), text=True, bufsize=1)
+        self.lock = threading.Lock()
+
+    def do(self, *words):
+        with self.lock:
+            self.p.stdin.write(" ".join(str(w) for w in words) + "\n")
+            self.p.stdin.flush()
+            line = self.p.stdout.readline()
+        if not line:
+            raise RuntimeError("the desk stopped: " + self.errors.read_text(errors="replace")[-600:])
+        return json.loads(line)
+
+    def state(self):
+        return self.do("state")
+
+    def answer(self, ask_id, seconds=SLOW / 1000):
+        """Her phone's answer to the tab's ask [ask_id]."""
+        end = time.time() + seconds
+        while time.time() < end:
+            a = next((a for a in self.state()["answers"] if a["id"] == ask_id), None)
+            if a and a.get("words"):
+                return a
+            time.sleep(2)
+        raise TimeoutError(f"no answer to {ask_id}; the tab has {json.dumps(self.state()['answers'][:5])[:400]}")
+
+    def press(self, act, answer):
+        """One of the tab's buttons, and her phone's answer to that press."""
+        a = self.answer(self.do("ask", act))
+        assert answer in a["words"], a
+        return a
+
+    def rows(self):
+        return " | ".join(f"{r['name']}: {r['value']} {r['note']}" for r in self.state()["rows"])
+
+    def rows_say(self, text, seconds=SLOW / 1000):
+        """Until her status, in the tab's words, says [text]."""
+        end = time.time() + seconds
+        while time.time() < end:
+            self.do("refresh")
+            if text in self.rows():
+                return
+            time.sleep(5)
+        raise TimeoutError(f"the tab's rows never said {text!r}: {self.rows()[:500]}")
+
+    def look(self):
+        return self.state()["look"] or {}
+
+    def close(self):
+        try:
+            with self.lock:
+                self.p.stdin.write("quit\n")
+                self.p.stdin.flush()
+            self.p.wait(10)
+        except Exception:  # noqa: BLE001
+            self.p.kill()
+
+
+def press(act, answer):
+    return TAB.press(act, answer)
+
+
 # --- the pretend GitHub: latest.json says which release is newest, and serves its APK and sum ---------------------
 SERVE = Path(tempfile.mkdtemp(prefix="releases-"))
 shutil.copy(NEW, SERVE / "super-twila-9.0.1.apk")
@@ -401,10 +486,6 @@ def nudge(page):
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
 
-ANSWERED = """([act, t0, answer]) => Object.values(JSON.parse(localStorage.getItem('st.asks') || '{}'))
-    .some((a) => a.act === act && a.t >= t0 && (a.words || '').includes(answer))"""
-
-
 def ntfy_takes_page_sends():
     """What ntfy.sh says to a send made as Josh's page makes one, with its address as the Origin. Since Dec 2026 it
     refuses every web page's sends but its own ("blocked", 403); apps', and her phone's, still go."""
@@ -415,17 +496,6 @@ def ntfy_takes_page_sends():
         return True, ""
     except urllib.error.HTTPError as e:
         return False, f"ntfy.sh answered {e.code}: {e.read()[:120].decode(errors='replace')}"
-
-
-def press(page, act, answer):
-    """Press one of Josh's buttons and wait for her phone's answer to that press, not an earlier one."""
-    t0 = page.evaluate("Date.now()")
-    page.click(f"button[data-act={act}]")
-    try:
-        page.wait_for_function(ANSWERED, arg=[act, t0, answer], timeout=SLOW)
-    except Exception:
-        asks = page.evaluate("localStorage.getItem('st.asks')")
-        raise TimeoutError(f"no answer {answer!r} to {act}; the page has {asks}")
 
 
 with sync_playwright() as p:
@@ -580,32 +650,60 @@ with sync_playwright() as p:
     step("his page in a second browser gets her phone too", second_page)
     ctx2.close()
 
+    # Josh pairs the Mom tab with her code, copied from his page.
+    code = json.loads(page.evaluate("() => localStorage.getItem('st.phone')"))["code"]
+    TAB = MomTab(code)
+
     rows = page.locator("#rows").inner_text()
     check("status: wearing, hearing help on, battery, app", all(t in rows for t in ("Yes", "On, and kept on.", "80%", "Super Twila 9.0.0")), rows)
     check("status: updates install themselves", "Updates install themselves." in rows, rows)
     check("status: calls by voice ready, AI not set up, allowed to run in the background",
           all(t in rows for t in ("Calls by voice", "Ready", "AI answers", "Not set up", "Runs in the background")), rows)
 
-    # Every button on his page sends through ntfy.sh: when it refuses web pages' sends, this is why the buttons fail.
-    check("ntfy.sh takes a send from Josh's page", *ntfy_takes_page_sends())
-    step("voice boost up: answered", lambda: press(page, "boost_up", "Voice boost is now +1."))
+    # His page's sends, for the record: ntfy.sh has refused every web page's since December 2026. The tab's go.
+    print("ntfy.sh and a send from a web page:", ntfy_takes_page_sends(), flush=True)
+    step("the Mom tab hears her phone, in the page's words", lambda: TAB.rows_say("On, and kept on."))
+    step("voice boost up: answered", lambda: press("boost_up", "Voice boost is now +1."))
     step("voice boost up: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned up the voice boost.", 30))
-    step("check now shows the new boost", lambda: (press(page, "check", "Sent the latest."), expect(page.locator("#rows")).to_contain_text("+1", timeout=SLOW)))
-    step("voice boost down: answered", lambda: press(page, "boost_down", "Voice boost is now 0."))
+    step("check now shows the new boost", lambda: (press("check", "Sent the latest."), TAB.rows_say("+1")))
+    step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now 0."))
 
     tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
-    step("hearing help on: answered", lambda: press(page, "focus_on", "Asked the glasses to turn hearing help on."))
+    step("hearing help on: answered", lambda: press("focus_on", "Asked the glasses to turn hearing help on."))
     step("hearing help on: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned your hearing help on.", 30))
 
     tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false")
-    step("glasses away: check now shows it", lambda: (press(page, "check", "Sent the latest."), expect(page.locator("#rows")).to_contain_text("Not connected", timeout=SLOW)))
-    step("reconnect: answered and done", lambda: (press(page, "reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
-    step("her log arrives", lambda: (page.click("button[data-act=send_log]"), expect(page.locator("#lines")).to_contain_text("Bridge: Josh asked to turn the voice boost up", timeout=SLOW)))
+    # His page still reads her reports: it shows what the tab's Check now brought.
+    step("glasses away: check now shows it, on his page too", lambda: (press("check", "Sent the latest."), TAB.rows_say("Not connected"),
+                                                                        expect(page.locator("#rows")).to_contain_text("Not connected", timeout=SLOW)))
+    step("reconnect: answered and done", lambda: (press("reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
+
+    def her_log():
+        press("send_log", "Sent her log.")
+        end = time.time() + SLOW / 1000
+        while time.time() < end:
+            if any("Bridge: Josh asked to turn the voice boost up" in l for l in TAB.state()["log"]):
+                return
+            time.sleep(2)
+        raise TimeoutError("her log never came whole")
+
+    step("her log arrives", her_log)
 
     # --- her screen --------------------------------------------------------------------------------------------
     tell("GLASSES", "--ez", "worn", "true")
-    step("her screen: says so while the helper is off",
-         lambda: press(page, "screen_start", "turned off in her phone's Accessibility settings"))
+
+    def look_answer(words):
+        """See her screen, as the tab starts a look, and her phone's answer to it."""
+        a = TAB.answer(TAB.do("look"))
+        assert words in a["words"], a
+        return a
+
+    def helper_off():
+        look_answer("turned off in her phone's Accessibility settings")
+        # A look her phone can't start ends in the tab too.
+        assert wait_for(lambda: not TAB.look(), 5), TAB.look()
+
+    step("her screen: says so while the helper is off", helper_off)
     adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
     adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
     wait_helper()
@@ -621,20 +719,23 @@ with sync_playwright() as p:
     time.sleep(2)
     wait_helper()
 
-    def looking():
-        press(page, "screen_start", "Looking at her screen.")
-        page.wait_for_function("() => document.getElementById('shot').naturalWidth > 0", timeout=SLOW)
-        expect(page.locator("#screen-meta")).to_contain_text("Screen helper", timeout=SLOW)
+    def shows(app, seconds=SLOW / 1000):
+        """Until the tab's newest picture of her screen is of [app]."""
+        if not wait_for(lambda: TAB.look().get("app") == app and (TAB.look().get("bytes") or 0) > 0, seconds):
+            raise TimeoutError(f"no picture of {app}: {TAB.look()}")
 
-    looked = step("her screen: a picture of it reaches the page", looking)
+    def looking():
+        look_answer("Looking at her screen.")
+        shows(HELPER)
+
+    looked = step("her screen: a picture of it reaches Josh's Glasses", looking)
     step("her screen: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh is looking at your phone screen, to help.", 30))
     check("her screen: her phone shows that Josh is looking", notified("Josh is looking at your screen"))
     if looked:
-        page.screenshot(path=str(OUT / "page-screen.png"), full_page=True)
+        TAB.do("save", OUT / "glasses-screen.jpg")
 
     def picture():
-        m = re.search(r"Picture (\d+) of", page.locator("#screen-meta").inner_text())
-        return int(m.group(1)) if m else 0
+        return TAB.look().get("n") or 0
 
     seen = {}
 
@@ -654,30 +755,27 @@ with sync_playwright() as p:
         assert spot, "no Open Accessibility button to tap"
         fx, fy = spot
         settled()
-        # A locator click waits for the picture to stop moving: the page scrolls it into view smoothly.
-        box = page.locator("#shot").bounding_box()
-        page.locator("#shot").click(position={"x": box["width"] * fx, "y": box["height"] * fy})
+        TAB.do("tap", fx, fy)
         wait_top("com.android.settings")
-        expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=SLOW)
+        shows("com.android.settings")
         # The picture of Settings once it has finished opening, not one from the way there.
         settled()
-        expect(page.locator("#screen-meta")).to_contain_text("Settings", timeout=5_000)
+        shows("com.android.settings", 5)
         seen["settings"] = picture()
 
     step("her screen: a tap on the picture taps her screen", tap_through)
 
     def back():
-        page.click("#screen button[data-key=back]")
+        TAB.do("key", "back")
         wait_top(HELPER)
-        expect(page.locator("#screen-meta")).to_contain_text("Screen helper", timeout=SLOW)
+        shows(HELPER)
 
     step("her screen: Back", back)
 
     def stale_tap():
         # A tap made on the Settings picture, arriving after Back: her screen no longer looks that way.
         assert seen.get("settings"), "no Settings picture to tap on"
-        look = max((a for a in json.loads(page.evaluate("() => localStorage.getItem('st.asks') || '{}'")).items()
-                    if a[1]["act"] == "screen_start"), key=lambda a: a[1]["t"])[0]
+        look = TAB.look()["key"]
         fx, fy = spot
         a = answer_to(page, send_ask(page, "screen_tap", x=fx, y=fy, visit=look, frame=seen["settings"]))
         assert a.get("ok") is False and "changed before that arrived" in a["words"], a
@@ -687,8 +785,8 @@ with sync_playwright() as p:
     step("her screen: a tap meant for an older picture is not done", stale_tap)
 
     def stop_looking():
-        page.click("#screen-stop")
-        expect(page.locator("#screen")).to_be_hidden(timeout=5_000)
+        TAB.do("stop")
+        assert not TAB.look(), TAB.look()
         wait_log("Bridge: Josh's look at her screen ended.", 60)
         end = time.time() + 20
         while notified("Josh is looking at your screen") and time.time() < end:
@@ -711,11 +809,11 @@ with sync_playwright() as p:
 
     step("trouble is reported without asking", trouble)
 
-    step("update when she has the latest", lambda: press(page, "update", "She already has the latest, 9.0.0."))
+    step("update when she has the latest", lambda: press("update", "She already has the latest, 9.0.0."))
 
     release("9.0.1")
     tell("GLASSES", "--es", "keep", "on", "--es", "focus", "on", "--ez", "worn", "true")
-    step("update: answered", lambda: press(page, "update", "Installing 9.0.1."))
+    step("update: answered", lambda: press("update", "Installing 9.0.1."))
     step("update: her glasses tell her first", lambda: wait_log("Pretend glasses said: Josh is updating your glasses app.", 30))
 
     def updated():
@@ -735,10 +833,11 @@ with sync_playwright() as p:
         time.sleep(20)
         tell("START")
         time.sleep(10)
-        press(page, "check", "Sent the latest.")
+        press("check", "Sent the latest.")
+        TAB.rows_say("Super Twila 9.0.1")
         expect(page.locator("#rows")).to_contain_text("Super Twila 9.0.1", timeout=SLOW)
 
-    step("after the update the page hears 9.0.1, with the same pairing", after_update)
+    step("after the update Josh's Glasses and his page hear 9.0.1, with the same pairing", after_update)
 
     # A release her phone refuses (here an older build, sold as 9.0.2: Android won't go back a version) shows on his
     # page, with why, as an update Samsung's Auto Blocker stopped would.
@@ -747,18 +846,18 @@ with sync_playwright() as p:
     release("9.0.2")
 
     def refused_update():
-        press(page, "update", "Installing 9.0.2.")
+        press("update", "Installing 9.0.2.")
         end = time.time() + 120
         while time.time() < end:
             time.sleep(10)
-            press(page, "check", "Sent the latest.")
-            rows = page.locator("#rows").inner_text()
+            press("check", "Sent the latest.")
+            rows = TAB.rows()
             if "didn't install" in rows:
-                print("    the page says:", rows[rows.find("Last install"):].replace("\n", " ")[:300], flush=True)
+                print("    the Mom tab says:", rows[rows.find("Last install"):][:300], flush=True)
                 return
-        raise TimeoutError("the refused update never showed on his page")
+        raise TimeoutError("the refused update never showed in Josh's Glasses")
 
-    step("an update her phone refuses shows on his page, with why", refused_update)
+    step("an update her phone refuses shows in Josh's Glasses, with why", refused_update)
     check("and her app is still 9.0.1", version() == "9.0.1", version())
 
     # --- calls by voice: "Hey Meta, call Josh", placed with no AI, as her glasses' words reach Super Twila ---------
@@ -860,6 +959,36 @@ with sync_playwright() as p:
 
     step("calls not allowed: she hears who can fix it, and his page says what to turn on", not_allowed)
     adb("shell", "pm", "grant", PKG, "android.permission.CALL_PHONE", check_rc=False)
+    TAB.close()
+
+    # --- Josh's Glasses itself, on this phone: his page's Copy her code, shared to it, pairs the Mom tab ----------
+    def app_pairs():
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain",
+            "--es", "android.intent.extra.TEXT", code, "-n", GLASSES)
+        assert tap_text("OK", 20), texts()
+        # Pairing asks her phone for a report at once.
+        assert wait_for(lambda: "Last heard from her phone" in screen(), 60), texts()
+
+    def app_button():
+        said = "Pretend glasses said: Josh turned up the voice boost."
+        before = logcat().count(said)
+        assert seek("Voice boost +", 8), texts()
+        assert tap_text("Voice boost +"), texts()
+        assert wait_for(lambda: logcat().count(said) > before, 60), "her glasses never said it"
+        end = time.time() + 60
+        while time.time() < end:
+            if seek("Voice boost up: Voice boost is now", 8):
+                return
+            time.sleep(3)
+        raise AssertionError(f"no answer in what happened: {texts()}")
+
+    if step("Josh's Glasses on the phone: her code shared from his page pairs the Mom tab", app_pairs):
+        step("Josh's Glasses on the phone: a button reaches her phone, and her answer shows", app_button)
+    adb("shell", "screencap", "-p", "/sdcard/mom-tab.png", check_rc=False)
+    adb("pull", "/sdcard/mom-tab.png", str(OUT / "mom-tab.png"), check_rc=False)
+    # The next checks start Josh's Glasses afresh, on its first tab.
+    adb("shell", "am", "force-stop", "com.hectrvictorious.glasses", check_rc=False)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME", check_rc=False)
 
     page.screenshot(path=str(OUT / "page.png"), full_page=True)
     check("no page errors", not errors, "; ".join(errors))

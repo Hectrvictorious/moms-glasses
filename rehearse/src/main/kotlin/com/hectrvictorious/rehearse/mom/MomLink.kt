@@ -108,13 +108,16 @@ class MomLink(
         return id
     }
 
-    /** Starts a look at her screen. Her phone's first answer, and then her pictures, come on the stream. */
-    suspend fun startLook() {
-        if (_state.value.look != null) return
+    /**
+     * Starts a look at her screen; the ask's id, or null when one is open. Her phone's first answer, and then her
+     * pictures, come on the stream.
+     */
+    suspend fun startLook(): String? {
+        if (_state.value.look != null) return null
         val id = newId()
         _state.update { it.copy(look = Look(id, now(), words = "Asking her phone…")) }
         stillAt = now()
-        ask(Act.SCREEN_START, id = id)
+        return ask(Act.SCREEN_START, id = id)
     }
 
     suspend fun stopLook() {
@@ -123,11 +126,11 @@ class MomLink(
         ask(Act.SCREEN_STOP)
     }
 
-    /** On a tap, swipe, button or typing on the picture of her screen. Nothing while no look is open. */
-    suspend fun hand(act: String, x: Double? = null, y: Double? = null, x2: Double? = null, y2: Double? = null, hold: Boolean? = null, text: String? = null, anchored: Boolean = true) {
-        val look = _state.value.look ?: return
+    /** On a tap, swipe, button or typing on the picture of her screen; the ask's id. Nothing while no look is open. */
+    suspend fun hand(act: String, x: Double? = null, y: Double? = null, x2: Double? = null, y2: Double? = null, hold: Boolean? = null, text: String? = null, anchored: Boolean = true): String? {
+        val look = _state.value.look ?: return null
         _state.update { it.copy(look = look.copy(words = if (act == Act.SCREEN_TYPE) "Typing it…" else "")) }
-        ask(act, x, y, x2, y2, hold, text, anchored)
+        return ask(act, x, y, x2, y2, hold, text, anchored)
     }
 
     /** Called now and then while the look is on screen: once a minute, "still looking" keeps it going on her phone. */
