@@ -8,7 +8,7 @@ Debug builds never use the page key built into Super Twila, so this phone only e
     OLD=out/old.apk NEW=out/super-twila-9.0.1.apk HELPER=out/helper.apk python3 testphone/e2e.py
 """
 import base64, functools, hashlib, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
-import urllib.request, uuid
+import urllib.error, urllib.request, uuid
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from playwright.sync_api import sync_playwright, expect
@@ -29,6 +29,7 @@ SLOW = 60_000  # ms: an ask to her phone and its answer, through ntfy.sh both wa
 
 checks = []
 PAGE = None  # Josh's page, once open: a failure prints what it says
+CONSOLE = []  # its console's errors, such as a send ntfy.sh refused
 
 
 def check(name, ok, detail=""):
@@ -60,6 +61,8 @@ def explain():
             print("    the page says:", PAGE.locator("#heard").inner_text(), "|", PAGE.locator("#screen-meta").inner_text(), "|",
                   PAGE.locator("#screen-note").inner_text(), flush=True)
             print("    what happened:", PAGE.locator("#results").inner_text().replace("\n", " / ")[:600], flush=True)
+            if CONSOLE:
+                print("    its console:\n      " + "\n      ".join(c[:300] for c in CONSOLE[-4:]), flush=True)
         except Exception as e:  # noqa: BLE001
             print("    the page didn't say:", e, flush=True)
     tasks = [l.strip() for l in adb("shell", "dumpsys", "activity", "activities", check_rc=False).splitlines()
@@ -68,7 +71,7 @@ def explain():
 
 
 def adb(*args, check_rc=True):
-    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=180)
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, errors="replace", timeout=180)
     if check_rc and r.returncode != 0:
         raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
     return r.stdout
@@ -247,26 +250,70 @@ def asked(words, seconds=40):
     raise TimeoutError(f"no word from her phone on \"{words}\" in {seconds}s")
 
 
-def on_the_line():
-    """The calls on the test phone's pretend network, as the emulator lists them."""
-    return adb("emu", "gsm", "list", check_rc=False)
-
-
-def ringing_out(number, seconds=20):
+def wait_for(ok, seconds):
     end = time.time() + seconds
     while time.time() < end:
-        if number in on_the_line():
+        if ok():
             return True
         time.sleep(1)
-    return False
+    return ok()
 
 
-def hang_up(number):
-    adb("emu", "gsm", "cancel", number, check_rc=False)
-    end = time.time() + 20
-    while number in on_the_line() and time.time() < end:
-        time.sleep(1)
+def calls_now():
+    """The calls Android's Telecom holds, one line each, as its dump lists them. The emulator's own list ("gsm list")
+    shows none of the calls the phone places."""
+    lines = adb("shell", "dumpsys", "telecom", check_rc=False).splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip().startswith("mCalls:")), None)
+    if start is None:
+        return []
+    calls = []
+    for l in lines[start + 1:]:
+        if not l.strip().startswith("["):
+            break
+        calls.append(l.strip())
+    return calls
+
+
+def call_states():
+    """Each call's state, such as DIALING, ACTIVE or RINGING."""
+    return [(re.search(r"state=(\w+)", c) or re.match(r"\[[^,]+, (\w+)", c) or re.match(r"(.{0,60})", c)).group(1) for c in calls_now()]
+
+
+LIVE = {"NEW", "CONNECTING", "SELECT_PHONE_ACCOUNT", "DIALING", "RINGING", "ACTIVE", "ON_HOLD", "PULLING", "ANSWERED",
+        "AUDIO_PROCESSING", "SIMULATED_RINGING"}
+
+
+def going_out(seconds=20):
+    """True once Android has the call on its way: dialing, or answered."""
+    return wait_for(lambda: any(s in ("DIALING", "ACTIVE", "ON_HOLD") for s in call_states()), seconds)
+
+
+def call_report():
+    """What Android, the pretend network and her screen say about calls, for a failure."""
+    reg = [l.strip()[:160] for l in adb("shell", "dumpsys", "telephony.registry", check_rc=False).splitlines()
+           if re.search(r"mCallState|mForegroundCallState|mRingingCallState", l)][:6]
+    raw = [l.strip()[:220] for l in adb("shell", "dumpsys", "telecom", check_rc=False).splitlines() if "Call id=" in l or "TC@" in l][:6]
+    return (f"telecom: {calls_now()} | raw: {raw} | registry: {reg} | network: {adb('emu', 'gsm', 'list', check_rc=False).strip()!r} "
+            f"| screen: {texts()[:12]}")
+
+
+def hang_up():
+    """Ends any call under way, as her phone's end-call button does, and waits until Android holds none. Never fails a
+    check: a call that won't end is printed, and the next check says what it did to it."""
+    for _ in range(3):
+        if not LIVE & set(call_states()):
+            break
+        adb("shell", "input", "keyevent", "KEYCODE_ENDCALL", check_rc=False)
+        wait_for(lambda: not LIVE & set(call_states()), 10)
+    else:
+        print("    a call wouldn't end:", call_report(), flush=True)
     time.sleep(2)
+
+
+def last_phone_line():
+    """Her phone's last "Phone:" log line, such as "Phone: calling Josh Greene, mobile by voice"."""
+    lines = re.findall(r"Visor\s*: (Phone: .*)", logcat())
+    return lines[-1].strip() if lines else ""
 
 
 def assert_said(said, expected):
@@ -358,6 +405,18 @@ ANSWERED = """([act, t0, answer]) => Object.values(JSON.parse(localStorage.getIt
     .some((a) => a.act === act && a.t >= t0 && (a.words || '').includes(answer))"""
 
 
+def ntfy_takes_page_sends():
+    """What ntfy.sh says to a send made as Josh's page makes one, with its address as the Origin. Since Dec 2026 it
+    refuses every web page's sends but its own ("blocked", 403); apps', and her phone's, still go."""
+    req = urllib.request.Request(f"https://ntfy.sh/tp{os.urandom(8).hex()}", data=b"a test", method="POST",
+                                 headers={"Origin": "https://hectrvictorious.github.io"})
+    try:
+        urllib.request.urlopen(req, timeout=20).read()
+        return True, ""
+    except urllib.error.HTTPError as e:
+        return False, f"ntfy.sh answered {e.code}: {e.read()[:120].decode(errors='replace')}"
+
+
 def press(page, act, answer):
     """Press one of Josh's buttons and wait for her phone's answer to that press, not an earlier one."""
     t0 = page.evaluate("Date.now()")
@@ -376,6 +435,7 @@ with sync_playwright() as p:
     PAGE = page
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: m.type == "error" and CONSOLE.append(m.text))
     page.goto("http://127.0.0.1:8000/index.html")
     expect(page.locator("#setup")).to_be_visible(timeout=15_000)
     page.click("#make")
@@ -526,6 +586,8 @@ with sync_playwright() as p:
     check("status: calls by voice ready, AI not set up, allowed to run in the background",
           all(t in rows for t in ("Calls by voice", "Ready", "AI answers", "Not set up", "Runs in the background")), rows)
 
+    # Every button on his page sends through ntfy.sh: when it refuses web pages' sends, this is why the buttons fail.
+    check("ntfy.sh takes a send from Josh's page", *ntfy_takes_page_sends())
     step("voice boost up: answered", lambda: press(page, "boost_up", "Voice boost is now +1."))
     step("voice boost up: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned up the voice boost.", 30))
     step("check now shows the new boost", lambda: (press(page, "check", "Sent the latest."), expect(page.locator("#rows")).to_contain_text("+1", timeout=SLOW)))
@@ -713,13 +775,14 @@ with sync_playwright() as p:
     def call_josh():
         said = asked("Hey Meta, call Josh.")
         assert said.startswith("call calling: Calling Josh Greene."), said
-        assert ringing_out("2075550101"), f"no call to his mobile on the line: {on_the_line()!r}"
         # The emulator has no Bluetooth: the words say the call is on the phone.
         assert "Hold your phone to your ear" in said, said
+        assert last_phone_line() == "Phone: calling Josh Greene, mobile by voice", last_phone_line()
+        assert going_out(), f"Android has no call going out: {call_report()}"
 
     step('"call Josh" calls his mobile at once, with no AI, and says the call is on the phone', call_josh)
     step("a second call while one is under way says so", lambda: assert_said(asked("call Mary Lane"), "call busy: You're already on a call."))
-    hang_up("2075550101")
+    hang_up()
     step("a name's first letters alone call no one", lambda: assert_said(asked("call Jos"), "call not_found: I couldn't find jos in your contacts."))
     step('"call Mary" asks which one', lambda: assert_said(asked("call Mary"), "call several_people: More than one contact matches mary: Mary Hill and Mary Lane. Which one?"))
 
@@ -728,45 +791,55 @@ with sync_playwright() as p:
         assert said.startswith("call several_numbers: Ruth Rossi has a") and "home" in said and "work" in said and said.endswith("Which one?"), said
         said = asked("call Ruth at work")
         assert said.startswith("call calling: Calling Ruth Rossi."), said
-        assert ringing_out("2075550112"), f"no call to her work number: {on_the_line()!r}"
-        hang_up("2075550112")
+        assert last_phone_line() == "Phone: calling Ruth Rossi, work by voice", last_phone_line()
+        assert going_out(), f"Android has no call going out: {call_report()}"
 
     step("two numbers and no main one: she's asked which, and \"at work\" calls that one", ruth)
+    hang_up()
 
     def son():
         said = asked("Please call my son")
         assert said.startswith("call calling: Calling Josh Greene."), said
-        assert ringing_out("2075550101"), f"no call to Josh: {on_the_line()!r}"
-        hang_up("2075550101")
+        assert last_phone_line() == "Phone: calling Josh Greene, mobile by voice", last_phone_line()
+        assert going_out(), f"Android has no call going out: {call_report()}"
 
     step('"call my son" finds Josh by his nickname', son)
+    hang_up()
 
     def emergency():
         said = asked("call 911")
         assert said == "call emergency: I can't call 911 from your glasses. Please dial 911 on your phone.", said
+        assert last_phone_line().startswith("Phone: 911 asked for; only the phone's dialer may call it"), last_phone_line()
         time.sleep(3)
-        assert "911" not in on_the_line(), on_the_line()
+        assert not calls_now(), f"a call went out: {call_report()}"
 
     step("911 is never dialled from the glasses: she's told to dial it on her phone", emergency)
+    hang_up()
     adb("shell", "input", "keyevent", "KEYCODE_HOME", check_rc=False)
 
     def call_back():
+        # A call from a number not in her contacts rings, and stops before she answers: a missed call.
         adb("emu", "gsm", "call", "2075550199")
-        time.sleep(6)
-        hang_up("2075550199")
+        rang = wait_for(lambda: bool(calls_now()), 15)
+        adb("emu", "gsm", "cancel", "2075550199", check_rc=False)
+        if not wait_for(lambda: not calls_now(), 10):
+            hang_up()
+        assert rang, f"the pretend call never rang: {call_report()}"
+        time.sleep(3)  # the call log is written once the call has ended
         said = asked("call them back")
         # A number with no contact is read digit by digit.
         assert said.startswith("call calling: Calling ") and "5 5 5 0 1 9 9." in said, said
-        assert ringing_out("2075550199"), f"no call back: {on_the_line()!r}"
-        hang_up("2075550199")
+        assert last_phone_line() == "Phone: calling 2075550199 by voice", last_phone_line()
+        assert going_out(), f"Android has no call going out: {call_report()}"
 
     step('"call them back" returns the last missed call', call_back)
+    hang_up()
     adb("shell", "input", "keyevent", "KEYCODE_HOME", check_rc=False)
 
     def trouble_on_page():
-        press(page, "check", "Sent the latest.")
+        # Her phone tells the page by itself: a change goes once it has held 20 seconds, 3 minutes after the last report.
+        expect(page.locator("#rows")).to_contain_text("That contact has more than one number and none is the main one.", timeout=5 * 60_000)
         rows = page.locator("#rows").inner_text()
-        assert "That contact has more than one number and none is the main one." in rows, rows
         assert "Ruth" not in rows and "Josh Greene" not in rows and "2075550" not in rows, rows
 
     step("his page shows the last voice call that didn't go, by what went wrong, never whom", trouble_on_page)
@@ -776,10 +849,9 @@ with sync_playwright() as p:
         adb("shell", "pm", "revoke", PKG, "android.permission.CALL_PHONE")
         time.sleep(3)
         assert_said(asked("call Josh"), "call no_calls: Super Twila isn't allowed to make calls yet. Josh can turn that on.")
+        # Started again, her phone's first report goes at once.
         tell("START")
-        time.sleep(10)
-        press(page, "check", "Sent the latest.")
-        expect(page.locator("#rows")).to_contain_text("Not allowed yet", timeout=SLOW)
+        expect(page.locator("#rows")).to_contain_text("Not allowed yet", timeout=2 * 60_000)
         rows = page.locator("#rows").inner_text()
         assert "Place and answer calls" in rows and "Super Twila was not allowed to place calls." in rows, rows
 
