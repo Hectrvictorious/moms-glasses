@@ -849,11 +849,14 @@ with sync_playwright() as p:
         adb("shell", "pm", "revoke", PKG, "android.permission.CALL_PHONE")
         time.sleep(3)
         assert_said(asked("call Josh"), "call no_calls: Super Twila isn't allowed to make calls yet. Josh can turn that on.")
-        # Started again, her phone's first report goes at once.
         tell("START")
+        # Android starts the app again by itself once the permission is gone, and its first report says calls aren't
+        # allowed. The call that didn't go follows as any change does: once it has held 20 seconds, and 3 minutes after
+        # the report before.
         expect(page.locator("#rows")).to_contain_text("Not allowed yet", timeout=2 * 60_000)
+        expect(page.locator("#rows")).to_contain_text("Super Twila was not allowed to place calls.", timeout=5 * 60_000)
         rows = page.locator("#rows").inner_text()
-        assert "Place and answer calls" in rows and "Super Twila was not allowed to place calls." in rows, rows
+        assert "Place and answer calls" in rows, rows
 
     step("calls not allowed: she hears who can fix it, and his page says what to turn on", not_allowed)
     adb("shell", "pm", "grant", PKG, "android.permission.CALL_PHONE", check_rc=False)
