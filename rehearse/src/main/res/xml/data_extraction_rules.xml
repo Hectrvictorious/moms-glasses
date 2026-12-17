@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- As backup_rules.xml: The Landing's sealed key and its copy of The Landing stay on this phone. -->
+<!-- As backup_rules.xml: The Landing's sealed key, its copy of The Landing and Mom's sealed code stay on this phone. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="landing/" />
+        <exclude domain="file" path="mom/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="landing/" />
+        <exclude domain="file" path="mom/" />
     </device-transfer>
 </data-extraction-rules>

@@ -52,3 +52,5 @@ footer { margin-top: 24px; font-size: 0.85rem; }
 #screen-stop { width: 100%; }
 #offer p { margin-top: 0; }
 #offer button { margin-right: 10px; }
+.wide-button { width: 100%; }
+#code-note { font-size: 0.85rem; }

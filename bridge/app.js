@@ -273,7 +273,12 @@ async function ask(act, extra = {}) {
     const res = await fetch(`${NTFY}/${phone.down}`, { method: 'POST', body });
     if (!res.ok) throw new Error(`ntfy answered ${res.status}`);
   } catch (e) {
-    const failed = { act, t: a.t, ok: false, words: `Couldn't send it: ${e.message}.` };
+    // Since December 2026 ntfy.sh refuses a web page's sends (an app's still go), and the browser says only that the
+    // fetch failed.
+    const words = e instanceof TypeError
+      ? "Couldn't send it from this page: ntfy.sh doesn't take a web page's sends. The Mom tab in Josh's Glasses sends it."
+      : `Couldn't send it: ${e.message}.`;
+    const failed = { act, t: a.t, ok: false, words };
     state.asks[a.id] = failed;
     if (quiet && look.key) look.words = failed.words;
   }
@@ -767,6 +772,13 @@ async function start() {
     $('copy').textContent = 'Copied';
   };
   $('key-show').onclick = () => (keys ? showKey() : null);
+  // Her code, for the Mom tab in Josh's Glasses, which still can send. Words around it say what it is.
+  $('code-copy').onclick = async () => {
+    const saved = store.get('phone', null);
+    if (!saved) return;
+    await navigator.clipboard.writeText(`Her phone's code, for Josh's Glasses only: ${saved.code}`);
+    $('code-note').hidden = false;
+  };
   for (const b of document.querySelectorAll('[data-act]')) {
     b.onclick = () => (b.dataset.act === 'screen_start' ? startLook() : ask(b.dataset.act));
   }
