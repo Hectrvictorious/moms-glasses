@@ -78,6 +78,12 @@ fun startFlavor(app: Application, kit: KitHost) {
     // The shared default speaks to Mom; his own words replace it, unless he has written his own.
     val store = entry.assistantConfig()
     if (store.config.value.instructions == AssistantConfig().instructions) store.update { it.copy(instructions = JOSH_INSTRUCTIONS) }
+    // Weather, scores and news need the web: on once for him, and his to turn off.
+    val firsts = app.getSharedPreferences("josh", Context.MODE_PRIVATE)
+    if (!firsts.getBoolean("web_on_once", false)) {
+        store.update { it.copy(webSearch = true) }
+        firsts.edit().putBoolean("web_on_once", true).apply()
+    }
     val glasses = JoshParts.glasses(app)
     glasses.phoneClaude = { PhoneClaude.open(app) }
     // The test phone runs a pretend Visor beside a debug build; otherwise the glasses are this app's own.
