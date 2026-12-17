@@ -27,13 +27,12 @@ internal fun cardWords(phase: AssistantPhase): String? = when (phase) {
 }
 
 /**
- * Claude's card on the Display: while Claude listens, thinks and answers, a notification from "Claude" with our spark,
- * the spark pulsing as it works, and gone a few seconds after. Only glasses with a display, and only while the card is
- * on (it is unless Josh turns it off on the home card).
+ * Claude's card on the Display: one notification from "Claude" with our spark when Claude starts listening, gone a
+ * few seconds after the answer. Only glasses with a display, and only while the card is on (it is unless Josh turns it
+ * off on the home card).
  *
- * A notification is the one thing the Display shows from the phone over whatever is on it. Whether it shows over
- * Meta's own assistant view, and whether each beat of the pulse buzzes, only the glasses can tell: the first post pops
- * up as usual, and the beats after it go at low importance, which keeps them quiet on the phone's own notifications.
+ * Every post slides up on the Display as a new notification, whatever its importance (seen on Josh's glasses, Dec 17):
+ * so the card is posted once per question, never redrawn for a pulse or a change of phase.
  */
 class ClaudeCard(
     context: Context,
@@ -48,19 +47,9 @@ class ClaudeCard(
     private val _on = MutableStateFlow(prefs.getBoolean(ON, true))
     val on: StateFlow<Boolean> = _on.asStateFlow()
 
-    private val _pulse = MutableStateFlow(prefs.getBoolean(PULSE, true))
-
-    /** Whether the spark pulses; off, the card still shows, with one post per change. */
-    val pulse: StateFlow<Boolean> = _pulse.asStateFlow()
-
     fun setOn(on: Boolean) {
         prefs.edit().putBoolean(ON, on).apply()
         _on.value = on
-    }
-
-    fun setPulse(on: Boolean) {
-        prefs.edit().putBoolean(PULSE, on).apply()
-        _pulse.value = on
     }
 
     // The uuid the card was last posted with, which its removal must name.
@@ -76,7 +65,7 @@ class ClaudeCard(
             connection.state.first { it.link == LinkState.READY }
             val assistant = assistant()
             launch { assistant.phase.collect { _phase.value = it } }
-            combine(_on, _pulse, assistant.phase) { on, pulse, phase -> Triple(on, pulse, phase) }.collectLatest { (on, pulse, phase) ->
+            combine(_on, assistant.phase) { on, phase -> on to phase }.collectLatest { (on, phase) ->
                 val words = if (on) cardWords(phase) else null
                 if (words == null) {
                     // A short wait, so the card doesn't blink between one phase and the next.
@@ -84,12 +73,7 @@ class ClaudeCard(
                     hide()
                     return@collectLatest
                 }
-                var frame = 0
-                do {
-                    show(words, frame, first = shown == null)
-                    frame++
-                    if (pulse) delay(PULSE_MS)
-                } while (pulse)
+                if (shown == null) show(words)
             }
         }
     }
@@ -99,7 +83,7 @@ class ClaudeCard(
         return state.link == LinkState.READY && isDisplayBuild(state.info?.build)
     }
 
-    private fun show(words: String, frame: Int, first: Boolean) {
+    private fun show(words: String) {
         if (!ready()) return
         val note = GlassesNotification(
             key = KEY,
@@ -110,12 +94,11 @@ class ClaudeCard(
             postTime = System.currentTimeMillis(),
             type = GlassesNotification.TYPE_MIRRORED,
             provider = GlassesNotification.PROVIDER_MIRRORED,
-            icon = sparkIcon(frame),
-            // Pops up once; each beat after that only redraws it.
-            importance = if (first) 3 else 2,
-            uuid = shown ?: java.util.UUID.randomUUID().toString(),
+            icon = sparkIcon(0),
+            importance = 3,
+            uuid = java.util.UUID.randomUUID().toString(),
         )
-        if (first) log.add("Claude card: $words")
+        log.add("Claude card: $words")
         shown = note.uuid
         val envelope = note.envelope()
         connection.submit { it.sendOnService(GlassesNotification.SVC, GlassesNotification.MT_UPSERT_CHUNK, envelope) }
@@ -132,7 +115,6 @@ class ClaudeCard(
     private companion object {
         const val KEY = "josh:claude-card"
         const val ON = "claude_card"
-        const val PULSE = "claude_card_pulse"
         const val LINGER_MS = 3_000L
     }
 }

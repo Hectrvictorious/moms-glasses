@@ -90,7 +90,6 @@ fun FlavorHomeCard(modifier: Modifier) {
     val context = LocalContext.current
     val card = claudeCard ?: return
     val on by card.on.collectAsStateWithLifecycle()
-    val pulse by card.pulse.collectAsStateWithLifecycle()
     val phase by card.phase.collectAsStateWithLifecycle()
     val working = phase == AssistantPhase.LISTENING || phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val shape = RoundedCornerShape(CARD_RADIUS)
@@ -137,7 +136,6 @@ fun FlavorHomeCard(modifier: Modifier) {
             sub = "Our spark on the glasses while Claude listens, thinks and answers.",
             dense = true,
         )
-        if (on) ToggleRow("Pulse while it works", pulse, card::setPulse, dense = true)
     }
 }
 
