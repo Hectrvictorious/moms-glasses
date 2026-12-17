@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What the card says, by the assistant's phase; null when it should be gone. */
@@ -36,7 +37,8 @@ internal fun cardWords(phase: AssistantPhase): String? = when (phase) {
  */
 class ClaudeCard(
     context: Context,
-    private val assistant: Assistant,
+    /** Made only once the glasses connect: making it asks the phone for its speech model. */
+    private val assistant: () -> Assistant,
     private val connection: GlassesConnection,
     private val log: EventLog,
 ) {
@@ -64,8 +66,16 @@ class ClaudeCard(
     // The uuid the card was last posted with, which its removal must name.
     @Volatile private var shown: String? = null
 
+    private val _phase = MutableStateFlow(AssistantPhase.OFF)
+
+    /** What Claude is doing, for the home card. */
+    val phase: StateFlow<AssistantPhase> = _phase.asStateFlow()
+
     fun start(scope: CoroutineScope) {
         scope.launch {
+            connection.state.first { it.link == LinkState.READY }
+            val assistant = assistant()
+            launch { assistant.phase.collect { _phase.value = it } }
             combine(_on, _pulse, assistant.phase) { on, pulse, phase -> Triple(on, pulse, phase) }.collectLatest { (on, pulse, phase) ->
                 val words = if (on) cardWords(phase) else null
                 if (words == null) {

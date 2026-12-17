@@ -79,7 +79,7 @@ fun startFlavor(app: Application, kit: KitHost) {
             },
         )
     }
-    claudeCard = ClaudeCard(app, entry.assistant(), entry.connection(), entry.log()).also {
+    claudeCard = ClaudeCard(app, entry::assistant, entry.connection(), entry.log()).also {
         it.start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 }
@@ -91,8 +91,7 @@ fun FlavorHomeCard(modifier: Modifier) {
     val card = claudeCard ?: return
     val on by card.on.collectAsStateWithLifecycle()
     val pulse by card.pulse.collectAsStateWithLifecycle()
-    val app = context.applicationContext as Application
-    val phase by EntryPointAccessors.fromApplication(app, JoshEntry::class.java).assistant().phase.collectAsStateWithLifecycle()
+    val phase by card.phase.collectAsStateWithLifecycle()
     val working = phase == AssistantPhase.LISTENING || phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
