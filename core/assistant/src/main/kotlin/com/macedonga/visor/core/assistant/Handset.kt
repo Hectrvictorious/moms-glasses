@@ -22,6 +22,12 @@ interface Handset {
      */
     suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone
 
+    /**
+     * A call asked for in so many words ([CallAsks]), placed with no model: how it went, for the glasses to say. A
+     * contact is matched by its whole name or a whole word of it, never by its first letters alone.
+     */
+    suspend fun dial(ask: CallAsk): Dialed
+
     /** Texts [message] to [who], named as for [call]. */
     suspend fun text(who: String, kind: String, message: String): HandsetDone
 

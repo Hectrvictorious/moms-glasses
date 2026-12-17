@@ -93,6 +93,8 @@ class Assistant(
     private val cameraAction: suspend (CameraAction) -> Boolean,
     /** Apps that answer the questions naming them, through the VDK. */
     private val apps: AppVoices,
+    /** The phone's calls, for "call Josh" placed at once, with or without a model. */
+    private val handset: Handset? = null,
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -457,6 +459,12 @@ class Assistant(
 
     @Volatile
     private var awaitingReply: AwaitingReply? = null
+
+    // A call that ended on "Which one?": the next words may answer it.
+    private class AwaitingCall(val ask: CallAsk, val dialed: Dialed, val until: Long)
+
+    @Volatile
+    private var awaitingCall: AwaitingCall? = null
 
     /** A question typed in the app and sent to the Display: started on its 1023, taken by whoever completes [asked] first. */
     private class Typed(val id: String, val text: String) {
@@ -1299,11 +1307,16 @@ class Assistant(
 
     // --- answering -----------------------------------------------------------
 
-    /** [turn] is the diary's turn for it: the interaction's own, or the app's for a question typed there. */
+    /**
+     * [turn] is the diary's turn for it: the interaction's own, or the app's for a question typed there. A call asked for
+     * in so many words goes first, without the model, unless [callsFirst] is false.
+     */
     private suspend fun answer(
         l: Link, interaction: String, transcript: String, visual: Visual, glasses: GlassesToolbox? = null, turn: String = interaction,
+        callsFirst: Boolean = true,
     ) {
         if (!awaitPartnerWake(l, interaction)) return
+        if (callsFirst && callAsked(l, interaction, transcript, visual, glasses, turn)) return
         val started = System.currentTimeMillis()
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (interaction in l.partnerTurns) {
@@ -1405,6 +1418,68 @@ class Assistant(
             update(turn) { it.copy(problem = error.why()) }
         } finally {
             waiting.cancel()
+            setPhase(l, AssistantPhase.LISTENING)
+        }
+    }
+
+    /**
+     * A call asked for in so many words, or the answer to its "Which one?": placed at once, with or without a model, and
+     * how it went said in plain words. A name the phone can't place goes to the model when there is one: it may know
+     * whom the wearer means. False when [transcript] asks for something else.
+     */
+    private suspend fun callAsked(
+        l: Link, interaction: String, transcript: String, visual: Visual, glasses: GlassesToolbox?, turn: String,
+    ): Boolean {
+        val line = handset ?: return false
+        if (interaction in l.partnerTurns || spoken(l).language != "en") return false
+        val waiting = awaitingCall?.takeIf { System.currentTimeMillis() < it.until }
+        awaitingCall = null
+        val ask = CallAsks.parse(transcript) ?: waiting?.let { CallAsks.followUp(transcript, it.ask, it.dialed) }
+        if (ask == null) {
+            if (waiting == null || !CallAsks.cancels(transcript)) return false
+            say("The call was given up")
+            if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript))
+            speakFixed(l, interaction, transcript, turn, "Okay.", listen = false)
+            return true
+        }
+        val dialed = try {
+            line.dial(ask)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            say("The call asked for did not go: ${e.message}")
+            Dialed(Dialed.Outcome.FAILED)
+        }
+        say("Call asked for by voice: ${dialed.outcome.name.lowercase(Locale.ROOT)}")
+        if (dialed.outcome in MODEL_CAN_PLACE && store.config.value.hasModel) {
+            answer(l, interaction, transcript, visual, glasses, turn, callsFirst = false)
+            return true
+        }
+        val placed = dialed.outcome == Dialed.Outcome.CALLING
+        val acted = if (placed || dialed.outcome == Dialed.Outcome.FAILED) {
+            listOf(ToolAction("", "Call · ${dialed.name}", placed, kind = "call", subject = dialed.name))
+        } else emptyList()
+        if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript, actions = acted))
+        else update(turn) { it.copy(actions = acted) }
+        if (dialed.asks) awaitingCall = AwaitingCall(ask, dialed, System.currentTimeMillis() + REPLY_WAIT_MS)
+        speakFixed(l, interaction, transcript, turn, callWords(dialed, ask), listen = dialed.asks)
+        return true
+    }
+
+    /** Speak [text] as written, as this interaction's answer: words that need no model. */
+    private suspend fun speakFixed(l: Link, interaction: String, transcript: String, turn: String, text: String, listen: Boolean) {
+        update(turn) { it.copy(answer = text) }
+        if (interaction in l.closed) return say("The glasses closed this turn before its words were ready; not sending them")
+        setPhase(l, AssistantPhase.THINKING)
+        try {
+            val sentMs = deliver(l, interaction, transcript, text, listen = listen)
+            l.answered.add(interaction)
+            l.sessionOf[interaction]?.let { l.answered.add(it) }
+            update(turn) { it.copy(sentMs = sentMs) }
+        } catch (error: Exception) {
+            say("Could not answer: ${error.message}")
+            update(turn) { it.copy(problem = error.why()) }
+        } finally {
             setPhase(l, AssistantPhase.LISTENING)
         }
     }
@@ -1831,7 +1906,8 @@ class Assistant(
     private companion object {
         // What the glasses say when there is no model, and when the model fails, in each language the wearer can speak.
         val FALLBACKS = mapOf(
-            "en" to ("Super Twila is connected, but no AI model is set up yet. Add an API key in the app." to "Sorry, I couldn't get an answer."),
+            // Her words, with what does work without a model: calls.
+            "en" to ("I can't answer questions yet. To call someone, say: call, and their name." to "Sorry, I couldn't get an answer."),
             "it" to ("Visor è collegato, ma non c'è ancora un modello. Aggiungi una chiave API nell'app." to "Scusa, non sono riuscito a ottenere una risposta."),
             "es" to ("Visor está conectado, pero aún no hay ningún modelo configurado. Añade una clave de API en la app." to "Lo siento, no he podido obtener una respuesta."),
             "fr" to ("Visor est connecté, mais aucun modèle n'est encore configuré. Ajoutez une clé API dans l'application." to "Désolé, je n'ai pas pu obtenir de réponse."),
@@ -1999,6 +2075,11 @@ const val ON_GLASSES = "done on the glasses"
 
 /** An answer that ends on a question. */
 private val ASKS = Regex("""[?？؟][\s"'”’»)]*$""")
+
+/** A call the phone couldn't place by the name alone: the model, when there is one, may know whom the wearer means. */
+private val MODEL_CAN_PLACE = setOf(
+    Dialed.Outcome.NOT_FOUND, Dialed.Outcome.SEVERAL_PEOPLE, Dialed.Outcome.SEVERAL_NUMBERS, Dialed.Outcome.NO_SUCH_NUMBER,
+)
 
 /** The diary's answer for a turn that only acted: its actions' names. */
 private fun List<ToolAction>.asAnswer() = joinToString { it.what }

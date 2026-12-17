@@ -1,12 +1,16 @@
 package com.macedonga.visor.bridge
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import com.macedonga.visor.BuildConfig
+import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.log.EventLog
+import com.macedonga.visor.phone.CallHealth
 import com.macedonga.visor.update.SelfInstall
 import com.macedonga.visor.update.Updates
 import com.macedonga.visor.update.newerThan
@@ -56,6 +60,8 @@ class Bridge @Inject constructor(
     private val updates: Updates,
     private val installer: SelfInstall,
     private val screenHelper: ScreenHelperClient,
+    private val calls: CallHealth,
+    private val assistant: AssistantConfigStore,
 ) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
@@ -159,6 +165,7 @@ class Bridge @Inject constructor(
 
     private fun status(now: Long): Report {
         val g = glasses.now()
+        val trouble = calls.trouble()
         return Report(
             kind = Report.STATUS,
             t = now,
@@ -174,8 +181,21 @@ class Bridge @Inject constructor(
             newer = updates.newer.value?.version,
             installs = installer.allowed(),
             install = installer.trouble,
+            calls = calls.missing().joinToString(",").ifEmpty { "ready" },
+            sound = calls.sound().name.lowercase(),
+            callTrouble = trouble?.first,
+            callTroubleAt = trouble?.second,
+            ai = if (assistant.config.value.hasModel) "ready" else "none",
+            background = background(),
             lines = BridgeRules.shared(log.lines.value).takeLast(STATUS_LINES).map { it.take(LINE_CHARS) },
         )
+    }
+
+    /** Whether Android may stop Super Twila in the background, and with it her glasses' link. */
+    private fun background(): String = when {
+        context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true -> "restricted"
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true -> "free"
+        else -> "optimized"
     }
 
     private fun send(report: Report): Boolean {

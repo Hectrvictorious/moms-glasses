@@ -24,7 +24,8 @@ await post(helloTopic, await makeHello(pagePublic, note, mine.privateKey, mineSp
 say('HELLO');
 const status = (extra = {}) => ({
   kind: 'status', app: '1.1.0', link: 'connected', worn: true, focus: 'on', keep: 'on', boost: 0, battery: 64,
-  charging: false, phone: 81, newer: '1.1.1', installs: true,
+  charging: false, phone: 81, newer: '1.1.1', installs: true, calls: 'contacts', sound: 'phone', callTrouble: 'not_found',
+  callTroubleAt: Date.now() - 120000, ai: 'none', background: 'optimized',
   lines: ['10:00:00.000  Link: connected [READY]', '10:00:15.000  Keep it on: starting conversation focus'], ...extra,
 });
 // A look at "her screen": a drawn phone screen with one wide button a quarter of the way down, as a sealed file.
