@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Josh's Glasses: the same app as Super Twila, under his own name. Only the strings that say the name are here. -->
+<resources>
+    <string name="app_name" translatable="false">Josh\'s Glasses</string>
+    <string name="live_problem_wifi_direct">Josh\'s Glasses needs the permission for nearby Wi-Fi devices.</string>
+    <string name="live_problem_vpn">Exclude Josh\'s Glasses from the VPN.</string>
+    <string name="meta_ai_mic">Josh\'s Glasses needs the microphone to hear you.</string>
+    <string name="settings_never_written">Josh\'s Glasses never writes this one.</string>
+    <string name="settings_kit_client_token_once">Copy it now: Josh\'s Glasses shows it only once.</string>
+    <string name="kit_scope_pairs">See all your glasses set up in Josh\'s Glasses, with their names and looks, and choose which pair Josh\'s Glasses connects to</string>
+    <string name="kit_scope_microphone">Turn what your glasses\' microphones hear into text, while the app or Josh\'s Glasses is on screen</string>
+    <string name="settings_notifications_sub">The phone\'s notifications, sent to the glasses. Off, Josh\'s Glasses sends them none.</string>
+    <string name="glasses_forget_text">Josh\'s Glasses disconnects and drops their key. To use them, set them up again.</string>
+    <string name="ai_chatgpt_not_shared">Plan not shared with Josh\'s Glasses</string>
+    <string name="ai_chatgpt_not_eligible">ChatGPT is not sharing your plan with Josh\'s Glasses. In ChatGPT settings, under Usage, allow Josh\'s Glasses to use your plan, then try again.</string>
+    <string name="access_location_always_why">So the place is noted even with Josh\'s Glasses closed. Choose “Allow all the time”.</string>
+    <string name="access_companion_why">So the assistant can open directions and music on the phone while Josh\'s Glasses is in the background.</string>
+    <string name="texts_refused">Allow SMS for Josh\'s Glasses on the phone.</string>
+    <string name="adv_unreadable">The glasses hold a value Josh\'s Glasses cannot read.</string>
+    <string name="backup_not_ours">That file is not a Josh\'s Glasses backup</string>
+    <string name="backup_visor_only">Josh\'s Glasses only</string>
+    <string name="backup_restore_text">Josh\'s Glasses\' settings and %1$d on the glasses.</string>
+    <string name="backup_restore_away">Josh\'s Glasses\' settings only. Connect the glasses and restore again for their %1$d.</string>
+    <string name="about_sum" translatable="false">Josh\'s Glasses %1$s</string>
+    <string name="star_title">Enjoying Josh\'s Glasses?</string>
+    <string name="about_sum_update">Josh\'s Glasses %1$s, %2$s is out</string>
+    <string name="update_ready">Josh\'s Glasses %1$s is out</string>
+    <string name="bug_report_asked">Bug report on its way to Download/Josh\'s Glasses</string>
+    <string name="onboard_access_title">What Josh\'s Glasses asks for</string>
+    <string name="onboard_open">Open Josh\'s Glasses</string>
+    <string name="features_changes">What Josh\'s Glasses changes</string>
+    <string name="toolkit_body">%1$s wants to show things on your glasses\' screen. Josh\'s Glasses sets your glasses up for it once.</string>
+    <string name="toolkit_step_manifest">Adding Josh\'s Glasses to your glasses</string>
+    <string name="toolkit_point_trust">Adds Josh\'s Glasses to the devices your glasses trust</string>
+    <string name="josh_card" translatable="false">Josh\'s Glasses</string>
+</resources>

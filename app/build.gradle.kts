@@ -9,19 +9,41 @@ plugins {
 android {
     namespace = "com.macedonga.visor"
 
-    defaultConfig {
-        // Super Twila's own id, so it installs beside Visor; the code keeps Visor's namespace.
-        applicationId = "com.hectrvictorious.momsglasses"
-        // A release build takes both from its tag (.github/workflows/release.yml).
-        versionCode = providers.environmentVariable("VISOR_VERSION_CODE").orNull?.toInt() ?: 1
-        versionName = providers.environmentVariable("VISOR_VERSION_NAME").orNull ?: "0.1"
-        buildConfigField("boolean", "TAGGED", providers.environmentVariable("VISOR_VERSION_NAME").isPresent.toString())
-        // The public keys of Josh's bridge page, one per browser he uses it in, from bridge/josh-key.txt (one a line).
-        // Without one the bridge stays quiet.
-        val joshKeys = providers.fileContents(rootProject.layout.projectDirectory.file("bridge/josh-key.txt")).asText
-            .orElse("").get().lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
-        require(joshKeys.all { it.matches(Regex("STK1:[A-Za-z0-9_-]+")) }) { "bridge/josh-key.txt holds something other than page keys" }
-        buildConfigField("String", "BRIDGE_JOSH_KEY", "\"${joshKeys.joinToString(",")}\"")
+    // One codebase, two apps, so both get every fix: Super Twila on Mom's phone, Josh's Glasses on Josh's.
+    flavorDimensions += "who"
+    productFlavors {
+        create("twila") {
+            dimension = "who"
+            // Super Twila's own id, so it installs beside Visor; the code keeps Visor's namespace.
+            applicationId = "com.hectrvictorious.momsglasses"
+            // A release build takes both from its tag (.github/workflows/release.yml).
+            versionCode = providers.environmentVariable("VISOR_VERSION_CODE").orNull?.toInt() ?: 1
+            versionName = providers.environmentVariable("VISOR_VERSION_NAME").orNull ?: "0.1"
+            buildConfigField("boolean", "TAGGED", providers.environmentVariable("VISOR_VERSION_NAME").isPresent.toString())
+            // The public keys of Josh's bridge page, one per browser he uses it in, from bridge/josh-key.txt (one a line).
+            // Without one the bridge stays quiet.
+            val joshKeys = providers.fileContents(rootProject.layout.projectDirectory.file("bridge/josh-key.txt")).asText
+                .orElse("").get().lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+            require(joshKeys.all { it.matches(Regex("STK1:[A-Za-z0-9_-]+")) }) { "bridge/josh-key.txt holds something other than page keys" }
+            buildConfigField("String", "BRIDGE_JOSH_KEY", "\"${joshKeys.joinToString(",")}\"")
+            // Her releases are the repository's latest; the APK is super-twila-<version>.apk.
+            buildConfigField("String", "RELEASE_TAG", "\"v\"")
+            buildConfigField("String", "RELEASE_APK", "\"super-twila\"")
+        }
+        create("josh") {
+            dimension = "who"
+            // Josh's Glasses' id since December 2026: this app replaces the companion app of that name.
+            applicationId = "com.hectrvictorious.glasses"
+            // A release takes both from its tag, glasses-vX.Y.Z (.github/workflows/glasses-release.yml).
+            versionCode = providers.environmentVariable("GLASSES_VERSION_CODE").orNull?.toInt() ?: 1
+            versionName = providers.environmentVariable("GLASSES_VERSION_NAME").orNull ?: "0.1"
+            buildConfigField("boolean", "TAGGED", providers.environmentVariable("GLASSES_VERSION_NAME").isPresent.toString())
+            // Josh's own phone reports to nobody: his Mom tab is the other end of her bridge.
+            buildConfigField("String", "BRIDGE_JOSH_KEY", "\"\"")
+            // His releases are never the latest (her updater reads /releases/latest): glasses-vX.Y.Z, joshs-glasses-<version>.apk.
+            buildConfigField("String", "RELEASE_TAG", "\"glasses-v\"")
+            buildConfigField("String", "RELEASE_APK", "\"joshs-glasses\"")
+        }
     }
 
     // The release key comes from the environment: the CI's secrets, or a shell that exports the same names.
@@ -99,6 +121,9 @@ dependencies {
             extension = "aar"
         }
     }
+
+    // Josh's Glasses only: The Landing, the sermons and the Mom tab.
+    "joshImplementation"(project(":rehearse"))
 
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)

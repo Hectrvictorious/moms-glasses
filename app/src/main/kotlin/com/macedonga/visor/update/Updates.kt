@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.macedonga.visor.BuildConfig
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.MainActivity
 import com.macedonga.visor.R
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -97,7 +99,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     }
 
     private fun latest(): Release? {
-        val where = if (BuildConfig.DEBUG) prefs.getString(KEY_TEST_LATEST, null) ?: LATEST else LATEST
+        val own = if (JOSH) RELEASES else LATEST
+        val where = if (BuildConfig.DEBUG) prefs.getString(KEY_TEST_LATEST, null) ?: own else own
         val http = URL(where).openConnection() as HttpURLConnection
         try {
             http.connectTimeout = 10_000
@@ -105,16 +108,24 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             http.setRequestProperty("Accept", "application/vnd.github+json")
             http.setRequestProperty("User-Agent", "Visor")
             if (http.responseCode != 200) return null
-            val json = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
+            val body = http.inputStream.use { it.readBytes().decodeToString() }.trim()
+            // Josh's Glasses' releases are never the latest (that is Super Twila's): the newest one tagged glasses-v.
+            val json = if (body.startsWith("[")) {
+                val list = JSONArray(body)
+                (0 until list.length()).map(list::getJSONObject)
+                    .firstOrNull { !it.optBoolean("draft") && it.optString("tag_name").startsWith(BuildConfig.RELEASE_TAG) } ?: return null
+            } else {
+                JSONObject(body)
+            }
             val assets = json.optJSONArray("assets")
             val all = assets?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
-            // A release can carry more than one app; this one is super-twila-<version>.apk, with its sum beside it.
-            val apk = all.firstOrNull { SUPER_TWILA_APK.matches(it.optString("name")) }
+            // A release can carry more than one app; this one is super-twila-<version>.apk (or joshs-glasses-), with its sum beside it.
+            val apk = all.firstOrNull { OWN_APK.matches(it.optString("name")) }
             val sum = apk?.let { a -> all.firstOrNull { it.optString("name") == a.optString("name") + ".sha256" } }
             val helper = all.firstOrNull { HELPER_APK.matches(it.optString("name")) }
             val helperSum = helper?.let { h -> all.firstOrNull { it.optString("name") == h.optString("name") + ".sha256" } }
             return Release(
-                json.getString("tag_name").removePrefix("v"),
+                json.getString("tag_name").removePrefix(BuildConfig.RELEASE_TAG),
                 apk?.optString("browser_download_url") ?: json.getString("html_url"),
                 sum?.optString("browser_download_url"),
                 helper?.optString("browser_download_url"),
@@ -144,6 +155,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     private companion object {
         // Super Twila's own releases, built from Josh's copy of Visor.
         const val LATEST = "https://api.github.com/repos/Hectrvictorious/moms-glasses/releases/latest"
+        // Josh's Glasses' releases, among the rest.
+        const val RELEASES = "https://api.github.com/repos/Hectrvictorious/moms-glasses/releases?per_page=30"
         const val CHANNEL = "updates"
         const val NOTIFICATION_ID = 8
         const val EVERY_MS = 12 * 60 * 60 * 1000L
@@ -157,6 +170,9 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val KEY_TEST_LATEST = "test_latest"
     }
 }
+
+/** This app's own APK in a release: super-twila-<version>.apk, or joshs-glasses-<version>.apk. */
+internal val OWN_APK = Regex(BuildConfig.RELEASE_APK + "-[0-9][0-9A-Za-z.+-]*\\.apk")
 
 /** Super Twila's own APK in a release. */
 internal val SUPER_TWILA_APK = Regex("super-twila-[0-9][0-9A-Za-z.+-]*\\.apk")

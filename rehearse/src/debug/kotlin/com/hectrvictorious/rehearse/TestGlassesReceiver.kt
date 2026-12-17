@@ -18,7 +18,7 @@ import android.util.Log
  */
 class TestGlassesReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val glasses = (context.applicationContext as GlassesApp).glasses
+        val glasses = JoshParts.glasses(context)
         when (intent.action?.substringAfterLast('.')) {
             "ENDS" -> glasses.testEnds(
                 intent.getStringExtra("edition").orEmpty(),

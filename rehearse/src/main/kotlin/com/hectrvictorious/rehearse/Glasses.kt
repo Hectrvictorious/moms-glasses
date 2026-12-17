@@ -78,12 +78,42 @@ class Glasses(context: Context) {
     /** Whether "Connect to my glasses" is on: the service runs, and starts again after a restart. */
     val connecting: StateFlow<Boolean> = _connecting.asStateFlow()
 
-    /** Turns "Connect to my glasses" on or off, the service with it. */
+    /** Turns "Connect to my glasses" on or off, the service with it (inside the glasses app, its own job). */
     fun connect(on: Boolean) {
         prefs.edit().putBoolean(CONNECT, on).apply()
         _connecting.value = on
-        if (on) GlassesService.start(app) else GlassesService.stop(app)
+        val inside = source
+        when {
+            inside == null -> if (on) GlassesService.start(app) else GlassesService.stop(app)
+            on -> synchronized(this) { if (insideJob?.isActive != true) insideJob = scope.launch { run() } }
+            else -> synchronized(this) {
+                insideJob?.cancel()
+                insideJob = null
+                stopped()
+            }
+        }
     }
+
+    /** Where the glasses are reached when this is part of the glasses app itself, instead of Visor beside it. */
+    interface Source {
+        fun installed(): Boolean
+
+        suspend fun connect(): Visor
+    }
+
+    @Volatile private var source: Source? = null
+    private var insideJob: Job? = null
+
+    /** Inside the glasses app: connects through [inside] from now on, with no service of its own, and is on unless turned off. */
+    fun embed(inside: Source) {
+        source = inside
+        if (!prefs.contains(CONNECT)) prefs.edit().putBoolean(CONNECT, true).apply()
+        _connecting.value = prefs.getBoolean(CONNECT, true)
+        if (_connecting.value) connect(true)
+    }
+
+    /** Part of the glasses app: no service or start at boot of its own. */
+    val embedded: Boolean get() = source != null
 
     val tools = GlassesTools(
         book = { _book.value },
@@ -94,7 +124,11 @@ class Glasses(context: Context) {
         },
         prompter = { if ((_link.value as? Link.Open)?.display == true) teleprompter else null },
         scope = scope,
+        phone = { phoneClaude },
     )
+
+    /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
+    @Volatile var phoneClaude: (() -> String)? = null
 
     private val teleprompter = VisorPrompter({ visor }, ::say)
 
@@ -177,14 +211,15 @@ class Glasses(context: Context) {
     private suspend fun serveVisor() {
         var wait = 2_000L
         while (true) {
-            if (!Visor.isInstalled(app)) {
+            val inside = source
+            if (inside == null && !Visor.isInstalled(app) || inside?.installed() == false) {
                 _link.value = Link.NoVisor
                 delay(15_000)
                 continue
             }
             _link.value = Link.Connecting
             val v = try {
-                withTimeout(45_000) { Visor.connect(app) }
+                withTimeout(45_000) { inside?.connect() ?: Visor.connect(app) }
             } catch (x: TimeoutCancellationException) {
                 trouble("Visor didn't answer. Is it set up?")
                 null

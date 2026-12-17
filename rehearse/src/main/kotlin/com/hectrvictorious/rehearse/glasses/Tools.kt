@@ -51,8 +51,19 @@ class GlassesTools(
     /** Where a sync or a send carries on when Claude can't wait for it. */
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Opens the Claude app on Josh's phone and says how it went; null where this app can't (offered only then). */
+    private val phone: () -> (() -> String)? = { null },
 ) {
-    val specs: List<ToolSpec> = listOf(
+    /** The tools offered now: the phone's Claude only inside the glasses app. */
+    val specs: List<ToolSpec> get() = if (phone() != null) base + phoneSpec else base
+
+    private val phoneSpec = ToolSpec {
+        name = PHONE_CLAUDE
+        description = "Opens the Claude app on Josh's phone, listening where it can, so he can talk to Claude there on " +
+            "his own Claude plan. Use it when he asks to talk to Claude on his phone, open Claude, or continue there."
+    }
+
+    private val base: List<ToolSpec> = listOf(
         ToolSpec {
             name = TODAY
             description = "Josh's list for today from The Landing, his daily page: the reminders, the day's list, the one " +
@@ -96,6 +107,7 @@ class GlassesTools(
                 ADD -> add(args.text("text"))
                 SERMON_SHOW -> sermonShow(args.text("title"))
                 SERMON_CLOSE -> sermonClose()
+                PHONE_CLAUDE -> phone()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Claude on the phone.", error = true)
                 else -> ToolReply("No tool called $tool here.", error = true)
             }
         } catch (x: kotlinx.coroutines.CancellationException) {
@@ -229,6 +241,7 @@ class GlassesTools(
         const val ADD = "landing_add"
         const val SERMON_SHOW = "sermon_show"
         const val SERMON_CLOSE = "sermon_close"
+        const val PHONE_CLAUDE = "phone_claude"
 
         private const val FRESH_MS = 2 * 60_000L
         private const val SYNC_WAIT_MS = 5_000L

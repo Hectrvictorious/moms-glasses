@@ -14,8 +14,8 @@ import com.hectrvictorious.rehearse.ui.RehearseTheme
 
 class RehearseActivity : ComponentActivity() {
     private val model: Rehearsal by viewModels()
-    private val glasses get() = (application as GlassesApp).glasses
-    private val mom get() = (application as GlassesApp).mom
+    private val glasses get() = JoshParts.glasses(this)
+    private val mom get() = JoshParts.mom(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -49,6 +49,8 @@ class RehearseActivity : ComponentActivity() {
      */
     private fun take(intent: Intent?) {
         intent ?: return
+        // Opened on one tab from the glasses app's home card.
+        intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { model.tab = it }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -68,5 +70,10 @@ class RehearseActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> intent.data?.let { model.takeFile(contentResolver, it) }
         }
+    }
+
+    companion object {
+        /** The tab to open on: 0 Today, 1 Sermons, 2 Glasses, 3 Mom. */
+        const val EXTRA_TAB = "com.hectrvictorious.rehearse.TAB"
     }
 }
