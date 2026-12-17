@@ -965,7 +965,16 @@ with sync_playwright() as p:
     def app_pairs():
         adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain",
             "--es", "android.intent.extra.TEXT", code, "-n", GLASSES)
-        assert tap_text("OK", 20), texts()
+        # Josh's Glasses is a whole glasses app now: at its first start it asks the phone for its speech model, and
+        # Google's offer to download it can come up over the app. He'd tap Download; the test phone says Cancel.
+        end = time.time() + 30
+        while time.time() < end:
+            if "speech recognition offline" in screen():
+                tap_text("Cancel", 5)
+            elif tap_text("OK", 2):
+                break
+        else:
+            raise AssertionError(texts())
         # Pairing asks her phone for a report at once.
         assert wait_for(lambda: "Last heard from her phone" in screen(), 60), texts()
 
