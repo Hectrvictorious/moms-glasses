@@ -32,6 +32,39 @@ class CallAsksTest {
     }
 
     @Test
+    fun herOwnWakeWordFirst() {
+        // Her glasses wake on "Super Twila", and the phone hears it as the start of what she says.
+        val wake = listOf("Super Twila")
+        assertEquals(CallAsk("josh"), CallAsks.parse("Super Twila, call Josh.", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("Super Twila, can you call Josh please", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("Super Twila, I want to call Josh", wake))
+        assertEquals(CallAsk("my son"), CallAsks.parse("Super Twila call my son", wake))
+        assertEquals(CallAsk("josh", "home"), CallAsks.parse("super twila call josh at home", wake))
+        assertEquals(CallAsk("", back = true), CallAsks.parse("Super Twila, call them back", wake))
+        assertEquals(CallAsk("", emergency = true), CallAsks.parse("Super Twila call the police", wake))
+        // The phone's recogniser spells it its own way; enrolled as one word, it's heard as two, and the other way round.
+        assertEquals(CallAsk("josh"), CallAsks.parse("super twyla call josh", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("Super Tweela, call Josh", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("supertwila call josh", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("Super Twila call Josh", listOf("SuperTwyla")))
+        assertEquals(CallAsk("josh"), CallAsks.parse("Hey Claude, call Josh", listOf("Hey Claude")))
+        // Without it, as before; a phrase like a call word doesn't swallow the call.
+        assertEquals(CallAsk("josh"), CallAsks.parse("call Josh", wake))
+        assertEquals(CallAsk("josh"), CallAsks.parse("call Josh", listOf("Carl")))
+        // Only her phrase is passed over, and only at the start.
+        assertNull(CallAsks.parse("Super Twila call Josh"))
+        assertNull(CallAsks.parse("Super Bowl, call Josh", wake))
+        assertNull(CallAsks.parse("Super Twila, what's the weather", wake))
+        assertNull(CallAsks.parse("I don't want to call Josh", wake))
+        assertNull(CallAsks.parse("Super Twila", wake))
+        // "Which one?" answered after it, and a call given up.
+        val several = Dialed(Outcome.SEVERAL_PEOPLE, "josh", listOf("Josh Greene", "Josh Smith"))
+        assertEquals(CallAsk("Josh Smith"), CallAsks.followUp("Super Twila, Josh Smith", CallAsk("josh"), several, wake))
+        assertTrue(CallAsks.cancels("Super Twila, never mind", wake))
+        assertFalse(CallAsks.cancels("Super Twila, never mind"))
+    }
+
+    @Test
     fun kindsOfNumber() {
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh on his cell"))
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh's cell phone"))

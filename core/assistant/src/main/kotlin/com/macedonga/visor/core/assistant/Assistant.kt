@@ -95,6 +95,8 @@ class Assistant(
     private val apps: AppVoices,
     /** The phone's calls, for "call Josh" placed at once, with or without a model. */
     private val handset: Handset? = null,
+    /** The wearer's own wake phrases ("Super Twila"), which the phone hears at the start of a call asked for. */
+    private val wakePhrases: () -> List<String> = { emptyList() },
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -1434,9 +1436,10 @@ class Assistant(
         if (interaction in l.partnerTurns || spoken(l).language != "en") return false
         val waiting = awaitingCall?.takeIf { System.currentTimeMillis() < it.until }
         awaitingCall = null
-        val ask = CallAsks.parse(transcript) ?: waiting?.let { CallAsks.followUp(transcript, it.ask, it.dialed) }
+        val wake = runCatching(wakePhrases).getOrDefault(emptyList())
+        val ask = CallAsks.parse(transcript, wake) ?: waiting?.let { CallAsks.followUp(transcript, it.ask, it.dialed, wake) }
         if (ask == null) {
-            if (waiting == null || !CallAsks.cancels(transcript)) return false
+            if (waiting == null || !CallAsks.cancels(transcript, wake)) return false
             say("The call was given up")
             if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript))
             speakFixed(l, interaction, transcript, turn, "Okay.", listen = false)

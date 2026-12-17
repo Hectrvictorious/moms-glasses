@@ -67,6 +67,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+/**
+ * The wearer's own wake phrases: the one last enrolled on [pair] from here, and the app's own name, which is what Super
+ * Twila's glasses answer to. A call asked for after one of them ("Super Twila, call Josh") is still a call.
+ */
+fun ownWakePhrases(context: Context, pair: String?): List<String> = listOfNotNull(
+    pairPrefs(context, WakeWordModel.PREFS, pair).getString(WakeWordModel.ENROLLED, null)?.ifBlank { null },
+    context.getString(R.string.app_name),
+).distinct()
+
 /** Where a custom wake word enrolment is. */
 sealed interface WakeStep {
     data object Phrase : WakeStep
@@ -87,7 +96,7 @@ class WakeWordModel @Inject constructor(
     @ApplicationContext context: Context,
 ) : ViewModel() {
     // Enrolled on the glasses: each pair has its own phrase.
-    private val prefs = pairPrefs(context, "wake_word", connection.pair.value)
+    private val prefs = pairPrefs(context, PREFS, connection.pair.value)
 
     private val _enrolled = MutableStateFlow(prefs.getString(ENROLLED, null)?.ifBlank { null })
 
@@ -220,7 +229,8 @@ class WakeWordModel @Inject constructor(
         const val MIN_LETTERS = 4
         // A quarter second of 16 kHz 16-bit audio: anything shorter is no phrase.
         private const val MIN_BYTES = 8_000
-        private const val ENROLLED = "enrolled"
+        const val PREFS = "wake_word"
+        const val ENROLLED = "enrolled"
         private const val OPEN = "open_sessions"
         private val lasting = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }

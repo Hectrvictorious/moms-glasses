@@ -45,7 +45,7 @@ private fun callRows(r: MomReport, now: Long): List<Row> {
     r.calls?.let { calls ->
         val missing = if (calls == "ready") emptyList() else calls.split(',').filter { it.isNotBlank() }
         out += if (missing.isEmpty()) {
-            Row("Calls by voice", "Ready", Tone.GOOD, "She says \"Hey Meta, call\" and the name.")
+            Row("Calls by voice", "Ready", Tone.GOOD, "She says her wake word, then \"call\" and the name.")
         } else {
             val tone = if ("calls" in missing || "contacts" in missing) Tone.BAD else Tone.WARN
             Row("Calls by voice", if ("calls" in missing) "Not allowed yet" else "Partly set up", tone,
@@ -72,7 +72,7 @@ private fun callRows(r: MomReport, now: Long): List<Row> {
     when (r.ai) {
         "ready" -> out += Row("AI answers", "Set up", Tone.GOOD)
         null -> {}
-        else -> out += Row("AI answers", "Not set up", Tone.WARN, "\"Hey Meta\" places calls only. Anything else gets \"I can't answer questions yet.\"")
+        else -> out += Row("AI answers", "Not set up", Tone.WARN, "Her wake word places calls only. Anything else gets \"I can't answer questions yet.\"")
     }
     when (r.background) {
         "free" -> out += Row("Runs in the background", "Yes", Tone.GOOD, SAMSUNG_SLEEP)
