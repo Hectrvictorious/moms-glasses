@@ -25,6 +25,8 @@ import com.hectrvictorious.rehearse.Glasses
 import com.hectrvictorious.rehearse.JoshParts
 import com.hectrvictorious.rehearse.RehearseActivity
 import com.macedonga.visor.core.assistant.Assistant
+import com.macedonga.visor.core.assistant.AssistantConfig
+import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.design.Visor
@@ -56,7 +58,13 @@ interface JoshEntry {
     fun connection(): GlassesConnection
 
     fun log(): EventLog
+
+    fun assistantConfig(): AssistantConfigStore
 }
+
+private const val JOSH_INSTRUCTIONS = "You are Claude, talking with Josh through his Meta Ray-Ban Display glasses. He hears you through " +
+    "small speakers, so answer in one or two short, clear sentences in plain words. Say numbers, dates and times the way " +
+    "a person would say them aloud."
 
 /** One for the whole app, made at its start. */
 private var claudeCard: ClaudeCard? = null
@@ -67,6 +75,9 @@ private var claudeCard: ClaudeCard? = null
  */
 fun startFlavor(app: Application, kit: KitHost) {
     val entry = EntryPointAccessors.fromApplication(app, JoshEntry::class.java)
+    // The shared default speaks to Mom; his own words replace it, unless he has written his own.
+    val store = entry.assistantConfig()
+    if (store.config.value.instructions == AssistantConfig().instructions) store.update { it.copy(instructions = JOSH_INSTRUCTIONS) }
     val glasses = JoshParts.glasses(app)
     glasses.phoneClaude = { PhoneClaude.open(app) }
     // The test phone runs a pretend Visor beside a debug build; otherwise the glasses are this app's own.
