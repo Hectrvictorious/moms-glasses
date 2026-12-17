@@ -177,12 +177,12 @@ class Brain(
         val tokens = if (audience == Audience.PHONE) PHONE_TOKENS else GLASSES_TOKENS
         val search = c.webSearch && c.provider.search != null && !store.cannotSearch(c)
         val said = try {
-            ask(c, system, recent, question, image, tokens, search, turn)
+            ask(c, system, recent, question, image, tokens, search, turn, quick = audience == Audience.GLASSES)
         } catch (error: IllegalStateException) {
             // A model that refuses the search still answers without it, and the settings say so. Not after a tool ran:
             // asking again would run it twice.
             if (!search || turn.toolsRan || !SEARCH_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
-            ask(c, system, recent, question, image, tokens, false, turn).also { store.markCannotSearch(c) }
+            ask(c, system, recent, question, image, tokens, false, turn, quick = audience == Audience.GLASSES).also { store.markCannotSearch(c) }
         }
         val text = (if (search) spoken(said) else said).replace(VISOR_NOTE, "").trim()
         check(text.isNotEmpty()) { "the model gave an empty answer" }
@@ -214,10 +214,11 @@ class Brain(
     /** One answer from the provider, through the API that can [search] when asked to. */
     private suspend fun ask(
         c: AssistantConfig, system: String, past: List<Exchange>, question: String, image: ByteArray?, tokens: Int, search: Boolean, turn: Turn,
+        quick: Boolean = false,
     ): String {
         val model = c.answerModel
         return when {
-            c.provider == Provider.CLAUDE -> claude(c, model, system, past, question, image, tokens, search, turn)
+            c.provider == Provider.CLAUDE -> claude(c, model, system, past, question, image, tokens, search, turn, quick)
             c.provider == Provider.CHATGPT -> responses(c, model, system, past, question, image, tokens, search, turn)
             search && c.provider.search == WebSearch.RESPONSES -> responses(c, model, system, past, question, image, tokens, true, turn)
             search && c.provider.search == WebSearch.GEMINI -> gemini(c, model, system, past, question, image, tokens, turn)
@@ -226,7 +227,7 @@ class Brain(
     }
 
     private suspend fun write(c: AssistantConfig, model: String, system: String, text: String, tokens: Int): String = when (c.provider) {
-        Provider.CLAUDE -> claude(c, model.ifBlank { DEFAULT_CLAUDE_MODEL }, system, emptyList(), text, null, tokens, false, null)
+        Provider.CLAUDE -> claude(c, model.ifBlank { DEFAULT_CLAUDE_MODEL }, system, emptyList(), text, null, tokens, false, null, quick = true)
         Provider.CHATGPT -> responses(c, model.ifBlank { c.answerModel }, system, emptyList(), text, null, tokens, false, null)
         else -> openAi(c, model, system, emptyList(), text, null, tokens, null)
     }.trim().also { check(it.isNotEmpty()) { "the model gave an empty answer" } }
@@ -331,7 +332,7 @@ class Brain(
 
     private suspend fun claude(
         c: AssistantConfig, model: String, system: String, past: List<Exchange>, question: String, image: ByteArray?,
-        tokens: Int, webSearch: Boolean, turn: Turn?,
+        tokens: Int, webSearch: Boolean, turn: Turn?, quick: Boolean = false,
     ): String {
         val messages = JSONArray().putPast(past)
         val content = JSONArray()
@@ -348,7 +349,20 @@ class Brain(
             // Current models think before they answer, and the thinking counts toward max_tokens.
             val body = JSONObject().put("model", model).put("max_tokens", tokens + THINKING_TOKENS).put("system", system).put("messages", messages)
             if (tools.length() > 0) body.put("tools", tools)
-            val answer = post("$ANTHROPIC_API/messages", anthropicHeaders(c.apiKey), body)
+            // Spoken answers wait on every token, thinking included: low effort keeps the thinking short.
+            val low = quick && lowEffort(model)
+            if (low) body.put("output_config", JSONObject().put("effort", "low"))
+            val started = System.currentTimeMillis()
+            val answer = try {
+                post("$ANTHROPIC_API/messages", anthropicHeaders(c.apiKey), body)
+            } catch (refused: ModelRefused) {
+                // A model this list thinks takes effort but doesn't: asked again without, and not asked again.
+                if (!low || refused.code != 400 || !EFFORT_REFUSED.containsMatchIn(refused.detail)) throw refused
+                noEffort += model
+                body.remove("output_config")
+                post("$ANTHROPIC_API/messages", anthropicHeaders(c.apiKey), body)
+            }
+            timing?.invoke("$model answered in ${System.currentTimeMillis() - started} ms" + if (low) " (low effort)" else "")
             val blocks = answer.getJSONArray("content")
             val list = blocks.objects()
             // With web search the answer is split into several text blocks around the citations.
@@ -648,6 +662,14 @@ class Brain(
         }
     }
 
+    /** Models that take an effort, less the ones that turned it down. */
+    private fun lowEffort(model: String) = model !in noEffort && TAKES_EFFORT.containsMatchIn(model)
+
+    private val noEffort = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Where each answer's wait went, for the event log. */
+    @Volatile var timing: ((String) -> Unit)? = null
+
     private fun thoughtOnly(answer: JSONObject): Boolean {
         val choice = answer.optJSONArray("choices")?.optJSONObject(0) ?: return false
         val message = choice.optJSONObject("message") ?: return false
@@ -795,6 +817,10 @@ class Brain(
         const val MAX_TOOL_ROUNDS = 6
         const val MAX_TOOL_HELP = 1_024
         const val GLASSES_TOKENS = 400
+
+        // Effort came with Opus 4.5; Sonnet and Haiku 4.5 and older refuse it.
+        val TAKES_EFFORT = Regex("^claude-(fable|mythos|(opus|sonnet|haiku)-[5-9]|opus-4-[5-9]|sonnet-4-[6-9])")
+        val EFFORT_REFUSED = Regex("effort|output_config", RegexOption.IGNORE_CASE)
         const val THINKING_TOKENS = 4_000
         const val PHONE_TOKENS = 900
         const val SYSTEM_PROMPT =

@@ -31,6 +31,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -200,6 +201,7 @@ class Assistant(
         // first piece can be the wake word heard as words of the wearer's language.
         val words = CopyOnWriteArrayList<String>().also { l.words[micInteraction] = it }
         val asked = { words.joinToString(" ").trim() }
+        val lastWord = AtomicLong(0)
         ears = GlassesEars(
             context, spoken(l),
             onUtterance = utterance@ { text, startMs, endMs ->
@@ -208,6 +210,7 @@ class Assistant(
                     partnerUtterance(l, partner, text, startMs, endMs)
                     return@utterance
                 }
+                lastWord.set(System.currentTimeMillis())
                 if ((l.foreign || micInteraction !in l.answered) && !WAKE_WORD_ONLY.matches(text.trim())) words += text
                 scope.launch {
                     val interaction = l.partnerInteraction(micInteraction)
@@ -232,7 +235,7 @@ class Assistant(
                             if (WAKE_WORD_ONLY.matches(text.trim())) return@launch
                             if (interaction !in l.partnerTurns) {
                                 withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() }
-                                delay(QUESTION_GRACE_MS)
+                                settle(lastWord)
                             }
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
@@ -253,6 +256,21 @@ class Assistant(
                 }
             },
         ).also { it.start() }
+    }
+
+    /**
+     * After the microphone ends, the recogniser's last words can still be on their way: wait until none has come for
+     * [QUIET_MS], never more than [QUESTION_GRACE_MS]. A fixed wait here made every answer slow.
+     */
+    private suspend fun settle(lastWord: AtomicLong) {
+        val endedAt = System.currentTimeMillis()
+        while (true) {
+            val now = System.currentTimeMillis()
+            val quiet = now - maxOf(lastWord.get(), endedAt)
+            if (quiet >= QUIET_MS || now - endedAt >= QUESTION_GRACE_MS) break
+            delay(minOf(QUIET_MS - quiet, QUESTION_GRACE_MS - (now - endedAt)))
+        }
+        say("Timing: question settled ${System.currentTimeMillis() - endedAt} ms after the microphone ended")
     }
 
     /** Live AI, while the glasses run a session with this phone as its server. */
@@ -478,6 +496,7 @@ class Assistant(
     private var typed: Typed? = null
 
     init {
+        brain.timing = { say("Timing: $it") }
         // The assistant's photo comes over airship, in a namespace the media import refuses.
         airship.extras += object : ExtraFiles {
             override fun wants(offer: Offer): Boolean {
@@ -1618,7 +1637,9 @@ class Assistant(
             speakOnGlasses(l, interaction, transcript, text, listen)
             return 0
         }
+        val voiced = System.currentTimeMillis()
         val packets = synthesise(text, spoken(l))
+        say("Timing: speech made in ${System.currentTimeMillis() - voiced} ms")
         // A session turn ends on the VARM; there, and in Live AI, ev60 would end the whole session. A typed one ends on its card.
         val card = if (written && display() && text.isNotEmpty()) answerCard(text) else null
         stream(
@@ -1965,6 +1986,7 @@ class Assistant(
         // svc15's statuses for a channel its restarted assistant closed.
         val CHANNEL_GONE = setOf(0xc002, 0xc010)
         const val QUESTION_GRACE_MS = 3_000L
+        const val QUIET_MS = 1_000L
         // How long a 3p turn waits for the rest of its question before it is answered.
         const val PARTNER_JOIN_MS = 1_500L
         // ev57 field 11, invocationMethod: 1 for the wake word, 3 for the reply to an answer that asked something, 5 for
