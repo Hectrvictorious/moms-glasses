@@ -114,9 +114,14 @@ private fun withArticle(kind: String): String = when {
  */
 object CallAsks {
 
-    /** [said] as a call, or null when it asks for something else. */
-    fun parse(said: String): CallAsk? {
-        val s = plainWords(said)
+    /**
+     * [said] as a call, or null when it asks for something else. [wake]: the wearer's own wake phrases ("Super Twila"),
+     * which can come first, as the phone hears the whole utterance.
+     */
+    fun parse(said: String, wake: List<String> = emptyList()): CallAsk? =
+        read(plainWords(said)) ?: wake.takeIf { it.isNotEmpty() }?.let { read(plainWords(said, it)) }
+
+    private fun read(s: String): CallAsk? {
         if (s.isEmpty()) return null
         if (BACK.any { it.matches(s) }) return CallAsk("", back = true)
         EMERGENCY.matchEntire(s)?.let { m ->
@@ -133,9 +138,13 @@ object CallAsks {
      * [said] as the answer to the "Which one?" after [dialed]: one of its names or kinds, by name, kind or place in the
      * list ("the second one"). Null when it isn't one.
      */
-    fun followUp(said: String, ask: CallAsk, dialed: Dialed): CallAsk? {
+    fun followUp(said: String, ask: CallAsk, dialed: Dialed, wake: List<String> = emptyList()): CallAsk? {
         if (!dialed.asks) return null
-        val s = plainWords(said).replace(LEAD_IN, "").trim()
+        return pick(plainWords(said), ask, dialed) ?: wake.takeIf { it.isNotEmpty() }?.let { pick(plainWords(said, it), ask, dialed) }
+    }
+
+    private fun pick(plain: String, ask: CallAsk, dialed: Dialed): CallAsk? {
+        val s = plain.replace(LEAD_IN, "").trim()
         if (s.isEmpty()) return null
         val nth = ORDINAL.find(s)?.let { ORDINALS.getValue(it.groupValues[1]) }
             ?.let { if (it < 0) dialed.choices.lastIndex else it }?.let { dialed.choices.getOrNull(it) }
@@ -155,7 +164,30 @@ object CallAsks {
     }
 
     /** "Never mind", "no", "cancel": the wearer gives up the call. */
-    fun cancels(said: String): Boolean = CANCEL.matches(plainWords(said))
+    fun cancels(said: String, wake: List<String> = emptyList()): Boolean =
+        CANCEL.matches(plainWords(said)) || (wake.isNotEmpty() && CANCEL.matches(plainWords(said, wake)))
+
+    /**
+     * [said], in plain words, without one of the wearer's own wake [phrases] at its start: "super twila call josh" is
+     * "call josh". The phone's recogniser writes a phrase its own way ("super twyla", "supertwila"), so a spelling one
+     * letter in four away still counts.
+     */
+    fun withoutWake(said: String, phrases: List<String>): String {
+        val heard = said.split(' ')
+        if (heard.size < 2) return said
+        for (phrase in phrases) {
+            val target = letters(phrase)
+            if (target.length < MIN_WAKE_LETTERS) continue
+            val n = phrase.trim().split(SPACES).size
+            // As many words as it was written with, else heard as one word fewer or one more; something must be left.
+            for (k in listOf(n, n - 1, n + 1).filter { it in 1 until heard.size }) {
+                if (distance(letters(heard.take(k).joinToString("")), target) <= maxOf(1, target.length / 4)) {
+                    return heard.drop(k).joinToString(" ")
+                }
+            }
+        }
+        return said
+    }
 
     /** The number in [who], said as digits or as words ("five five five, one two three four"), else null. */
     private fun digits(who: String): String? {
@@ -206,12 +238,13 @@ object CallAsks {
         return BREAKS.none { " $who ".contains(it) }
     }
 
-    /** Lower case, the wake word, politeness and punctuation gone, one space between words. */
-    private fun plainWords(said: String): String {
+    /** Lower case, the wake word ("Hey Meta", or one of [wake]), politeness and punctuation gone, one space between words. */
+    private fun plainWords(said: String, wake: List<String> = emptyList()): String {
         var s = Normalizer.normalize(said, Normalizer.Form.NFC).lowercase(Locale.ROOT)
             .replace('’', '\'').replace('‘', '\'')
             .replace(PUNCTUATION, " ").replace(SPACES, " ").trim()
             .replaceFirst(WAKE, "")
+        if (wake.isNotEmpty()) s = withoutWake(s, wake)
         while (true) {
             val t = s.replaceFirst(POLITE, "")
             if (t == s) break
@@ -242,7 +275,23 @@ object CallAsks {
     /** Letters and digits only, one space between words: "Josh (son)" is "josh son". */
     private fun words(s: String) = plain(s).replace(NOT_WORD, " ").trim()
 
+    /** Letters and digits only, no spaces: "Super Twila" is "supertwila". */
+    private fun letters(s: String) = plain(s).filter(Char::isLetterOrDigit)
+
+    /** How many letters to add, drop or change to make [a] into [b]. */
+    private fun distance(a: String, b: String): Int {
+        var last = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val row = IntArray(b.length + 1).also { it[0] = i }
+            for (j in 1..b.length) row[j] = minOf(last[j] + 1, row[j - 1] + 1, last[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            last = row
+        }
+        return last[b.length]
+    }
+
     private const val MAX_CHARS = 60
+    // As short as a wake phrase enrolled on the glasses may be.
+    private const val MIN_WAKE_LETTERS = 4
     private const val MAX_WORDS = 6
     private const val KINDS = "mobile phone|mobile|cell phone|cellphone|cell|home phone|house phone|home|house|landline|work phone|work|office phone|office"
 

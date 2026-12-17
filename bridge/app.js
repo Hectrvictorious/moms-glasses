@@ -614,7 +614,7 @@ function callRows(r) {
   const out = [];
   if (r.calls) {
     const missing = r.calls === 'ready' ? [] : r.calls.split(',');
-    if (!missing.length) out.push(['Calls by voice', 'Ready', 'good', 'She says "Hey Meta, call" and the name.']);
+    if (!missing.length) out.push(['Calls by voice', 'Ready', 'good', 'She says her wake word, then "call" and the name.']);
     else {
       const needs = missing.map((m) => CALL_NEEDS[m] || m);
       const tone = missing.includes('calls') || missing.includes('contacts') ? 'bad' : 'warn';
@@ -640,7 +640,7 @@ function callRows(r) {
   if (r.ai) {
     out.push(r.ai === 'ready'
       ? ['AI answers', 'Set up', 'good']
-      : ['AI answers', 'Not set up', 'warn', `"Hey Meta" places calls only. Anything else gets "I can't answer questions yet."`]);
+      : ['AI answers', 'Not set up', 'warn', `Her wake word places calls only. Anything else gets "I can't answer questions yet."`]);
   }
   if (r.background) {
     const bg = {

@@ -860,7 +860,7 @@ with sync_playwright() as p:
     step("an update her phone refuses shows in Josh's Glasses, with why", refused_update)
     check("and her app is still 9.0.1", version() == "9.0.1", version())
 
-    # --- calls by voice: "Hey Meta, call Josh", placed with no AI, as her glasses' words reach Super Twila ---------
+    # --- calls by voice: "Super Twila, call Josh", placed with no AI, as her glasses' words reach Super Twila -----
     def contacts():
         add_contact("Josh Greene", [("2075550101", 2), ("2075550102", 1)], nickname="son")
         add_contact("Ruth Rossi", [("2075550111", 1), ("2075550112", 3)])
@@ -903,6 +903,16 @@ with sync_playwright() as p:
         assert going_out(), f"Android has no call going out: {call_report()}"
 
     step('"call my son" finds Josh by his nickname', son)
+    hang_up()
+
+    def wake_word():
+        # Her glasses wake on "Super Twila", and the phone hears it first, spelled its own way.
+        said = asked("Super Twyla, call my son.")
+        assert said.startswith("call calling: Calling Josh Greene."), said
+        assert last_phone_line() == "Phone: calling Josh Greene, mobile by voice", last_phone_line()
+        assert going_out(), f"Android has no call going out: {call_report()}"
+
+    step('after her own wake word, "Super Twila, call my son" still calls Josh', wake_word)
     hang_up()
 
     def emergency():
