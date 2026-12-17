@@ -84,6 +84,7 @@ import com.macedonga.visor.phone.PhoneActions
 import com.macedonga.visor.phone.PhoneLine
 import com.macedonga.visor.outside.KitTools
 import com.macedonga.visor.outside.KitVoices
+import com.macedonga.visor.settings.ownWakePhrases
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -295,6 +296,7 @@ object ConnectionModule {
         cameraAction = camera::act,
         apps = kitVoices,
         handset = line,
+        wakePhrases = { ownWakePhrases(context, connection.pair.value) },
     )
 
     @Provides

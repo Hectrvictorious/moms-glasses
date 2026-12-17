@@ -9,6 +9,7 @@ import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.settings.ownWakePhrases
 import com.macedonga.visor.update.Updates
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -65,10 +66,10 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 glasses.state = s
                 log.add("Test phone: pretend glasses now $s")
             }
-            // Words as the glasses would hear them: a call placed with no model, as "Hey Meta, call Josh" is, and how it went.
+            // Words as the glasses would hear them: a call placed with no model, as "Super Twila, call Josh" is, and how it went.
             "CALL" -> {
                 val said = intent.getStringExtra("said").orEmpty()
-                val ask = CallAsks.parse(said) ?: return log.add("Test phone: \"$said\" is not a call")
+                val ask = CallAsks.parse(said, ownWakePhrases(context, null)) ?: return log.add("Test phone: \"$said\" is not a call")
                 val done = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
