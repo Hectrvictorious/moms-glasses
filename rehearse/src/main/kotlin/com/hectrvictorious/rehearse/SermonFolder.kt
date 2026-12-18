@@ -43,13 +43,13 @@ class SermonFolder(context: Context, private val library: Library) {
         val seen = JSONObject(prefs.getString(SEEN, "{}") ?: "{}")
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
         val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE)
-        val files = try {
+        val files: List<Listed> = try {
             resolver.query(children, columns, null, null, null)?.use { c ->
-                buildList {
+                buildList<Listed> {
                     while (c.moveToNext()) {
                         val type = c.getString(2).orEmpty()
                         if (type == Document.MIME_TYPE_DIR) continue
-                        add(Listed(c.getString(0), c.getString(1).orEmpty(), type, if (c.isNull(3)) 0L else c.getLong(3), if (c.isNull(4)) 0L else c.getLong(4)))
+                        add(Listed(c.getString(0).orEmpty(), c.getString(1).orEmpty(), type, if (c.isNull(3)) 0L else c.getLong(3), if (c.isNull(4)) 0L else c.getLong(4)))
                     }
                 }
             } ?: return "The sermons folder couldn't be read."
@@ -64,7 +64,7 @@ class SermonFolder(context: Context, private val library: Library) {
             val before = seen.optJSONObject(f.id)
             if (before?.optString("stamp") == stamp) continue
             val doc = DocumentsContract.buildDocumentUriUsingTree(uri, f.id)
-            val bytes = runCatching { resolver.openInputStream(doc)?.use { it.readBytes() } }.getOrNull()
+            val bytes: ByteArray? = runCatching { resolver.openInputStream(doc)?.use { it.readBytes() } }.getOrNull()
             if (bytes == null || bytes.size > Import.MAX_BYTES) {
                 refused += f.name
                 continue
