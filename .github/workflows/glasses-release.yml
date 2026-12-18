@@ -1,7 +1,7 @@
 # Builds Josh's Glasses, Josh's own glasses app (the josh flavor of :app, with The Landing, Rehearse, his sermon
-# reader, and the Mom tab), signed, for a tag glasses-v1.2.3, and publishes it as a GitHub release that is never marked "latest": Super
+# reader, and the Mom tab), signed, for a tag glasses-v1.2.3, and publishes it as a GitHub pre-release, never marked "latest": Super
 # Twila on his mother's phone updates from this repository's latest release, which stays hers.
-# Run it by hand for a draft release of the branch it runs on.
+# Run it by hand to publish the branch it runs on as a pre-release; GitHub's latest is never a pre-release, so hers stays hers.
 #
 # Secrets: the same six as Super Twila's release (the key and Meta's three app tokens).
 name: Josh's Glasses release
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version for the draft release, without glasses-v (for example 0.1.0)"
+        description: "Version to publish, without glasses-v (for example 0.1.0)"
         required: true
 
 permissions:
@@ -112,14 +112,14 @@ jobs:
         with:
           subject-path: dist/*.apk
 
-      - name: Publish the release, never as the latest
+      - name: Publish a pre-release, never the latest
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.version.outputs.name }}
           DRAFT: ${{ steps.version.outputs.draft }}
         run: |
-          flags=(--title "Josh's Glasses $NAME" --notes "Josh's Glasses: his own glasses app (Super Twila's code, his name), with Claude, The Landing, his sermons and the Mom tab. Install joshs-glasses-$NAME.apk on his phone." --latest=false)
-          if [ "$DRAFT" = "true" ]; then flags+=(--draft --target "$GITHUB_SHA"); fi
+          flags=(--title "Josh's Glasses $NAME" --notes "Josh's Glasses: his own glasses app (Super Twila's code, his name), with Claude, The Landing, his sermons and the Mom tab. Install joshs-glasses-$NAME.apk on his phone." --latest=false --prerelease)
+          if [ "$DRAFT" = "true" ]; then flags+=(--target "$GITHUB_SHA"); fi
           gh release create "glasses-v$NAME" "dist/joshs-glasses-$NAME.apk" "dist/joshs-glasses-$NAME.apk.sha256" "${flags[@]}"
 
       - name: Remove the release key
