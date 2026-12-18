@@ -108,7 +108,7 @@ fun FlavorHomeCard(modifier: Modifier) {
     val card = claudeCard ?: return
     val on by card.on.collectAsStateWithLifecycle()
     val phase by card.phase.collectAsStateWithLifecycle()
-    val working = phase == AssistantPhase.LISTENING || phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
+    val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
         modifier
@@ -124,7 +124,7 @@ fun FlavorHomeCard(modifier: Modifier) {
             SparkMark(Modifier.size(28.dp), pulsing = working)
             Text(
                 when (phase) {
-                    AssistantPhase.LISTENING -> "Claude is listening"
+                    AssistantPhase.LISTENING -> "Claude is ready: say Hey Meta"
                     AssistantPhase.THINKING -> "Claude is thinking"
                     AssistantPhase.SPEAKING -> "Claude is answering"
                     else -> "Josh's Glasses"
