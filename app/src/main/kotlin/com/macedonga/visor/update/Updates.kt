@@ -33,7 +33,10 @@ import org.json.JSONObject
  */
 data class Release(val version: String, val url: String, val sum: String? = null, val helper: String? = null, val helperSum: String? = null)
 
-/** Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. */
+/**
+ * Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. Josh's Glasses
+ * asks every hour and tells him with a notice that pops up: nothing installs his updates for him.
+ */
 @Singleton
 class Updates @Inject constructor(@ApplicationContext private val context: Context, private val installer: SelfInstall) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -49,10 +52,12 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
 
     fun start() {
         if (loop != null || !BuildConfig.TAGGED) return
+        val every = if (JOSH) JOSH_EVERY_MS else EVERY_MS
+        val tick = if (JOSH) JOSH_TICK_MS else TICK_MS
         loop = scope.launch {
             while (true) {
-                if (_enabled.value && System.currentTimeMillis() - prefs.getLong(KEY_CHECKED, 0) > EVERY_MS) check()
-                delay(TICK_MS)
+                if (_enabled.value && System.currentTimeMillis() - prefs.getLong(KEY_CHECKED, 0) > every) check()
+                delay(tick)
             }
         }
     }
@@ -80,8 +85,9 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
             .putString(KEY_VERSION, latest.version).putString(KEY_URL, latest.url).putString(KEY_SUM, latest.sum).apply()
         val newer = latest.takeIf { newerThan(it.version, BuildConfig.VERSION_NAME) }
         _newer.value = newer
-        // A phone that installs its own updates gets no notice: the bridge installs it while the glasses are off.
-        if (newer != null && !installer.allowed() && prefs.getString(KEY_TOLD, null) != newer.version) {
+        // A phone that installs its own updates gets no notice: the bridge installs it while the glasses are off. Josh's
+        // Glasses has no bridge of its own, so he always hears.
+        if (newer != null && (JOSH || !installer.allowed()) && prefs.getString(KEY_TOLD, null) != newer.version) {
             notifyRelease(newer)
             prefs.edit().putString(KEY_TOLD, newer.version).apply()
         }
@@ -138,11 +144,15 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
 
     private fun notifyRelease(release: Release) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.update_channel), NotificationManager.IMPORTANCE_LOW))
+        // Her phone's notice waits quietly in the shade; his pops up. A channel keeps the importance it was made with.
+        val channel = if (JOSH) JOSH_CHANNEL else CHANNEL
+        if (JOSH) manager.deleteNotificationChannel(CHANNEL)
+        val importance = if (JOSH) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW
+        manager.createNotificationChannel(NotificationChannel(channel, context.getString(R.string.update_channel), importance))
         val open = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_UPDATE)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val download = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(context, CHANNEL)
+        val notification = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_visor)
             .setContentTitle(context.getString(R.string.update_ready, release.version))
             .setContentText(context.getString(R.string.update_ready_text))
@@ -158,9 +168,12 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         // Josh's Glasses' releases, among the rest.
         const val RELEASES = "https://api.github.com/repos/Hectrvictorious/moms-glasses/releases?per_page=30"
         const val CHANNEL = "updates"
+        const val JOSH_CHANNEL = "updates_popup"
         const val NOTIFICATION_ID = 8
         const val EVERY_MS = 12 * 60 * 60 * 1000L
         const val TICK_MS = 60 * 60 * 1000L
+        const val JOSH_EVERY_MS = 60 * 60 * 1000L
+        const val JOSH_TICK_MS = 10 * 60 * 1000L
         const val KEY_ENABLED = "enabled"
         const val KEY_CHECKED = "checked"
         const val KEY_VERSION = "version"
