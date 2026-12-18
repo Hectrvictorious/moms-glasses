@@ -19,15 +19,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What the card says, by the assistant's phase; null when it should be gone. */
+// LISTENING is the assistant waiting for its wake word, all day long: no card for it.
 internal fun cardWords(phase: AssistantPhase): String? = when (phase) {
-    AssistantPhase.LISTENING -> "Listening"
     AssistantPhase.THINKING -> "Thinking"
     AssistantPhase.SPEAKING -> "Answering"
     else -> null
 }
 
 /**
- * Claude's card on the Display: one notification from "Claude" with our spark when Claude starts listening, gone a
+ * Claude's card on the Display: one notification from "Claude" with our spark when Claude starts on a question, gone a
  * few seconds after the answer. Only glasses with a display, and only while the card is on (it is unless Josh turns it
  * off on the home card).
  *
