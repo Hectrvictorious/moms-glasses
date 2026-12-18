@@ -241,7 +241,8 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     val ears by model.ears.collectAsStateWithLifecycle()
     val link by glasses.link.collectAsStateWithLifecycle()
     val display = (link as? Link.Open)?.display == true
-    var onDisplay by remember(opened.id) { mutableStateOf(false) }
+    // On the glasses now, from here or from Claude, until it's closed there or here.
+    val onDisplay by glasses.sermonShowing.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val on = ears is Ears.Listening || (ears as? Ears.Trouble)?.stopped == false
     val context = LocalContext.current
@@ -280,10 +281,8 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
                     scope.launch {
                         if (onDisplay) {
                             glasses.closeSermon()
-                            onDisplay = false
                         } else {
-                            val why = glasses.showSermon(opened.id)
-                            if (why == null) onDisplay = true else model.notice = why
+                            glasses.showSermon(opened.id)?.let { model.notice = it }
                         }
                     }
                 }) { Text(if (onDisplay) "Off glasses" else "On glasses") }

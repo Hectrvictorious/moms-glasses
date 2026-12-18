@@ -89,7 +89,7 @@ class GlassesTools(
         ToolSpec {
             name = SERMON_SHOW
             description = "Puts one of Josh's sermon manuscripts from Rehearse on the Display's teleprompter, where it " +
-                "scrolls as he reads aloud. For rehearsing, not the pulpit. Without a title it shows the one he opened last."
+                "keeps his place as he reads aloud. Without a title it shows the one he opened last."
             schema = schema("title" to prop("string", "Words from the sermon's title. Leave out for the last one opened."))
         },
         ToolSpec {
@@ -187,7 +187,7 @@ class GlassesTools(
         }
         val text = shelf.text(sermon.id) ?: return ToolReply("That manuscript is gone from the phone.", error = true)
         screen.show(sermon.title, text)
-        return ToolReply("On the Display's teleprompter now: \"${sermon.title}\", ${sermon.words} words. It scrolls as Josh reads aloud.")
+        return ToolReply("On the Display's teleprompter now: \"${sermon.title}\", ${sermon.words} words. It keeps his place as he reads aloud.")
     }
 
     private suspend fun sermonClose(): ToolReply {

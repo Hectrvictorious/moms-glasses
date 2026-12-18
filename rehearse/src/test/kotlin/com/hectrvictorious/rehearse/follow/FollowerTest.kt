@@ -141,6 +141,44 @@ class FollowerTest {
     }
 
     @Test
+    fun aRefrainNeverPullsItAhead() {
+        // Psalm 136 (KJV): every verse ends on the same words, so the words just said are also said further on.
+        val psalm = Manuscript.parse(PSALM)
+        val f = Follower(psalm)
+        var said = 0
+        for (verse in PSALM.split("\n")) {
+            val words = verse.split(Regex("\\s+")).filter { it.isNotBlank() }
+            for (k in 1..words.size) {
+                said += Words.normalAll(words[k - 1]).size
+                f.hear(words.take(k).joinToString(" "), final = k == words.size)
+                assertTrue("at word $said, never ahead of him: ${f.position}", f.position <= said + 1)
+            }
+            assertEquals("at the end of the verse", said, f.position)
+        }
+    }
+
+    @Test
+    fun aLineQuotedFromElsewhereMovesNothing() {
+        val f = Follower(sermon)
+        for (i in 0..3) f.read(paragraph(i))
+        val there = f.position
+        // Paragraph 1's lines, said again in an aside at the end of paragraph 3, and the aside goes on.
+        f.read("as I said before, He leads me beside still waters. He restores my soul. And you know what that means for us today")
+        assertTrue("stayed at $there: ${f.position}", f.position - there in 0..2)
+        f.read(paragraph(4))
+        assertEquals(sermon.paragraphs[4].endWord, f.position)
+    }
+
+    @Test
+    fun followsALongSkipOnceHeReadsOnThere() {
+        val f = Follower(sermon)
+        f.read(paragraph(0))
+        // Paragraphs 1 to 3 skipped: far past the words it looks through near the place.
+        f.read("Some of you are walking through a valley this week. A diagnosis, a loss, a quiet worry that will not leave.")
+        assertEquals(wordAt("The psalm does not promise"), f.position)
+    }
+
+    @Test
     fun aTapMovesThePlace() {
         val f = Follower(sermon)
         f.jumpTo(sermon.paragraphs[4].firstWord)
@@ -213,6 +251,14 @@ class FollowerTest {
     }
 
     private companion object {
+        const val PSALM = """O give thanks unto the LORD; for he is good: for his mercy endureth for ever.
+O give thanks unto the God of gods: for his mercy endureth for ever.
+O give thanks to the Lord of lords: for his mercy endureth for ever.
+To him who alone doeth great wonders: for his mercy endureth for ever.
+To him that by wisdom made the heavens: for his mercy endureth for ever.
+To him that stretched out the earth above the waters: for his mercy endureth for ever.
+To him that made great lights: for his mercy endureth for ever."""
+
         // A few lines of Psalm 23 in a common modern wording; the rest is written for this test.
         const val SERMON = """Good morning, church. Turn with me to Psalm 23, a song many of us learned as children and still say at the bedside of people we love.
 

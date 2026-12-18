@@ -130,7 +130,11 @@ class Glasses(context: Context) {
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
     @Volatile var phoneClaude: (() -> String)? = null
 
-    private val teleprompter = VisorPrompter({ visor }, ::say)
+    // Our own window on the Display, following his voice; Meta's teleprompter where the Display can't draw it.
+    private val teleprompter = OwnPrompter({ visor }, scope, ::say)
+
+    /** Whether a sermon is on the Display now, as far as the phone knows. */
+    val sermonShowing: StateFlow<Boolean> get() = teleprompter.showing
 
     private val served = GlassesLink(_book, tools, ::tick, ::say, debuggable)
 

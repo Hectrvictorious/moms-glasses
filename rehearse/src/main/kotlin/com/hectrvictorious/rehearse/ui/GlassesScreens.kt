@@ -366,12 +366,13 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
                     Text("Visor needs your yes", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Let Josh's Glasses use the Display, for the Today card and the teleprompter, and Claude's tools. " +
+                            "It also asks to hear you and your swipes, so the teleprompter follows your voice. " +
                             "Visor asks on its own screen.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Button(onClick = {
                         try {
-                            ask.launch(setOf(Scope.DISPLAY, Scope.ASSISTANT))
+                            ask.launch(setOf(Scope.DISPLAY, Scope.ASSISTANT, Scope.MICROPHONE, Scope.INPUTS))
                         } catch (x: ActivityNotFoundException) {
                             notice("Visor didn't open its screen. Update Visor and try again.")
                         }

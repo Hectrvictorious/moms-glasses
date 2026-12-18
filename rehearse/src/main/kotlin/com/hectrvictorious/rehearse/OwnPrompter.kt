@@ -1,0 +1,311 @@
+package com.hectrvictorious.rehearse
+
+import com.hectrvictorious.rehearse.follow.Follower
+import com.hectrvictorious.rehearse.follow.Manuscript
+import com.hectrvictorious.rehearse.follow.PrompterLines
+import com.hectrvictorious.rehearse.glasses.Teleprompter
+import com.macedonga.visor.kit.Visor
+import com.macedonga.visor.kit.protocol.InputAction
+import com.macedonga.visor.kit.protocol.InputSource
+import com.macedonga.visor.kit.protocol.InputsRequest
+import com.macedonga.visor.kit.protocol.Layout
+import com.macedonga.visor.kit.protocol.LayoutColor
+import com.macedonga.visor.kit.protocol.LayoutStyle
+import com.macedonga.visor.kit.protocol.Methods
+import com.macedonga.visor.kit.protocol.Scope
+import com.macedonga.visor.kit.protocol.Topics
+import com.macedonga.visor.kit.protocol.TranscriptRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The sermon on the Display in a window of our own, kept at his place by our own [Follower] instead of the glasses' own
+ * voice-following, which jumped to words repeated elsewhere in the sermon. The Display hears him (its own recognition,
+ * its own microphones) and the Follower looks near his place, so a phrase said twice can't pull the page away. The
+ * window shows short lines: the one he is on in amber, the one before dimmed, and five more after it, so he reads on
+ * while the glasses catch up. It moves a line at a time; a swipe on the touchpad or the band moves it a line too.
+ * Shown again within the hour, the same sermon goes on from where it was, unless it was closed on purpose. Where the
+ * Display can't draw the window or hear for us, [fallback] (Meta's own teleprompter) takes the sermon.
+ */
+class OwnPrompter(
+    private val visor: () -> Visor?,
+    private val scope: CoroutineScope,
+    private val say: (String) -> Unit,
+    private val fallback: Teleprompter = VisorPrompter(visor, say),
+    private val clock: () -> Long = System::currentTimeMillis,
+) : Teleprompter {
+    private val turns = Mutex()
+    private var reading: Job? = null
+    private var ours: Visor? = null
+    private var onFallback = false
+
+    /** Where the last reading got to, to go on from there when the same sermon is shown again soon. */
+    private class Place(val text: String, val word: Int, val at: Long)
+
+    @Volatile private var place: Place? = null
+
+    private val _word = MutableStateFlow<Int?>(null)
+
+    /** The word he has reached while our window is on the Display; null while it isn't. */
+    val word: StateFlow<Int?> = _word.asStateFlow()
+
+    private val _showing = MutableStateFlow(false)
+
+    /** Whether the sermon is on the Display, in our window or Meta's teleprompter, as far as the phone knows. */
+    val showing: StateFlow<Boolean> = _showing.asStateFlow()
+
+    override suspend fun show(title: String, text: String) = turns.withLock {
+        val v = visor() ?: throw IllegalStateException("Visor isn't connected")
+        stop()
+        val manuscript = Manuscript.parse(text)
+        val lines = PrompterLines.of(manuscript)
+        if (lines.size == 0) throw IllegalStateException("There are no words in it.")
+        refusal(v)?.let { why -> return@withLock onMeta(title, text, why) }
+        val from = resumeAt(text, manuscript.words.size)
+        val reader = Reader(v, text, manuscript, lines, from)
+        try {
+            reader.draw()
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            return@withLock onMeta(title, text, "the Display didn't draw our window (${x.message})")
+        }
+        ours = v
+        _word.value = from
+        _showing.value = true
+        reading = scope.launch { reader.run() }
+        say("prompter shows $title in our window, from word $from of ${manuscript.words.size}")
+    }
+
+    override suspend fun close() = turns.withLock {
+        stop()
+        // Closed on purpose: the next time is from the top.
+        place = null
+        say("prompter closed")
+    }
+
+    private suspend fun onMeta(title: String, text: String, why: String) {
+        say("prompter: Meta's own, as $why")
+        fallback.show(title, text)
+        onFallback = true
+        _showing.value = true
+    }
+
+    private suspend fun stop() {
+        reading?.cancelAndJoin()
+        reading = null
+        ours?.let { v -> runCatching { v.display.layout.close() } }
+        ours = null
+        if (onFallback) runCatching { fallback.close() }
+        onFallback = false
+        _word.value = null
+        _showing.value = false
+    }
+
+    /** Why our window can't follow him on [v], or null when it can. */
+    private suspend fun refusal(v: Visor): String? {
+        // Asking for the scopes opens the connection, which also says what this Visor can do.
+        val scopes = try {
+            v.scopes()
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            return "Visor didn't say what it allows (${x.message})"
+        }
+        return when {
+            !v.supports(Methods.DISPLAY_LAYOUT_SHOW) -> "this Visor draws no windows for apps"
+            !v.supports(Topics.VOICE_TRANSCRIPTS) -> "this Visor hears nothing for apps"
+            Scope.MICROPHONE !in scopes -> "hearing him isn't allowed"
+            else -> null
+        }
+    }
+
+    /** The word to start [text] from: where it got to, if that was within the hour and not at its end. */
+    private fun resumeAt(text: String, words: Int): Int {
+        val last = place ?: return 0
+        if (last.text != text || clock() - last.at > RESUME_MS || last.word >= words - END_WORDS) return 0
+        return last.word.coerceIn(0, words)
+    }
+
+    /** What the window shows: the line he is on, and whether the Display has stopped hearing him. */
+    private data class View(val line: Int, val deaf: Boolean)
+
+    private inner class Reader(
+        private val v: Visor,
+        private val text: String,
+        manuscript: Manuscript,
+        private val lines: PrompterLines,
+        from: Int,
+    ) {
+        private val follower = Follower(manuscript).apply { jumpTo(from) }
+        private val view = MutableStateFlow(View(lines.lineOf(from), deaf = false))
+        @Volatile private var drawn: View? = null
+        @Volatile private var gone = false
+        @Volatile private var at = from
+
+        suspend fun draw() = draw(view.value)
+
+        private suspend fun draw(it: View) {
+            v.display.layout.show(window(it))
+            drawn = it
+        }
+
+        suspend fun run() {
+            try {
+                coroutineScope {
+                    // A StateFlow hands over only the newest view: a draw never waits behind an older one.
+                    launch {
+                        view.collect { now ->
+                            if (now == drawn) return@collect
+                            try {
+                                draw(now)
+                            } catch (x: CancellationException) {
+                                throw x
+                            } catch (x: Exception) {
+                                say("prompter: line ${now.line} not drawn (${x.message})")
+                            }
+                        }
+                    }
+                    launch { hear() }
+                    launch { swipes() }
+                    // Back on the glasses, or another app's window over ours: this reading is over. The first state
+                    // is the one now, so a back before this point still counts.
+                    val end = v.display.layout.state.first { !it.showing }
+                    gone = true
+                    say("prompter: off the Display (${end.reason})")
+                    coroutineContext.cancelChildren()
+                }
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: Exception) {
+                say("prompter: stopped (${x.message})")
+            } finally {
+                gone = true
+                place = Place(text, at, clock())
+                _word.value = null
+                _showing.value = false
+            }
+        }
+
+        private suspend fun hear() {
+            var failures = 0
+            while (!gone) {
+                try {
+                    v.voice.transcripts(TranscriptRequest { partials = true }).collect { heard ->
+                        failures = 0
+                        if (view.value.deaf) view.update { it.copy(deaf = false) }
+                        heard(heard.text, final = !heard.partial)
+                    }
+                    if (gone) return
+                    say("prompter: the Display stopped hearing; listening again")
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: Exception) {
+                    if (gone) return
+                    failures++
+                    say("prompter: hearing failed (${x.message})")
+                    if (failures >= MAX_FAILURES) view.update { it.copy(deaf = true) }
+                }
+                delay(RETRY_MS * failures.coerceIn(1, MAX_FAILURES))
+            }
+        }
+
+        private fun heard(text: String, final: Boolean) {
+            val now = synchronized(follower) { follower.hear(text, final) }
+            // A little ahead of the words heard: the recognizer runs behind his voice, and his eyes run ahead of it.
+            moved(now, lines.lineOf(now + LEAD_WORDS))
+        }
+
+        private fun moved(word: Int, line: Int) {
+            at = word
+            _word.value = word
+            view.update { it.copy(line = line) }
+        }
+
+        private suspend fun swipes() {
+            try {
+                v.glasses.inputs(InputsRequest { sources = listOf(InputSource.TOUCHPAD, InputSource.BAND) }).collect { input ->
+                    when (input.action) {
+                        in FORWARD -> nudge(1)
+                        in BACKWARD -> nudge(-1)
+                        else -> Unit
+                    }
+                }
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: Exception) {
+                say("prompter: no swipes (${x.message})")
+            }
+        }
+
+        private fun nudge(by: Int) {
+            val line = (view.value.line + by).coerceIn(0, lines.size - 1)
+            val first = lines[line].firstWord
+            synchronized(follower) { follower.jumpTo(first) }
+            moved(first, line)
+        }
+
+        private fun window(it: View): Layout = Layout {
+            padding = PADDING
+            gap = GAP
+            val now = it.line
+            val start = (now - LINES_BEFORE).coerceAtLeast(0)
+            val end = (now + LINES_AFTER).coerceAtMost(lines.size - 1)
+            for (i in start..end) {
+                val line = lines[i]
+                val tint = when {
+                    i < now -> SAID
+                    i == now -> NOW
+                    else -> LayoutColor.PRIMARY
+                }
+                // A new paragraph keeps a little space above it.
+                column {
+                    if (line.paragraphStart && i > start) paddingTop = PARAGRAPH_GAP
+                    text(line.text) {
+                        style = LayoutStyle.BODY
+                        color = tint
+                    }
+                }
+            }
+            if (it.deaf) text("Not hearing you. Swipe to move.") { style = LayoutStyle.META }
+        }
+    }
+
+    private companion object {
+        const val LINES_BEFORE = 1
+        const val LINES_AFTER = 5
+        const val PADDING = 28
+        const val GAP = 4
+        const val PARAGRAPH_GAP = 14
+
+        /** How far past the last word heard the window counts him. */
+        const val LEAD_WORDS = 2
+        const val MAX_FAILURES = 5
+        const val RETRY_MS = 1_000L
+        const val RESUME_MS = 60 * 60_000L
+
+        /** Read to within this many words of the end: the next time is from the top. */
+        const val END_WORDS = 10
+
+        // On the Display a swipe comes as navigation while a window shows; elsewhere as a swipe.
+        val FORWARD = setOf(InputAction.NAV_DOWN, InputAction.NAV_RIGHT, InputAction.SWIPE_FORWARD)
+        val BACKWARD = setOf(InputAction.NAV_UP, InputAction.NAV_LEFT, InputAction.SWIPE_BACKWARD)
+
+        // His own amber for the line he's on; the one just said, grey.
+        val NOW = LayoutColor("#F2A541")
+        val SAID = LayoutColor("#7A808A")
+    }
+}

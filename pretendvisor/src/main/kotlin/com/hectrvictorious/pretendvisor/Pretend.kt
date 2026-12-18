@@ -13,9 +13,13 @@ import android.os.IBinder
 import android.util.Base64
 import android.util.Log
 import com.macedonga.visor.kit.protocol.BriefingCard
+import com.macedonga.visor.kit.protocol.InputAction
+import com.macedonga.visor.kit.protocol.InputSource
 import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.KitJson
 import com.macedonga.visor.kit.protocol.KitProtocol
+import com.macedonga.visor.kit.protocol.LayoutNode
+import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.protocol.Scope
 import com.macedonga.visor.kit.server.KitServer
 import com.macedonga.visor.kit.testing.FakeVisor
@@ -58,10 +62,17 @@ class Pretend : Application() {
                     "prompter" to (fake.display.prompter.value?.let(::JsonPrimitive) ?: JsonNull),
                     "followVoice" to JsonPrimitive(fake.display.prompterStyle?.followVoice),
                     "cards" to KitJson.encodeToJsonElement(ListSerializer(BriefingCard.serializer()), fake.display.cards.value),
+                    // The app's own window, as its texts and their colours, top to bottom; null while none shows.
+                    "layout" to (fake.display.layout.value?.let { shown -> JsonArray(texts(shown.root)) } ?: JsonNull),
+                    "listening" to JsonPrimitive(fake.voice.listening.value),
                 ),
             )
             File(files, "state.json.tmp").apply { writeText(state.toString()) }.renameTo(File(files, "state.json"))
         }
+
+        private fun texts(node: LayoutNode): List<JsonObject> =
+            (if (node.type == LayoutType.TEXT) listOf(JsonObject(mapOf("text" to JsonPrimitive(node.text), "color" to JsonPrimitive(node.color?.id)))) else emptyList()) +
+                node.children.flatMap(::texts)
     }
 }
 
@@ -99,6 +110,9 @@ class BriefingActivity : Activity() {
  *     am broadcast -n com.macedonga.visor/com.hectrvictorious.pretendvisor.Drive -a test.STATE
  *     ... -a test.CLICK --es card landing-today --es id d-1234
  *     ... -a test.CALL --es tool landing_today --es b64 <arguments as JSON>
+ *     ... -a test.SAY --es b64 <what the glasses hear> --ez partial true
+ *     ... -a test.INPUT --es source band --es action nav_down
+ *     ... -a test.BACK   (back on the glasses: the app's window goes)
  *
  * Each writes files/state.json when done, and a tool call files/answer.json.
  */
@@ -113,6 +127,18 @@ class Drive : BroadcastReceiver() {
                 val done = runCatching { fake.display.clickCard(card, id) }
                 Pretend.say("click $card $id: ${done.exceptionOrNull()?.message ?: "sent"}")
             }
+            "SAY" -> {
+                val text = intent.getStringExtra("b64")?.let { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }.orEmpty()
+                fake.voice.say(text, partial = intent.getBooleanExtra("partial", false), confidence = null)
+                Pretend.say("heard ${if (intent.getBooleanExtra("partial", false)) "partly" else "all of"} \"$text\"")
+            }
+            "INPUT" -> {
+                val source = intent.getStringExtra("source").orEmpty()
+                val action = intent.getStringExtra("action").orEmpty()
+                fake.glasses.input(InputSource(source), InputAction(action))
+                Pretend.say("input $source $action")
+            }
+            "BACK" -> Pretend.say("back: ${runCatching { fake.display.back() }.exceptionOrNull()?.message ?: "the window went"}")
             "CALL" -> {
                 val tool = intent.getStringExtra("tool").orEmpty()
                 val args = intent.getStringExtra("b64")?.let { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }

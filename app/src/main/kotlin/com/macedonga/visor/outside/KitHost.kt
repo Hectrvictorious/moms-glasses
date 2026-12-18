@@ -124,7 +124,8 @@ class KitHost @Inject constructor(
 }
 
 private val OWN_UID = Process.myUid()
-private val OWN_SCOPES = setOf(Scope.STATE, Scope.DISPLAY, Scope.ASSISTANT, Scope.VOICE, Scope.NOTIFY, Scope.INPUTS)
+// Microphone: Josh's teleprompter follows his voice through the Display's own recognition.
+private val OWN_SCOPES = setOf(Scope.STATE, Scope.DISPLAY, Scope.ASSISTANT, Scope.VOICE, Scope.NOTIFY, Scope.INPUTS, Scope.MICROPHONE)
 
 /** What apps bind with the VDK's BIND action. */
 @AndroidEntryPoint

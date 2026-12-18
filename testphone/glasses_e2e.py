@@ -5,7 +5,8 @@ Visor (pretendvisor/) answers it over binder with the glasses kit's own server a
 does. In place of The Landing's relay and editions branch, this computer serves the made-up day of landing_check.py,
 published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's name for this computer). The test
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
-Claude's tools as the model would, puts a sermon on the teleprompter, and lets the morning pass collect the taps.
+Claude's tools as the model would, puts a sermon on the Display and reads it aloud, and lets the morning pass collect the
+taps.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
 
@@ -105,6 +106,29 @@ def call(tool, **args):
             return a
         time.sleep(0.5)
     return {}
+
+
+def window(ok, seconds):
+    """The app's own window on the pretend Display (its texts and colours, top to bottom), once [ok] holds of it."""
+    end = time.time() + seconds
+    w = state().get("layout")
+    while time.time() < end and not ok(w):
+        time.sleep(0.5)
+        w = state().get("layout")
+    return w
+
+
+def amber(lines):
+    """The line he is on: the amber one."""
+    return next((l.get("text") for l in (lines or []) if l.get("color") == "#F2A541"), None)
+
+
+def hear(text):
+    """He reads [text] aloud: the Display's guess grows two words at a time, then the sentence is final."""
+    words = text.split()
+    for k in range(2, len(words), 2):
+        broadcast(DRIVE, "test.SAY", "--es", "b64", b64(" ".join(words[:k])), "--ez", "partial", "true")
+    broadcast(DRIVE, "test.SAY", "--es", "b64", b64(text), "--ez", "partial", "false")
 
 
 def card_text(card):
@@ -360,21 +384,43 @@ def main():
     a = call("landing_check_off", item="zebra")
     check("a line that isn't there is an error that lists the lines", a.get("error") is True and "The lines are:" in (a.get("text") or ""), (a.get("text") or ""))
 
-    # 7. A sermon on the teleprompter, from the reader and from Claude.
+    # 7. A sermon on the Display, in the app's own window, kept at his place by the app's own follower; and by Claude.
     broadcast(EARS, "test.OPEN", "--es", "b64", b64(SERMON))
     check("the manuscript opens in the reader", wait_log("Rehearse", r"opened The Neighbor on the Road", 15) is not None)
     shown = shows("On glasses", 15) and tap("text", "On glasses")
-    end = time.time() + 15
-    while time.time() < end and not (state().get("prompter") or "").startswith("The Neighbor on the Road"):
-        time.sleep(1)
-    s = state()
-    check("On glasses puts it on the teleprompter, following his voice", shown and (s.get("prompter") or "").startswith("The Neighbor on the Road") and s.get("followVoice") is True,
-          f"tapped={shown} prompter={str(s.get('prompter'))[:60]} {texts() if not shown else ''}")
+    lines = window(lambda w: amber(w) is not None, 15)
+    check("On glasses puts it on the Display in the app's own window, its first line in amber",
+          shown and amber(lines) == "The Neighbor on the Road" and len(lines) == 6 and state().get("prompter") is None,
+          f"tapped={shown} window={lines} {texts() if not shown else ''}")
     screenshot("glasses-reader.png")
-    a = call("sermon_close")
-    check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, (a.get("text") or ""))
+    end = time.time() + 15
+    while time.time() < end and not (state().get("listening") or 0) > 0:
+        time.sleep(0.5)
+    check("and the Display listens for him", (state().get("listening") or 0) > 0)
+    hear("The Neighbor on the Road. A made-up manuscript for the test phone.")
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 15)
+    check("his voice moves it on, a line at a time, the line said dimmed",
+          amber(lines) == "test phone. A lawyer asked who" and any(l.get("text") == "A made-up manuscript for the" and l.get("color") == "#7A808A" for l in lines),
+          str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: amber(w) == "his neighbor was,", 10)
+    check("a swipe on the band moves it a line", amber(lines) == "his neighbor was,", str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 10)
+    check("a swipe back on the touchpad moves it back", amber(lines) == "test phone. A lawyer asked who", str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the reader's button says so", gone and shows("On glasses", 10), f"gone={gone} {texts()}")
     a = call("sermon_show", title="neighbor")
-    check("Claude puts it on by its title", a.get("answered") and not a.get("error") and (state().get("prompter") or "").startswith("The Neighbor on the Road"), (a.get("text") or ""))
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 10)
+    check("Claude puts it back on by its title, where he was", a.get("answered") and not a.get("error") and amber(lines) == "test phone. A lawyer asked who",
+          f"{a.get('text')} {lines}")
+    a = call("sermon_close")
+    check("Claude takes it off", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    a = call("sermon_show", title="neighbor")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("and on again after that, from the top", a.get("answered") and not a.get("error") and amber(lines) == "The Neighbor on the Road",
+          f"{a.get('text')} {lines}")
     call("sermon_close")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
