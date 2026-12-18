@@ -35,6 +35,14 @@ class Library(context: Context) {
 
     fun text(id: String): String? = file(id)?.takeIf { it.exists() }?.readText()
 
+    /** [id]'s text replaced by a newer copy; his place stays unless the new text is shorter. */
+    fun replace(id: String, text: String) {
+        val f = file(id) ?: return
+        f.writeText(text)
+        val words = WORD.findAll(text).count()
+        if (place(id) >= words) places.edit().remove(id).apply()
+    }
+
     /** Opened just now: first on the shelf. */
     fun touch(id: String) {
         file(id)?.setLastModified(System.currentTimeMillis())

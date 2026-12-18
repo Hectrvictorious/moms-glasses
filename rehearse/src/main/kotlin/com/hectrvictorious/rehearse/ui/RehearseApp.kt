@@ -132,6 +132,11 @@ private fun Shelf(model: Rehearsal) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.takeFile(context.contentResolver, uri)
     }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.watchFolder(context.contentResolver, uri)
+    }
+    // Each time the shelf comes on view, what's new in his folder comes with it.
+    LaunchedEffect(Unit) { model.syncFolder(context.contentResolver) }
     var removing by remember { mutableStateOf<Shelved?>(null) }
 
     LazyColumn(
@@ -161,6 +166,23 @@ private fun Shelf(model: Rehearsal) {
                 }) { Text("Paste") }
                 OutlinedButton(onClick = { pick.launch(arrayOf("text/plain", "text/markdown", Import.DOCX, "text/*")) }) {
                     Text("Open a file")
+                }
+            }
+        }
+        item {
+            val watched = model.folderName
+            if (watched == null) {
+                OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Watch a sermons folder") }
+                Text(
+                    "Pick your OneDrive Sermons folder once: new and changed sermons there come here by themselves.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text("Watching: $watched", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { model.syncFolder(context.contentResolver, quiet = false) }) { Text("Check now") }
+                    TextButton(onClick = { model.stopFolder(context.contentResolver) }) { Text("Stop watching") }
                 }
             }
         }
