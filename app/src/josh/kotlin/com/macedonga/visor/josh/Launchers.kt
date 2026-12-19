@@ -26,10 +26,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /**
- * The Landing and the boat in the glasses' own app list. Each entry is a page of Josh's (glasses/ on his GitHub Pages
- * site, with each app's own icon) that asks this app through the Display's Bluetooth scans to open its window, as Claude's
- * landing_show and boat_show do. The entries go on the glasses once for each pair, once the pages are online; the pages'
- * origin gets to scan, which is their only way to the phone. Entries he removes stay removed.
+ * The Landing and the boat in the glasses' own app list. Each entry is a page of Josh's (its own folder under glasses/ on
+ * his GitHub Pages site, with the icon file the Display reads beside it) that asks this app through the Display's
+ * Bluetooth scans to open its window, as Claude's landing_show and boat_show do. The entries go on the glasses once for
+ * each pair, once the pages are online; the pages' origin gets to scan, which is their only way to the phone. Entries he
+ * removes stay removed.
  */
 class Launchers(
     private val context: Context,
@@ -40,11 +41,14 @@ class Launchers(
     private val kit: KitWebApps,
     private val log: EventLog,
 ) {
-    private class Entry(val window: String, val name: String, val url: String, val icon: String, val tool: String, val opened: String)
+    /** [url] is the page in its own folder; [older] the page 0.2.7 placed, used until the folder is online. */
+    private class Entry(
+        val window: String, val name: String, val url: String, val older: String, val icon: String, val tool: String, val opened: String,
+    )
 
     private val entries = listOf(
-        Entry("landing", "Landing", "$SITE/glasses/landing.html", "$ORIGIN/the-landing/icon-192.png", GlassesTools.LANDING_SHOW, "Your Landing list is open."),
-        Entry("boat", "Boat", "$SITE/glasses/boat.html", "$ORIGIN/swans-island-boat/icon-192.png", GlassesTools.BOAT_SHOW, "The boat is open."),
+        Entry("landing", "Landing", "$SITE/glasses/landing/", "$SITE/glasses/landing.html", "$SITE/glasses/landing/icon.png", GlassesTools.LANDING_SHOW, "Your Landing list is open."),
+        Entry("boat", "Boat", "$SITE/glasses/boat/", "$SITE/glasses/boat.html", "$SITE/glasses/boat/icon.png", GlassesTools.BOAT_SHOW, "The boat is open."),
     )
 
     // When each window last went off the Display, as far as the phone knows.
@@ -79,28 +83,46 @@ class Launchers(
         return !reply.error to if (reply.error) reply.text else entry.opened
     }
 
-    /** The entries go on the glasses, and the pages' origin may scan: once a pair, once the pages answer. */
+    /**
+     * Each entry goes on the glasses once a pair, at its folder's page once that answers (until then at the older page),
+     * and the pages' origin may scan. Entries 0.2.7 wrote with icons the Display could not read are mended first.
+     */
     private suspend fun place() {
         val prefs = pairPrefs(context, PREFS, connection.pair.value)
-        if (prefs.getBoolean(PLACED, false)) return
-        if (!entries.all { online(it.url) }) return log.add("Launchers: the app list pages aren't online yet")
-        // The glasses' settings come in after the link; adding needs them.
-        var added = false
-        for (attempt in 1..ATTEMPTS) {
-            val results = entries.map { webApps.add(it.name, it.url, icon = it.icon) }
-            if (results.all { it == AddResult.ADDED || it == AddResult.EXISTS }) {
-                added = true
-                break
-            }
-            if (results.any { it == AddResult.FULL || it == AddResult.NOT_HTTPS }) return log.add("Launchers: the glasses' app list took no more ($results)")
+        // The glasses' settings come in after the link; changing the list needs them.
+        var waited = 0L
+        while (!webApps.ready()) {
+            if (waited >= READY_MS) return log.add("Launchers: the glasses' settings weren't ready; next time they connect")
             delay(RETRY_MS)
+            waited += RETRY_MS
         }
-        if (!added) return log.add("Launchers: the glasses' settings weren't ready; next time they connect")
+        webApps.mendIcons()
+        for (e in entries) {
+            val want = listOf(e.url, e.older).firstOrNull { online(it) }
+            if (want == null) {
+                log.add("Launchers: ${e.name}'s page isn't online yet")
+                continue
+            }
+            // 0.2.7 placed both at the older pages, and kept one flag for both once Bluetooth was allowed too.
+            val had = prefs.getString(PLACED_URL + e.window, null)
+                ?: e.older.takeIf { prefs.getBoolean(PLACED_027, false) || webApps.apps.value.any { it.url == e.older } }
+            if (had == want) continue
+            val done = when {
+                had == null -> when (val r = webApps.add(e.name, want, icon = e.icon)) {
+                    AddResult.ADDED, AddResult.EXISTS -> true
+                    AddResult.FULL, AddResult.NOT_HTTPS -> return log.add("Launchers: the glasses' app list took no more ($r)")
+                    else -> false
+                }
+                // Gone from the list: he removed it, and it stays removed.
+                webApps.apps.value.none { it.url == had } -> true
+                else -> webApps.move(had, want, e.name, e.icon)
+            }
+            if (!done) return log.add("Launchers: ${e.name} didn't go on the glasses; next time they connect")
+            prefs.edit().putString(PLACED_URL + e.window, want).apply()
+            log.add("Launchers: ${e.name} is in the glasses' app list, at ${want.removePrefix(SITE)}")
+        }
         // Reading the glasses' configuration can take a minute the first time.
-        val why = bluetooth.allow(entries.first().url, true)
-        if (why != null) return log.add("Launchers: the pages can't reach the phone yet: $why")
-        prefs.edit().putBoolean(PLACED, true).apply()
-        log.add("Launchers: Landing and Boat are in the glasses' app list")
+        bluetooth.allow(SITE, true)?.let { log.add("Launchers: the pages can't reach the phone yet: $it") }
     }
 
     private suspend fun online(url: String): Boolean = withContext(Dispatchers.IO) {
@@ -122,9 +144,10 @@ class Launchers(
         const val SITE = "$ORIGIN/moms-glasses"
         const val CLOSED = "closed"
         private const val PREFS = "launchers"
-        private const val PLACED = "placed"
+        private const val PLACED_URL = "url_"
+        private const val PLACED_027 = "placed"
         private const val AGAIN_MS = 6_000L
-        private const val ATTEMPTS = 12
+        private const val READY_MS = 120_000L
         private const val RETRY_MS = 10_000L
     }
 }
