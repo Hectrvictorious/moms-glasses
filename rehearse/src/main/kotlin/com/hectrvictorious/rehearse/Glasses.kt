@@ -3,6 +3,10 @@ package com.hectrvictorious.rehearse
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
+import com.hectrvictorious.rehearse.boat.BoatBook
+import com.hectrvictorious.rehearse.boat.BoatEnds
+import com.hectrvictorious.rehearse.boat.FamilyKey
+import com.hectrvictorious.rehearse.glasses.BoatScreen
 import com.hectrvictorious.rehearse.glasses.GlassesTools
 import com.hectrvictorious.rehearse.glasses.LandingScreen
 import com.hectrvictorious.rehearse.glasses.ListDay
@@ -142,10 +146,23 @@ class Glasses(context: Context) {
     /** Whether the list is on the Display now, as far as the phone knows. */
     val landingShowing: StateFlow<Boolean> get() = landingWindow.showing
 
-    // One window of ours on the Display at a time: the sermon and the list each make way for the other.
+    // The boat app: its site's weather and notices for anyone, the family's news with its family link.
+    private val boatKeys = KeyKeeper(File(app.filesDir, "boat/key.sealed"), alias = "swans-island-boat")
+
+    /** The Swan's Island boat as this phone holds it. */
+    val boat = BoatBook(FileShelf(File(app.filesDir, "boat/book")), HttpNet("JoshsGlasses"), ::boatEnds)
+
+    // The boat in its own window on the Display, the next boat each way.
+    private val boatWindow = BoatOnDisplay({ visor }, boat.day, { force -> boat.refresh(force) }, scope, ::say)
+
+    /** Whether the boat is on the Display now, as far as the phone knows. */
+    val boatShowing: StateFlow<Boolean> get() = boatWindow.showing
+
+    // One window of ours on the Display at a time: the sermon, the list and the boat each make way for the others.
     private val sermonScreen = object : Teleprompter {
         override suspend fun show(title: String, text: String) {
             landingWindow.close()
+            boatWindow.close()
             teleprompter.show(title, text)
         }
 
@@ -154,10 +171,22 @@ class Glasses(context: Context) {
     private val listScreen = object : LandingScreen {
         override suspend fun show() {
             teleprompter.leave()
+            boatWindow.close()
             landingWindow.show()
         }
 
         override suspend fun close() = landingWindow.close()
+    }
+    private val boatScreen = object : BoatScreen {
+        override suspend fun show() {
+            // What the phone has shows at once; news on its way follows by itself.
+            scope.launch { runCatching { boat.refresh() } }
+            teleprompter.leave()
+            landingWindow.close()
+            boatWindow.show()
+        }
+
+        override suspend fun close() = boatWindow.close()
     }
 
     private val display: Boolean get() = (_link.value as? Link.Open)?.display == true
@@ -173,6 +202,8 @@ class Glasses(context: Context) {
         scope = scope,
         phone = { phoneClaude },
         window = { if (display) listScreen else null },
+        boat = { boat },
+        boatWindow = { if (display) boatScreen else null },
     )
 
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
@@ -182,6 +213,7 @@ class Glasses(context: Context) {
 
     init {
         keys.read()?.let(LandingKey::from)?.let(::open)
+        boatKeys.read()?.let(FamilyKey::from)?.let(boat::use)
     }
 
     // --- The Landing ---------------------------------------------------------------------------------------------------
@@ -240,6 +272,47 @@ class Glasses(context: Context) {
         if (!debuggable) return
         prefs.edit().putString("test.edition", edition).putString("test.relay", relay).putString("test.archive", archive).apply()
         _book.value?.key?.let(::open)
+    }
+
+    // --- The boat app ----------------------------------------------------------------------------------------------------
+
+    /** Links the boat app from its family link (Info, Shared between Josh & Sarah). False when [text] holds none. */
+    fun linkBoat(text: String): Boolean {
+        val key = FamilyKey.from(text) ?: return false
+        boatKeys.write(key.raw)
+        boat.use(key)
+        scope.launch { runCatching { boat.refresh(force = true) } }
+        say("linked the boat app (${key.fp})")
+        return true
+    }
+
+    fun unlinkBoat() {
+        boatKeys.delete()
+        boat.use(null)
+        say("unlinked the boat app")
+    }
+
+    /** Puts the boat on the Display in its own window; the reason when it can't. */
+    suspend fun showBoat(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        return runCatching { boatScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closeBoat() {
+        runCatching { boatWindow.close() }
+    }
+
+    /** Where the boat app lives. A debug build on the test phone may point it at a pretend site instead. */
+    private fun boatEnds(): BoatEnds {
+        if (!debuggable) return BoatEnds.LIVE
+        val site = prefs.getString("test.boat.site", null) ?: return BoatEnds.LIVE
+        return BoatEnds(site, prefs.getString("test.boat.relay", "")!!)
+    }
+
+    /** Debug builds only: the boat app's site and relay on the test phone. */
+    fun testBoatEnds(site: String, relay: String) {
+        if (!debuggable) return
+        prefs.edit().putString("test.boat.site", site).putString("test.boat.relay", relay).apply()
     }
 
     // --- Visor ---------------------------------------------------------------------------------------------------------

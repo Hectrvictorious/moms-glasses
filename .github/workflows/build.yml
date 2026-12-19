@@ -50,3 +50,26 @@ jobs:
           name: joshs-glasses-debug-${{ github.sha }}
           path: app/build/outputs/apk/josh/debug/app-josh-debug.apk
           retention-days: 14
+
+  # The ferry's timetable and the ride rating live in Josh's boat app (Hectrvictorious/swans-island-boat, site/index.html);
+  # his glasses have their own copy (rehearse boat/). Its engine, run as the boat app has it today, must still give what
+  # the glasses' tests check against, so a timetable changed there shows here.
+  boat-timetable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Hectrvictorious/swans-island-boat
+          path: swans-island-boat
+          persist-credentials: false
+
+      - name: The boat app's timetable and ride rating, as the glasses have them
+        run: |
+          node testphone/boat_golden.js swans-island-boat/site/index.html > "$RUNNER_TEMP/golden.json"
+          if ! cmp -s "$RUNNER_TEMP/golden.json" rehearse/src/test/resources/boat/golden.json; then
+            echo "::error::The boat app's timetable or ride rating changed. Bring rehearse's boat/ up to date with it, then run: node testphone/boat_golden.js swans-island-boat/site/index.html > rehearse/src/test/resources/boat/golden.json"
+            exit 1
+          fi

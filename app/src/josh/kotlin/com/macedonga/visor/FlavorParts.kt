@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -136,9 +137,10 @@ fun FlavorHomeCard(modifier: Modifier) {
                 color = Visor.colors.textSecondary,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionPill("Today", { openParts(context, 0) })
             ActionPill("Sermons", { openParts(context, 1) })
+            ActionPill("Boat", { openParts(context, 4) })
             ActionPill("Mom", { openParts(context, 3) })
         }
     }

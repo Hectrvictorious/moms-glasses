@@ -6,17 +6,19 @@ does. In place of The Landing's relay and editions branch, this computer serves 
 published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's name for this computer). The test
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
 Claude's tools as the model would, puts a sermon on the Display and reads it aloud, puts the day's list in its own window
-on the Display and checks a line off with the band, and lets the morning pass collect the taps.
+on the Display and checks a line off with the band, links a pretend boat app (boat_world.py) and puts the next boats on
+the Display, and lets the morning pass collect the taps.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
 
 Real glasses are still the test of what the Display itself draws and of Visor's own handling.
 """
-import base64, datetime, json, os, re, subprocess, sys, tempfile, time
+import base64, datetime, html, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from landing_check import ET, World, made_up_export, serve  # noqa: E402  the same pretend world as the desk check
+from boat_world import Family, site as boat_site  # noqa: E402  and a pretend boat app
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = "com.hectrvictorious.glasses"
@@ -242,7 +244,18 @@ def seek(text, swipes=8):
 
 def texts():
     """The words on screen, for a failure's report."""
-    return [t for t in re.findall(r' text="([^"]*)"', screen()) if t][:40]
+    return all_texts()[:40]
+
+
+def all_texts():
+    """Every text on screen, top to bottom."""
+    return [html.unescape(t) for t in re.findall(r' text="([^"]*)"', screen()) if t]
+
+
+def after(label):
+    """The text on screen right after [label]."""
+    t = all_texts()
+    return t[t.index(label) + 1] if label in t and t.index(label) + 1 < len(t) else None
 
 
 def screenshot(name):
@@ -352,9 +365,10 @@ def main():
     check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
-    # Eight inside the glasses app: the last opens the Claude app on the phone.
-    check("Claude has the eight tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
-                                                         "sermon_show", "sermon_close", "phone_claude"], str(s.get("tools")))
+    # Eleven inside the glasses app: the last opens the Claude app on the phone.
+    check("Claude has the eleven tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                          "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close",
+                                                          "phone_claude"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
     before = posts()
@@ -480,18 +494,98 @@ def main():
     a = call("landing_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
 
-    # 9. The Briefing as the Display simulator draws it, with the card as it stands.
+    # 9. The boat app: its timetable and weather, and with its family link the car reservations and his planned trip; in
+    #    its own window on the Display, a swipe for the later boats; and for Claude.
+    fam = Family()
+    now = datetime.datetime.now(ET)
+    ms = int(now.timestamp() * 1000)
+    boat_dir = str(sim / "boat")
+    saved = [fam.seal("b", {"boat": "philbrook", "src": "auto", "sure": True, "at": ms}, ms)]
+    boat_site(boat_dir, now, fam, saved)
+    broadcast(SETUP, "test.BOAT_ENDS", "--es", "site", phone + "sim/boat/", "--es", "relay", phone + "relay/sibphone")
+    adb("shell", "am", "start", "-W", "-n", APP)
+    time.sleep(1)
+    if shows("‹ Shelf", 3):
+        tap("text", "‹ Shelf")
+    tap("text", "Boat")
+    check("the Boat tab shows the next boat each way", shows("Swan's Island Boat", 20) and shows("From Swan's Island", 20) and seek("From Bass Harbor"), texts())
+    bh = after("From Bass Harbor") or ""
+    m = re.match(r"^(\d{1,2}):(\d\d) ([AP]M)( · in .+| tomorrow| [A-Z][a-z]+day)$", bh)
+    check("the next boat from Bass Harbor says when it goes", m is not None, bh)
+    when = after(bh) or ""
+    check("and the ride the site's forecast gives it", "NW 9 kt, gusts 14" in when, when)
+    check("and the notice on 511", seek("New England 511, Bass Harbor to Swans Island: The 3:00 PM is running 30 minutes late (made up)."), texts())
+    check("before the family link, the tab says how to link it", seek("Link your boat app") and seek("Paste the link"), texts())
+    # The day's car reservations on that boat and a trip he planned on it, sealed with the family key in the saved copy.
+    if m:
+        t = int(m.group(1)) % 12 * 60 + int(m.group(2)) + (720 if m.group(3) == "PM" else 0)
+        day = now.date() + datetime.timedelta(days=0 if " in " in m.group(4) else 1 if m.group(4) == " tomorrow" else 2)
+        saved += [
+            fam.seal("x", {"date": day.isoformat(), "src": "auto", "at": ms, "rows": [{"sec": "bh", "t": t, "to": "si", "truck": 25, "cars": 2}]}, ms),
+            fam.seal("t", {"tid": "phone1", "date": day.isoformat(), "from": "bh", "t": t, "who": "Josh", "car": True, "at": ms}, ms),
+        ]
+        boat_site(boat_dir, now, fam, saved)
+    at = mark("Glasses")
+    broadcast(SETUP, "test.BOAT_LINK", "--es", "b64", b64("Tap this to link your Swan’s Island Boat app with mine, so planned trips show up on both phones: " + fam.link))
+    check("the boat app links from the family link its Info tab sends", wait_log("Glasses", r"test: boat linked", 15, at) is not None)
+
+    def cars():
+        return next((x for x in all_texts() if x.startswith("2/4 cars") and x.endswith("Planned · Josh")), None)
+
+    end = time.time() + 30
+    while time.time() < end and not (seek("From Bass Harbor", 3) and cars()):
+        time.sleep(1)
+    check("with it, the car reservations and his trip on that boat", cars() is not None, texts())
+    check("and the boat on the run", seek("Swan's Island Boat") and any(x.endswith(" · the Philbrook") for x in all_texts()), texts())
+    screenshot("glasses-boat.png")
+    shown = seek("On glasses") and tap("text", "On glasses")
+
+    def boat_lines(w):
+        return [l.get("text") or "" for l in (w or [])]
+
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"] and any(x.startswith("2/4 cars") for x in boat_lines(w)), 15)
+    said = boat_lines(lines)
+    gone_at = bh.split(" · ")[0].split(" tomorrow")[0]
+    check("On glasses on the Boat tab puts the next boat each way on the Display, the times in amber, the cars on the boat",
+          shown and said[:1] == ["Swan's Island Boat"] and len([l for l in lines or [] if l.get("color") == "#F2A541"]) == 2 and
+          any(x.startswith(gone_at) for x in said) and any(x.startswith("2/4 cars") and x.endswith("Planned · Josh") for x in said),
+          f"tapped={shown} window={lines}")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: "Later boats · swipe back for the next" in boat_lines(w), 10)
+    check("a swipe on the band shows the boats after those", "Later boats · swipe back for the next" in boat_lines(lines) and
+          not any(x.startswith("2/4 cars") for x in boat_lines(lines)), str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: any(x.startswith("2/4 cars") for x in boat_lines(w)), 10)
+    check("a swipe back on the touchpad, the next ones again", any(x.startswith("2/4 cars") for x in boat_lines(lines)), str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the Boat tab's button says so", gone and seek("On glasses"), f"gone={gone} {texts()}")
+    a = call("boat_times")
+    t_ = a.get("text") or ""
+    check("Claude reads the next boats, the car reservations and his trip", a.get("answered") and not a.get("error") and
+          f"Next from Bass Harbor: the {gone_at}" in t_ and "2 of 4 car reservations taken" in t_ and "Planned · Josh." in t_ and
+          "The boat running: the Philbrook." in t_, t_[:600])
+    (OUT / "glasses-claude-reads-the-boat.txt").write_text(t_)
+    a = call("boat_show")
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
+    check("Claude opens the boat on the Display", a.get("answered") and not a.get("error") and boat_lines(lines)[:1] == ["Swan's Island Boat"],
+          f"{a.get('text')} {lines}")
+    check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
+    a = call("boat_close")
+    check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+
+    # 10. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)
     time.sleep(5)
     screenshot("glasses-briefing.png")
 
-    # 10. The morning pass takes every tap the phone sent, and refuses none.
+    # 11. The morning pass takes every tap the phone sent, and refuses none.
     res = agent("collect", work / "collect")
     check("the morning pass takes every tap from the phone and the glasses, refusing none",
           res.get("ok") is True and res.get("rejected") == 0 and res.get("held") == 0 and res.get("taps") == posts() - published,
           json.dumps(dict({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")}, posted=posts() - published))[:400])
 
-    # 11. Off again: the tools go.
+    # 12. Off again: the tools go.
     adb("shell", "am", "start", "-W", "-n", APP)
     tap("text", "Glasses")
     at = mark("Glasses")

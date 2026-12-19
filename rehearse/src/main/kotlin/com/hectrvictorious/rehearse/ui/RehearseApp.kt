@@ -104,8 +104,11 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         PrimaryTabRow(selectedTabIndex = model.tab) {
+            // Five names across a narrow phone: no padding beside them, and never on two lines.
             TABS.forEachIndexed { i, name ->
-                Tab(selected = model.tab == i, onClick = { model.tab = i }, text = { Text(name, style = MaterialTheme.typography.titleSmall) })
+                Tab(selected = model.tab == i, onClick = { model.tab = i }) {
+                    Text(name, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+                }
             }
         }
         Box(Modifier.weight(1f)) {
@@ -113,16 +116,20 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
                 0 -> TodayTab(glasses) { model.notice = it }
                 1 -> Shelf(model)
                 2 -> GlassesTab(glasses) { model.notice = it }
-                else -> MomTab(mom) { model.notice = it }
+                MOM_TAB -> MomTab(mom) { model.notice = it }
+                else -> BoatTab(glasses) { model.notice = it }
             }
         }
     }
 }
 
-private val TABS = listOf("Today", "Sermons", "Glasses", "Mom")
+private val TABS = listOf("Today", "Sermons", "Glasses", "Mom", "Boat")
 
 /** The Mom tab's place in [TABS]. */
 const val MOM_TAB = 3
+
+/** The boat's tab. */
+const val BOAT_TAB = 4
 
 // --- the shelf ---------------------------------------------------------------------------------------------------------
 

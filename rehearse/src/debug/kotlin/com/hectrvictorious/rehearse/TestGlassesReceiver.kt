@@ -15,6 +15,11 @@ import android.util.Log
  *     ... -a test.LINK --es b64 <The Landing's link>
  *     ... -a test.CONNECT --ez on true
  *     ... -a test.SYNC
+ *
+ * And a pretend boat app: its site and relay, and its family link.
+ *
+ *     ... -a test.BOAT_ENDS --es site http://10.0.2.2:8000/boat/ --es relay http://10.0.2.2:8000/boat-relay
+ *     ... -a test.BOAT_LINK --es b64 <the boat app's family link>
  */
 class TestGlassesReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -28,6 +33,11 @@ class TestGlassesReceiver : BroadcastReceiver() {
             "LINK" -> {
                 val text = intent.getStringExtra("b64")?.let { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }.orEmpty()
                 Log.i("Glasses", if (glasses.linkLanding(text)) "test: linked" else "test: no key in that")
+            }
+            "BOAT_ENDS" -> glasses.testBoatEnds(intent.getStringExtra("site").orEmpty(), intent.getStringExtra("relay").orEmpty())
+            "BOAT_LINK" -> {
+                val text = intent.getStringExtra("b64")?.let { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }.orEmpty()
+                Log.i("Glasses", if (glasses.linkBoat(text)) "test: boat linked" else "test: no boat key in that")
             }
             "CONNECT" -> glasses.connect(intent.getBooleanExtra("on", true))
             "SYNC" -> glasses.syncNow()

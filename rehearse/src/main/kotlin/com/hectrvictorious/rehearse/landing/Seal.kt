@@ -46,6 +46,8 @@ class LandingKey private constructor(val raw: String, private val bytes: ByteArr
         fun from(text: String): LandingKey? {
             // Copied links can come percent-encoded. Only the key's letters matter, so a '+' read as a space is harmless.
             val s = runCatching { URLDecoder.decode(text, "UTF-8") }.getOrDefault(text)
+            // The boat app's family link has a key of the same shape: it isn't The Landing's.
+            if ("swans-island-boat" in s) return null
             val raw = (IN_LINK.find(s) ?: ALONE.find(s))?.groupValues?.get(1) ?: return null
             val bytes = runCatching { b64d(raw) }.getOrNull() ?: return null
             return if (bytes.size == 32) LandingKey(raw, bytes) else null

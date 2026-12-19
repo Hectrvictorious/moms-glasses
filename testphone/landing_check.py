@@ -162,6 +162,58 @@ window.showCards = cards => { window.view = VisorDisplay.briefing(cards, documen
 </script></body></html>'''
 
 
+def boat_checks(desk, base, sim, world, work):
+    """The boat app at the desk, a Friday afternoon in December: its pretend site (boat_world.py) with the saved copy of
+    the family's messages, a newer one on the relay, and one sealed by another family that must be passed over."""
+    from boat_world import Family, site
+    fam, other = Family(), Family()
+    now = datetime.datetime(2026, 12, 18, 14, 5, tzinfo=ET)
+    ms = int(now.timestamp() * 1000)
+    site(os.path.join(sim, 'boat'), now, fam, [
+        fam.seal('x', {'date': '2026-12-18', 'label': '12/18 Ferry Reservations', 'src': 'auto', 'at': ms - 7200000,
+                       'rows': [{'sec': 'bh', 't': 900, 'to': 'si', 'truck': 25, 'cars': 1}]}, ms - 7200000),
+        fam.seal('t', {'tid': 'desk1', 'date': '2026-12-18', 'from': 'bh', 't': 900, 'who': 'Josh', 'car': True, 'back': {'t': 945},
+                       'at': ms - 3600000}, ms - 3600000),
+        fam.seal('b', {'boat': 'philbrook', 'src': 'auto', 'sure': True, 'at': ms - 3600000}, ms - 3600000),
+        other.seal('b', {'boat': 'curtis', 'src': 'auto', 'at': ms}, ms),
+    ])
+    # The daily check read the post again since the site saved it: the relay's newer read is the one that counts.
+    newer = fam.seal('x', {'date': '2026-12-18', 'src': 'auto', 'at': ms - 600000, 'rows': [
+        {'sec': 'bh', 't': 900, 'to': 'si', 'truck': 25, 'cars': 2}, {'sec': 'si', 't': 945, 'to': 'bh', 'truck': 0, 'cars': 4, 'full': True}]}, ms - 600000)
+    with world.lock:
+        world.topics.setdefault('sibdesk', []).append(('m1', ms // 1000, json.dumps(newer)))
+    famf = os.path.join(work, 'family.txt')
+    with open(famf, 'w') as fh: fh.write('Tap this to link your Swan’s Island Boat app with mine, so planned trips show up on both phones: ' + fam.link)
+
+    def boat(*args):
+        return desk('--boat-site', base + 'sim/boat/', '--boat-relay', base + 'relay/sibdesk', '--now', str(ms), *args)
+
+    r = boat('tool', 'boat_times')
+    t = r['text']
+    check(not r['error'] and 'It is Friday, December 18, 2:05 PM in Maine.' in t and
+          "Next from Swan's Island: the 2:15 PM (in 10m), arriving Bass Harbor at 2:55 PM." in t and
+          "Next from Bass Harbor: the 3:00 PM (in 55m), arriving Swan's Island at 3:40 PM." in t and 'NW 9 kt, gusts 14' in t,
+          'Claude reads the next boats each way and the ride on them: ' + t)
+    check('New England 511, Bass Harbor to Swans Island: Delayed. The 3:00 PM is running 30 minutes late (made up).' in t and
+          "isn't linked to the boat app's family link" in t, 'with the notice on 511, and no cars before the family link: ' + t)
+    r = boat('--boat-key-file', famf, 'tool', 'boat_times')
+    t = r['text']
+    check('2 of 4 car reservations taken, 25 feet of truck; getting on with a car: Filling up.' in t and 'Planned · Josh.' in t and
+          'The boat running: the Philbrook.' in t and 'Trouble' not in t,
+          'with the family link: the newer car reservations, his planned trip and the boat on the run, not the other family\'s: ' + t)
+    r = boat('--boat-key-file', famf, 'tool', 'boat_times', json.dumps({'day': 'tomorrow'}))
+    t = r['text']
+    check('Saturday, December 19: Winter schedule.' in t and "Boats that day from Swan's Island: 6:45 AM, 8:15 AM, 9:45 AM, 2:15 PM, 3:45 PM." in t,
+          "and tomorrow's boats: " + t)
+    r = boat('--boat-key-file', famf, 'tool', 'boat_show')
+    w = r.get('boat') or []
+    check(not r['error'] and w[:4] == ["Swan's Island Boat", 'Friday · Winter schedule · the Philbrook', "From Swan's Island", '2:15 PM · in 10m · be there'] and
+          '3:00 PM · in 55m' in w and '2/4 cars · Filling up · 25′ of truck · Planned · Josh' in w and
+          '511: The 3:00 PM is running 30 minutes late (made up).' in w, 'Claude opens the boat in its own window: %s %s' % (r['text'], w))
+    r = boat('tool', 'boat_close')
+    check(not r['error'] and r.get('boat') is None, 'and closes it: ' + r['text'])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--landing', required=True, help="a checkout of The Landing's repository")
@@ -382,9 +434,13 @@ def main():
         r = desk('tool', 'landing_close')
         check(not r['error'] and r.get('window') is None, 'and closes it: ' + r['text'])
 
+        # 12. Josh's boat app: its timetable, a made-up forecast, and the family's sealed news.
+        boat_checks(desk, base, sim, world, work)
+
         specs = desk('specs')
         names = [s['name'] for s in specs]
-        check(names == ['landing_today', 'landing_check_off', 'landing_add', 'landing_show', 'landing_close', 'sermon_show', 'sermon_close'] and
+        check(names == ['landing_today', 'landing_check_off', 'landing_add', 'landing_show', 'landing_close', 'sermon_show', 'sermon_close',
+                        'boat_times', 'boat_show', 'boat_close'] and
               all(re.match(r'^[A-Za-z][A-Za-z0-9_-]{0,39}$', n) for n in names), 'the tools have names Visor takes: %s' % names)
         check(not errors, 'the page ran with no errors%s' % (': ' + '; '.join(errors[:3]) if errors else ''))
         browser.close()

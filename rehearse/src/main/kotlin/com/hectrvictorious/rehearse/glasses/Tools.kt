@@ -1,12 +1,18 @@
 package com.hectrvictorious.rehearse.glasses
 
+import com.hectrvictorious.rehearse.boat.BoatBook
+import com.hectrvictorious.rehearse.boat.BoatDay
+import com.hectrvictorious.rehearse.boat.BoatNow
 import com.hectrvictorious.rehearse.landing.Item
 import com.hectrvictorious.rehearse.landing.Landing
 import com.hectrvictorious.rehearse.landing.LandingBook
 import com.hectrvictorious.rehearse.landing.Today
 import com.macedonga.visor.kit.protocol.ToolSpec
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -20,7 +26,7 @@ import kotlinx.serialization.json.contentOrNull
 
 // What Claude can do for Josh through his glasses, offered to Visor's assistant as tools: read The Landing's list for
 // today, check a line off (or put it back), send it something new, open the list in its own window on the Display,
-// and put a sermon on the Display's teleprompter.
+// put a sermon on the Display's teleprompter, and tell of the Swan's Island boat or show it on the Display.
 // Visor waits 15 seconds for an answer, so the network gets a few seconds and the rest waits for the next sync.
 
 /** A manuscript on Rehearse's shelf. */
@@ -48,6 +54,14 @@ interface LandingScreen {
     suspend fun close()
 }
 
+/** The boat app's window on the Display: the next boat each way, later ones a swipe away. */
+interface BoatScreen {
+    /** Puts the boat on the Display; throws with the reason when it can't. */
+    suspend fun show()
+
+    suspend fun close()
+}
+
 /** What a tool tells Claude; [error] when it couldn't do it, and [text] says why. */
 data class ToolReply(val text: String, val error: Boolean = false)
 
@@ -64,6 +78,10 @@ class GlassesTools(
     private val phone: () -> (() -> String)? = { null },
     /** The list's own window on the Display; null when the glasses have no display or the app may not use it. */
     private val window: () -> LandingScreen? = { null },
+    /** The boat app as this phone holds it: the timetable needs nothing more, the weather and the cars need it. */
+    private val boat: () -> BoatBook? = { null },
+    /** The boat's window on the Display; null when the glasses have no display or the app may not use it. */
+    private val boatWindow: () -> BoatScreen? = { null },
 ) {
     /** The tools offered now: the phone's Claude only inside the glasses app. */
     val specs: List<ToolSpec> get() = if (phone() != null) base + phoneSpec else base
@@ -117,6 +135,25 @@ class GlassesTools(
             name = SERMON_CLOSE
             description = "Takes the sermon off the Display's teleprompter."
         },
+        ToolSpec {
+            name = BOAT_TIMES
+            description = "The ferry between Bass Harbor and Swan's Island, from Josh's boat app: the next boats each way " +
+                "and how long until they go, a day's timetable, the crossing's wind, seas and how rough it will be, the " +
+                "island's car reservation counts, New England 511 notices, the boat on the run, and trips Josh or Sarah " +
+                "planned. Use it when he asks about the boat or the ferry: when's the next boat, will it be rough, is there " +
+                "room for the car."
+            schema = schema("day" to prop("string", "Leave out for today. Otherwise tomorrow, a weekday, or the date as YYYY-MM-DD."))
+        },
+        ToolSpec {
+            name = BOAT_SHOW
+            description = "Opens the boat on Josh's glasses' Display, in a window of its own: the next boat each way with how " +
+                "long until it goes, the ride and the car reservations; he swipes on the band for later boats. Use it " +
+                "when he asks to see or show the boat, the ferry or the boat app on his glasses."
+        },
+        ToolSpec {
+            name = BOAT_CLOSE
+            description = "Closes the boat's window on the Display."
+        },
     )
 
     suspend fun answer(tool: String, arguments: JsonElement): ToolReply {
@@ -130,6 +167,9 @@ class GlassesTools(
                 LANDING_CLOSE -> landingClose()
                 SERMON_SHOW -> sermonShow(args.text("title"))
                 SERMON_CLOSE -> sermonClose()
+                BOAT_TIMES -> boatTimes(args.text("day"))
+                BOAT_SHOW -> boatShow()
+                BOAT_CLOSE -> boatWindow()?.let { it.close(); ToolReply("The boat is off the Display.") } ?: NO_DISPLAY
                 PHONE_CLAUDE -> phone()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Claude on the phone.", error = true)
                 else -> ToolReply("No tool called $tool here.", error = true)
             }
@@ -237,6 +277,24 @@ class GlassesTools(
         return ToolReply("The teleprompter is closed.")
     }
 
+    private suspend fun boatTimes(words: String): ToolReply {
+        val now = Instant.ofEpochMilli(clock()).atZone(BoatNow.ET)
+        val on = day(words, now.toLocalDate()) ?: return ToolReply("Give the day as tomorrow, a weekday or YYYY-MM-DD, not \"$words\".", error = true)
+        val book = boat()
+        book?.let { b ->
+            val job = scope.async { b.refresh() }
+            withTimeoutOrNull(SYNC_WAIT_MS) { job.await() }
+        }
+        val day = book?.day?.value ?: BoatDay(null, null, linked = false)
+        return ToolReply(BoatNow.describe(now, day, on.takeIf { it != now.toLocalDate() }))
+    }
+
+    private suspend fun boatShow(): ToolReply {
+        val screen = boatWindow() ?: return NO_DISPLAY
+        screen.show()
+        return ToolReply("The boat is on the Display now: the next boat each way. He swipes on the band for later boats; back on the glasses closes it.")
+    }
+
     /** A sync first when the phone's copy is more than a couple of minutes old, given a few seconds. */
     private suspend fun fresh(book: LandingBook) {
         if (clock() - book.status.value.lastOk < FRESH_MS) return
@@ -285,6 +343,9 @@ class GlassesTools(
         const val SERMON_SHOW = "sermon_show"
         const val SERMON_CLOSE = "sermon_close"
         const val PHONE_CLAUDE = "phone_claude"
+        const val BOAT_TIMES = "boat_times"
+        const val BOAT_SHOW = "boat_show"
+        const val BOAT_CLOSE = "boat_close"
 
         private const val FRESH_MS = 2 * 60_000L
         private const val SYNC_WAIT_MS = 5_000L
@@ -301,6 +362,24 @@ class GlassesTools(
         fun nextPass(nowMs: Long): String {
             val c = Landing.clockNow(nowMs)
             return if (c < 8) "before 9 this morning" else if (c < 13) "about 1:15 this afternoon" else "before 9 tomorrow morning"
+        }
+
+        /** The day Josh means: today when he names none, tomorrow, a weekday (the next one, today's own included), a date. */
+        fun day(words: String, today: LocalDate): LocalDate? {
+            val w = words.trim().lowercase().removeSuffix(".").removePrefix("this ").trim()
+            if (w.isEmpty() || w in setOf("today", "tonight", "now", "morning", "afternoon", "evening")) return today
+            if (w == "tomorrow") return today.plusDays(1)
+            runCatching { return LocalDate.parse(w) }
+            Regex("^(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?$").find(w)?.destructured?.let { (m, d, y) ->
+                val year = when (y.length) { 0 -> today.year; 2 -> 2000 + y.toInt(); else -> y.toInt() }
+                val date = runCatching { LocalDate.of(year, m.toInt(), d.toInt()) }.getOrNull() ?: return null
+                return if (y.isEmpty() && date.isBefore(today.minusDays(1))) date.plusYears(1) else date
+            }
+            val next = w.startsWith("next ")
+            val name = w.removePrefix("next ").trim().removeSuffix("s")
+            val weekday = DayOfWeek.entries.firstOrNull { name.length >= 3 && it.name.lowercase().startsWith(name) } ?: return null
+            val date = today.with(TemporalAdjusters.nextOrSame(weekday))
+            return if (next && date == today) date.plusWeeks(1) else date
         }
 
         private fun prop(type: String, description: String) = JsonObject(mapOf("type" to JsonPrimitive(type), "description" to JsonPrimitive(description)))
