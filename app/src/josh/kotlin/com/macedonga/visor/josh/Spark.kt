@@ -1,9 +1,5 @@
 package com.macedonga.visor.josh
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -17,8 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.toArgb
-import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -28,8 +22,8 @@ import androidx.compose.ui.graphics.Path as ComposePath
 val SPARK = Color(0xFFF2A541)
 
 /**
- * Our own mark for Claude on the glasses: an eight-pointed spark, long points on the axes and short ones between. Drawn
- * here, not anyone's logo. Points as fractions of the radius, from the top, clockwise.
+ * Our own mark for Claude in Josh's Glasses: an eight-pointed spark, long points on the axes and short ones between.
+ * Drawn here, not anyone's logo. Points as fractions of the radius, from the top, clockwise.
  */
 private fun sparkPoints(cx: Float, cy: Float, r: Float): List<Pair<Float, Float>> = (0 until 16).map { i ->
     val a = -PI / 2 + i * PI / 8
@@ -65,29 +59,5 @@ fun SparkMark(modifier: Modifier, color: Color = SPARK, pulsing: Boolean = true)
     }
 }
 
-/**
- * The spark as the glasses' notification icon (a 32 px PNG, as the phone's own notifications send theirs), one frame of
- * the pulse: [frame] 0 is the full spark, higher frames smaller and dimmer.
- */
-fun sparkIcon(frame: Int, px: Int = 32): ByteArray {
-    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val shrink = FRAMES[frame % FRAMES.size]
-    val pts = sparkPoints(px / 2f, px / 2f, px / 2f * shrink)
-    val path = Path().apply {
-        moveTo(pts[0].first, pts[0].second)
-        pts.drop(1).forEach { (x, y) -> lineTo(x, y) }
-        close()
-    }
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = SPARK.copy(alpha = 0.5f + 0.5f * (shrink - 0.7f) / 0.3f).toArgb()
-    }
-    canvas.drawPath(path, paint)
-    return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-}
-
-/** The pulse's frames, as the spark's size: out, in, and back. */
-internal val FRAMES = floatArrayOf(1f, 0.85f, 0.7f, 0.85f)
-
-/** One beat of the pulse, on the phone and the glasses alike. */
+/** One beat of the pulse. */
 const val PULSE_MS = 700L

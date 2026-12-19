@@ -374,9 +374,17 @@ def main():
         r = desk('tool', 'sermon_show', json.dumps({'title': 'zebra'}))
         check(r['error'] and 'The Neighbor on the Road' in r['text'], 'an unknown title lists the manuscripts there are')
 
+        # 11. The day's list in its own window on the Display, and off again.
+        r = desk('tool', 'landing_show')
+        w = r.get('window') or []
+        check(not r['error'] and r['text'].startswith('His Landing list is on the Display now') and w[:1] and w[0].startswith('Today, ') and
+              any(re.match(r'^(\d+ to go|All done) · 1 of \d+$', t) for t in w), 'Claude opens the list in its own window: %s %s' % (r['text'], w))
+        r = desk('tool', 'landing_close')
+        check(not r['error'] and r.get('window') is None, 'and closes it: ' + r['text'])
+
         specs = desk('specs')
         names = [s['name'] for s in specs]
-        check(names == ['landing_today', 'landing_check_off', 'landing_add', 'sermon_show', 'sermon_close'] and
+        check(names == ['landing_today', 'landing_check_off', 'landing_add', 'landing_show', 'landing_close', 'sermon_show', 'sermon_close'] and
               all(re.match(r'^[A-Za-z][A-Za-z0-9_-]{0,39}$', n) for n in names), 'the tools have names Visor takes: %s' % names)
         check(not errors, 'the page ran with no errors%s' % (': ' + '; '.join(errors[:3]) if errors else ''))
         browser.close()

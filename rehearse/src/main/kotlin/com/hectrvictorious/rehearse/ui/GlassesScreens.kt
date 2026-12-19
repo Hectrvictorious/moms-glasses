@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import com.macedonga.visor.kit.protocol.Scope
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // --- Today: The Landing's page for today, as the glasses show it ------------------------------------------------------
 
@@ -78,13 +80,18 @@ fun TodayTab(glasses: Glasses, notice: (String) -> Unit) {
         onStopOrDispose { release() }
     }
     val b = book
-    if (b == null) LinkLanding(glasses, notice) else Day(glasses, b)
+    if (b == null) LinkLanding(glasses, notice) else Day(glasses, b, notice)
 }
 
 @Composable
-private fun Day(glasses: Glasses, book: LandingBook) {
+private fun Day(glasses: Glasses, book: LandingBook, notice: (String) -> Unit) {
     val docs by book.docs.collectAsStateWithLifecycle()
     val status by book.status.collectAsStateWithLifecycle()
+    val link by glasses.link.collectAsStateWithLifecycle()
+    val display = (link as? Link.Open)?.display == true
+    // On the glasses now, from here or from Claude, until it's closed there or here.
+    val onDisplay by glasses.landingShowing.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var minute by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -118,6 +125,13 @@ private fun Day(glasses: Glasses, book: LandingBook) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (display && today != null) {
+                // The list in its own window on the glasses: swipe on the band to move, pinch to check off.
+                Button(
+                    onClick = { scope.launch { if (onDisplay) glasses.closeLanding() else glasses.showLanding()?.let(notice) } },
+                    Modifier.padding(top = 8.dp),
+                ) { Text(if (onDisplay) "Off glasses" else "On glasses") }
+            }
         }
         if (today == null) {
             item {
@@ -314,10 +328,11 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
         item {
             Text("Your glasses", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Josh's Glasses works through Visor, the app that runs the glasses on this phone. Connected, it keeps " +
-                    "The Landing's Today card on the Display's Briefing, where a tap checks a line off, and gives Claude " +
-                    "in Visor five tools: read today's list, check a line off, add to The Landing, and put a sermon on " +
-                    "the teleprompter or take it off.",
+                "Josh's Glasses works through Visor, the app that runs the glasses on this phone. Connected, it puts " +
+                    "today's list from The Landing on the Display in a window of its own (swipe on the band to move, " +
+                    "pinch to check a line off), keeps its Today card on the Display's Briefing, and gives Claude in " +
+                    "Visor tools to read today's list, check a line off, add to The Landing, open or close the list on " +
+                    "the glasses, and put a sermon on the teleprompter or take it off.",
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -365,8 +380,9 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
                 Panel {
                     Text("Visor needs your yes", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Let Josh's Glasses use the Display, for the Today card and the teleprompter, and Claude's tools. " +
-                            "It also asks to hear you and your swipes, so the teleprompter follows your voice. " +
+                        "Let Josh's Glasses use the Display, for your list, the Today card and the teleprompter, and " +
+                            "Claude's tools. It also asks to hear you and your swipes, so the teleprompter follows your " +
+                            "voice and the band moves through your list. " +
                             "Visor asks on its own screen.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -383,6 +399,7 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
         item {
             Panel {
                 Text("What works now", style = MaterialTheme.typography.titleMedium)
+                Works("Your list on the Display", open?.display == true)
                 Works("The Today card on the Display", open?.cards == true)
                 Works("Claude's tools for The Landing", open?.tools == true)
                 Works("Sermons on the teleprompter", open?.display == true)
@@ -393,6 +410,7 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
                 Text("Try saying", style = MaterialTheme.typography.titleMedium)
                 listOf(
                     "Hey Meta, what's next on my list?",
+                    "Hey Meta, show my Landing list.",
                     "Hey Meta, check off walking the dog.",
                     "Hey Meta, add call Sam about the retreat to The Landing.",
                     "Hey Meta, put my sermon on the display.",

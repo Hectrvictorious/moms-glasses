@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.hectrvictorious.rehearse.glasses.GlassesTools
+import com.hectrvictorious.rehearse.glasses.LandingScreen
+import com.hectrvictorious.rehearse.glasses.ListDay
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
+import com.hectrvictorious.rehearse.glasses.Teleprompter
 import com.hectrvictorious.rehearse.landing.Ends
 import com.hectrvictorious.rehearse.landing.FileShelf
 import com.hectrvictorious.rehearse.landing.HttpNet
@@ -20,14 +23,19 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,8 +59,9 @@ sealed interface Link {
 
 /**
  * The glasses' side of the app, one for the whole app: The Landing as this phone holds it, and the connection to
- * Visor that puts the Today card on the Display, hears its taps, answers Claude's tool calls and shows a sermon on the
- * teleprompter. [GlassesService] runs the connection; the screens watch [book] and [link].
+ * Visor that puts the Today card on the Display, hears its taps, answers Claude's tool calls, and shows a sermon or
+ * the day's list in a window of its own on the Display. [GlassesService] runs the connection; the screens watch
+ * [book] and [link].
  */
 class Glasses(context: Context) {
     private val app = context.applicationContext
@@ -115,6 +124,44 @@ class Glasses(context: Context) {
     /** Part of the glasses app: no service or start at boot of its own. */
     val embedded: Boolean get() = source != null
 
+    // Our own window on the Display, following his voice; Meta's teleprompter where the Display can't draw it.
+    private val teleprompter = OwnPrompter({ visor }, scope, ::say)
+
+    /** Whether a sermon is on the Display now, as far as the phone knows. */
+    val sermonShowing: StateFlow<Boolean> get() = teleprompter.showing
+
+    // The Landing as the list's window takes it: today's page and the taps still to send, again at each change.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val listDays: Flow<ListDay?> = _book.flatMapLatest { b ->
+        if (b == null) flowOf(null) else combine(b.docs, b.status) { _, status -> ListDay(b.today(), status.waiting) }
+    }
+
+    // The Landing's list in its own window on the Display, checked off with the band.
+    private val landingWindow = LandingWindow({ visor }, listDays, ::tick, scope, ::say)
+
+    /** Whether the list is on the Display now, as far as the phone knows. */
+    val landingShowing: StateFlow<Boolean> get() = landingWindow.showing
+
+    // One window of ours on the Display at a time: the sermon and the list each make way for the other.
+    private val sermonScreen = object : Teleprompter {
+        override suspend fun show(title: String, text: String) {
+            landingWindow.close()
+            teleprompter.show(title, text)
+        }
+
+        override suspend fun close() = teleprompter.close()
+    }
+    private val listScreen = object : LandingScreen {
+        override suspend fun show() {
+            teleprompter.leave()
+            landingWindow.show()
+        }
+
+        override suspend fun close() = landingWindow.close()
+    }
+
+    private val display: Boolean get() = (_link.value as? Link.Open)?.display == true
+
     val tools = GlassesTools(
         book = { _book.value },
         shelf = object : SermonShelf {
@@ -122,19 +169,14 @@ class Glasses(context: Context) {
 
             override fun text(id: String) = Library(app).text(id)
         },
-        prompter = { if ((_link.value as? Link.Open)?.display == true) teleprompter else null },
+        prompter = { if (display) sermonScreen else null },
         scope = scope,
         phone = { phoneClaude },
+        window = { if (display) listScreen else null },
     )
 
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
     @Volatile var phoneClaude: (() -> String)? = null
-
-    // Our own window on the Display, following his voice; Meta's teleprompter where the Display can't draw it.
-    private val teleprompter = OwnPrompter({ visor }, scope, ::say)
-
-    /** Whether a sermon is on the Display now, as far as the phone knows. */
-    val sermonShowing: StateFlow<Boolean> get() = teleprompter.showing
 
     private val served = GlassesLink(_book, tools, ::tick, ::say, debuggable)
 
@@ -320,11 +362,22 @@ class Glasses(context: Context) {
         if ((_link.value as? Link.Open)?.display != true) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
         val library = Library(app)
         val text = library.text(id) ?: return "That manuscript is gone."
-        return runCatching { teleprompter.show(Library.title(text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+        return runCatching { sermonScreen.show(Library.title(text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
 
     suspend fun closeSermon() {
         runCatching { teleprompter.close() }
+    }
+
+    /** Puts today's list on the Display in its own window; the reason when it can't. */
+    suspend fun showLanding(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if (_book.value == null) return "Link The Landing first."
+        return runCatching { listScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closeLanding() {
+        runCatching { landingWindow.close() }
     }
 
     private fun trouble(why: String) {

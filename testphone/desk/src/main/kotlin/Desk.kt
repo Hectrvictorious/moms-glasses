@@ -2,6 +2,9 @@
 
 import com.hectrvictorious.rehearse.glasses.CardView
 import com.hectrvictorious.rehearse.glasses.GlassesTools
+import com.hectrvictorious.rehearse.glasses.LandingScreen
+import com.hectrvictorious.rehearse.glasses.ListDay
+import com.hectrvictorious.rehearse.glasses.ListWindow
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
@@ -17,6 +20,8 @@ import com.hectrvictorious.rehearse.landing.Today
 import com.macedonga.visor.kit.protocol.BriefingCard
 import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.KitJson
+import com.macedonga.visor.kit.protocol.LayoutNode
+import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.protocol.problem
 import java.io.File
 import com.hectrvictorious.rehearse.mom.Act
@@ -73,12 +78,14 @@ fun main(args: Array<String>) = runBlocking {
     val now: () -> Long = opts["now"]?.toLong()?.let { fixed -> { fixed } } ?: System::currentTimeMillis
     val book = LandingBook(key, FileShelf(dir), HttpNet("desk"), ends, now)
     val shown = File(dir, "prompter.txt")
+    val listed = File(dir, "window.txt")
     val tools = GlassesTools(
         book = { book },
         shelf = DirShelf(opts["sermons"]?.let(::File)),
         prompter = { FilePrompter(shown) },
         scope = this,
         clock = now,
+        window = { FileList(listed, book) },
     )
     val out: JsonElement = when (rest.firstOrNull()) {
         "sync" -> { book.sync(); obj("status" to status(book), "today" to today(book.today())) }
@@ -115,7 +122,11 @@ fun main(args: Array<String>) = runBlocking {
         "tool" -> {
             val name = rest.getOrElse(1) { fail("tool needs a name") }
             val reply = tools.answer(name, rest.getOrNull(2)?.let { Json.parseToJsonElement(it) } ?: JsonObject(emptyMap()))
-            obj("text" to JsonPrimitive(reply.text), "error" to JsonPrimitive(reply.error), "prompter" to (shown.takeIf { it.exists() }?.readText()?.let(::JsonPrimitive) ?: JsonNull))
+            obj(
+                "text" to JsonPrimitive(reply.text), "error" to JsonPrimitive(reply.error),
+                "prompter" to (shown.takeIf { it.exists() }?.readText()?.let(::JsonPrimitive) ?: JsonNull),
+                "window" to (listed.takeIf { it.exists() }?.readLines()?.let { JsonArray(it.map(::JsonPrimitive)) } ?: JsonNull),
+            )
         }
         "simulator" -> {
             // The Display simulator's own drawing code, from kit-fake, for a browser to draw the card with.
@@ -173,6 +184,19 @@ private class DirShelf(private val dir: File?) : SermonShelf {
 /** The Display's teleprompter as a file: what it shows, or nothing once closed. */
 private class FilePrompter(private val file: File) : Teleprompter {
     override suspend fun show(title: String, text: String) = file.writeText("$title\n\n$text")
+
+    override suspend fun close() {
+        file.delete()
+    }
+}
+
+/** The list's own window as a file: its texts as the Display would show them, top to bottom, or nothing once closed. */
+private class FileList(private val file: File, private val book: LandingBook) : LandingScreen {
+    override suspend fun show() {
+        val view = ListWindow.view(ListDay(book.today(), book.status.value.waiting), key = null, was = -1)
+        fun texts(n: LayoutNode): List<String> = (if (n.type == LayoutType.TEXT) listOfNotNull(n.text) else emptyList()) + n.children.flatMap(::texts)
+        file.writeText(texts(ListWindow.layout(view).root).joinToString("\n"))
+    }
 
     override suspend fun close() {
         file.delete()

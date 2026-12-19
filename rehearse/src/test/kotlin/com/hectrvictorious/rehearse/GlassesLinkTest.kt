@@ -124,12 +124,15 @@ class GlassesLinkTest {
     }
 
     @Test
-    fun claudeGetsFiveToolsThatAnswer() = runBlocking<Unit> {
+    fun claudeGetsSevenToolsThatAnswer() = runBlocking<Unit> {
         val book = book().also { it.sync() }
         serve(book)
-        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 5 } }
+        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 7 } }
         assertEquals(
-            listOf(GlassesTools.TODAY, GlassesTools.CHECK_OFF, GlassesTools.ADD, GlassesTools.SERMON_SHOW, GlassesTools.SERMON_CLOSE),
+            listOf(
+                GlassesTools.TODAY, GlassesTools.CHECK_OFF, GlassesTools.ADD, GlassesTools.LANDING_SHOW, GlassesTools.LANDING_CLOSE,
+                GlassesTools.SERMON_SHOW, GlassesTools.SERMON_CLOSE,
+            ),
             fake.assistant.tools.map { it.name },
         )
 
@@ -170,7 +173,7 @@ class GlassesLinkTest {
     fun withoutTheDisplayClaudeStillHasTheList() = runBlocking<Unit> {
         fake.granted = fake.granted - Scope.DISPLAY
         serve(book().also { it.sync() })
-        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 5 } }
+        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 7 } }
         val open = reports.last() as Link.Open
         assertFalse(open.cards)
         assertFalse(open.display)
@@ -187,7 +190,7 @@ class GlassesLinkTest {
         serve(null)
         val card = waitFor("the card") { fake.display.cards.value.singleOrNull() }
         assertTrue(json(card).contains("Not linked yet."))
-        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 5 } }
+        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 7 } }
         val list = call(GlassesTools.TODAY)
         assertTrue(list.error)
         assertTrue(list.text, list.text.contains("isn't linked on Josh's phone yet"))
@@ -198,7 +201,7 @@ class GlassesLinkTest {
         val book = book().also { it.sync() }
         serve(book)
         waitFor("the card") { fake.display.cards.value.singleOrNull() }
-        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 5 } }
+        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 7 } }
         // Josh takes the Display back in Visor: the taps stop and the next card fails; the tools carry on.
         fake.granted = fake.granted - Scope.DISPLAY
         val walk = call(GlassesTools.CHECK_OFF, "item" to JsonPrimitive("walk the dog"))
@@ -210,7 +213,7 @@ class GlassesLinkTest {
     @Test
     fun closingTheConnectionTakesTheToolsAway() = runBlocking<Unit> {
         val v = serve(book().also { it.sync() })
-        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 5 } }
+        waitFor("the tools") { fake.assistant.tools.takeIf { it.size == 7 } }
         v.close()
         waitFor("the end") { said.firstOrNull { it == "visor closed" } }
         waitFor<Boolean>("the tools to go") { fake.assistant.tools.isEmpty().takeIf { it } }

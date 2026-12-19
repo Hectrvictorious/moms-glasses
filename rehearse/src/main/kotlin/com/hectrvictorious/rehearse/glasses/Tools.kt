@@ -19,7 +19,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 // What Claude can do for Josh through his glasses, offered to Visor's assistant as tools: read The Landing's list for
-// today, check a line off (or put it back), send it something new, and put a sermon on the Display's teleprompter.
+// today, check a line off (or put it back), send it something new, open the list in its own window on the Display,
+// and put a sermon on the Display's teleprompter.
 // Visor waits 15 seconds for an answer, so the network gets a few seconds and the rest waits for the next sync.
 
 /** A manuscript on Rehearse's shelf. */
@@ -39,6 +40,14 @@ interface Teleprompter {
     suspend fun close()
 }
 
+/** The Landing's list in a window of its own on the Display, where he checks lines off with the band. */
+interface LandingScreen {
+    /** Puts today's list on the Display; throws with the reason when it can't. */
+    suspend fun show()
+
+    suspend fun close()
+}
+
 /** What a tool tells Claude; [error] when it couldn't do it, and [text] says why. */
 data class ToolReply(val text: String, val error: Boolean = false)
 
@@ -53,6 +62,8 @@ class GlassesTools(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Opens the Claude app on Josh's phone and says how it went; null where this app can't (offered only then). */
     private val phone: () -> (() -> String)? = { null },
+    /** The list's own window on the Display; null when the glasses have no display or the app may not use it. */
+    private val window: () -> LandingScreen? = { null },
 ) {
     /** The tools offered now: the phone's Claude only inside the glasses app. */
     val specs: List<ToolSpec> get() = if (phone() != null) base + phoneSpec else base
@@ -87,6 +98,16 @@ class GlassesTools(
             schema = schema("text" to prop("string", "What to add, in Josh's words."), required = listOf("text"))
         },
         ToolSpec {
+            name = LANDING_SHOW
+            description = "Opens Josh's list for today from The Landing on his glasses' Display, in a window of its own: he " +
+                "swipes on the band to move from line to line and pinches to check one off or put it back. Use it when he " +
+                "asks to see, show or open his list or The Landing on his glasses."
+        },
+        ToolSpec {
+            name = LANDING_CLOSE
+            description = "Closes the window with Josh's Landing list on the Display."
+        },
+        ToolSpec {
             name = SERMON_SHOW
             description = "Puts one of Josh's sermon manuscripts from Rehearse on the Display's teleprompter, where it " +
                 "keeps his place as he reads aloud. Without a title it shows the one he opened last."
@@ -105,6 +126,8 @@ class GlassesTools(
                 TODAY -> today()
                 CHECK_OFF -> checkOff(args.text("item"), args.flag("undo"))
                 ADD -> add(args.text("text"))
+                LANDING_SHOW -> landingShow()
+                LANDING_CLOSE -> landingClose()
                 SERMON_SHOW -> sermonShow(args.text("title"))
                 SERMON_CLOSE -> sermonClose()
                 PHONE_CLAUDE -> phone()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Claude on the phone.", error = true)
@@ -176,6 +199,24 @@ class GlassesTools(
         )
     }
 
+    private suspend fun landingShow(): ToolReply {
+        val book = book() ?: return NOT_LINKED
+        val screen = window() ?: return NO_DISPLAY
+        fresh(book)
+        screen.show()
+        val left = book.today()?.left?.size
+        return ToolReply(
+            "His Landing list is on the Display now" + (left?.let { if (it == 0) ", all done" else ", $it to go" } ?: "") +
+                ". He swipes on the band to move and pinches to check a line off; back on the glasses closes it.",
+        )
+    }
+
+    private suspend fun landingClose(): ToolReply {
+        val screen = window() ?: return NO_DISPLAY
+        screen.close()
+        return ToolReply("The list is off the Display.")
+    }
+
     private suspend fun sermonShow(title: String): ToolReply {
         val screen = prompter() ?: return NO_DISPLAY
         val all = shelf.list()
@@ -239,6 +280,8 @@ class GlassesTools(
         const val TODAY = "landing_today"
         const val CHECK_OFF = "landing_check_off"
         const val ADD = "landing_add"
+        const val LANDING_SHOW = "landing_show"
+        const val LANDING_CLOSE = "landing_close"
         const val SERMON_SHOW = "sermon_show"
         const val SERMON_CLOSE = "sermon_close"
         const val PHONE_CLAUDE = "phone_claude"

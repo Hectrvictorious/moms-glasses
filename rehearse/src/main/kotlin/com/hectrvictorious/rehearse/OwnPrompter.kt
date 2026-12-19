@@ -97,6 +97,12 @@ class OwnPrompter(
         say("prompter closed")
     }
 
+    /** Makes way for another window of ours, keeping his place for when the sermon comes back within the hour. */
+    suspend fun leave() = turns.withLock {
+        if (_showing.value) say("prompter makes way")
+        stop()
+    }
+
     private suspend fun onMeta(title: String, text: String, why: String) {
         say("prompter: Meta's own, as $why")
         fallback.show(title, text)

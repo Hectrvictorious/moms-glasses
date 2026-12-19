@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude with Josh's Glasses' five tools, asked the way Josh will ask through his glasses.
+"""Claude with Josh's Glasses' tools, asked the way Josh will ask through his glasses.
 
 Visor's assistant sends each question to Claude with its own system prompt and tools, and the tools apps offer come
 last, described as "[Josh's Glasses] ...". This builds the same request as Visor does (core/assistant Brain.kt: the
@@ -14,8 +14,8 @@ Landing's copy, and that the answer is short and speakable (no lists or markdown
     ANTHROPIC_API_KEY=... python3 testphone/claude_check.py --landing ../the-landing \\
         --desk testphone/desk/build/install/desk/bin/desk --out testphone-out
 
-Without ANTHROPIC_API_KEY it says so and stops, passing. A run is about twenty short requests: with Claude Haiku 5.5,
-about a cent.
+Without ANTHROPIC_API_KEY it says so and stops, passing. A run is about twenty-five short requests: with Claude Haiku
+5.5, about a cent.
 """
 import argparse, base64, datetime, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -190,6 +190,14 @@ def main():
 
     said, calls = ask("Okay, take the sermon off the display.")
     check(first(calls, "sermon_close") is not None, "\"take it off\" closes the teleprompter", str(calls))
+
+    said, calls = ask("Show my Landing list on my glasses.")
+    check(first(calls, "landing_show") is not None, "\"show my Landing list\" opens it in its own window", str(calls))
+    check((ddir / "window.txt").exists(), "and the window has it")
+
+    said, calls = ask("Take my list off the display.")
+    check(first(calls, "landing_close") is not None, "\"take my list off\" closes it", str(calls))
+    check(not (ddir / "window.txt").exists(), "and the window is gone")
 
     said, calls = ask("What's the capital of Maine?")
     check(not any(n in app_tools for n, _ in calls) and re.search(r"augusta", said, re.I), "an ordinary question leaves The Landing alone", str(calls))

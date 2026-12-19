@@ -30,16 +30,14 @@ import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.design.Visor
-import com.macedonga.visor.josh.ClaudeCard
+import com.macedonga.visor.josh.ClaudeStatus
 import com.macedonga.visor.josh.PhoneClaude
 import com.macedonga.visor.josh.SPARK
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
-import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.outside.KitHost
 import com.macedonga.visor.settings.ActionPill
 import com.macedonga.visor.settings.CARD_RADIUS
-import com.macedonga.visor.settings.ToggleRow
 import com.macedonga.visor.settings.WidePill
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -57,8 +55,6 @@ interface JoshEntry {
 
     fun connection(): GlassesConnection
 
-    fun log(): EventLog
-
     fun assistantConfig(): AssistantConfigStore
 }
 
@@ -67,11 +63,11 @@ private const val JOSH_INSTRUCTIONS = "You are Claude, talking with Josh through
     "a person would say them aloud."
 
 /** One for the whole app, made at its start. */
-private var claudeCard: ClaudeCard? = null
+private var claudeStatus: ClaudeStatus? = null
 
 /**
- * Josh's Glasses: his parts (The Landing, the sermons, the Mom tab) reach the glasses in this process, Claude on the
- * glasses can open Claude on the phone, and Claude's card goes on the Display while Claude works.
+ * Josh's Glasses: his parts (The Landing, the sermons, the Mom tab) reach the glasses in this process, and Claude on the
+ * glasses can open Claude on the phone.
  */
 fun startFlavor(app: Application, kit: KitHost) {
     val entry = EntryPointAccessors.fromApplication(app, JoshEntry::class.java)
@@ -96,18 +92,17 @@ fun startFlavor(app: Application, kit: KitHost) {
             },
         )
     }
-    claudeCard = ClaudeCard(app, entry::assistant, entry.connection(), entry.log()).also {
+    claudeStatus = ClaudeStatus(entry::assistant, entry.connection()).also {
         it.start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 }
 
-/** His card on the home screen: Claude on the phone, the card on the Display, and his own parts. */
+/** His card on the home screen: what Claude is doing, Claude on the phone, and his own parts. */
 @Composable
 fun FlavorHomeCard(modifier: Modifier) {
     val context = LocalContext.current
-    val card = claudeCard ?: return
-    val on by card.on.collectAsStateWithLifecycle()
-    val phase by card.phase.collectAsStateWithLifecycle()
+    val status = claudeStatus ?: return
+    val phase by status.phase.collectAsStateWithLifecycle()
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
@@ -146,13 +141,6 @@ fun FlavorHomeCard(modifier: Modifier) {
             ActionPill("Sermons", { openParts(context, 1) })
             ActionPill("Mom", { openParts(context, 3) })
         }
-        ToggleRow(
-            "Claude's card on the Display",
-            on,
-            card::setOn,
-            sub = "Our spark on the glasses while Claude listens, thinks and answers.",
-            dense = true,
-        )
     }
 }
 

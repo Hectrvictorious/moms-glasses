@@ -5,8 +5,8 @@ Visor (pretendvisor/) answers it over binder with the glasses kit's own server a
 does. In place of The Landing's relay and editions branch, this computer serves the made-up day of landing_check.py,
 published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's name for this computer). The test
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
-Claude's tools as the model would, puts a sermon on the Display and reads it aloud, and lets the morning pass collect the
-taps.
+Claude's tools as the model would, puts a sermon on the Display and reads it aloud, puts the day's list in its own window
+on the Display and checks a line off with the band, and lets the morning pass collect the taps.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
 
@@ -352,8 +352,9 @@ def main():
     check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
-    # Six inside the glasses app: the sixth opens the Claude app on the phone.
-    check("Claude has the six tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "sermon_show", "sermon_close", "phone_claude"], str(s.get("tools")))
+    # Eight inside the glasses app: the last opens the Claude app on the phone.
+    check("Claude has the eight tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                         "sermon_show", "sermon_close", "phone_claude"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
     before = posts()
@@ -424,18 +425,73 @@ def main():
     call("sermon_close")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
-    # 8. The Briefing as the Display simulator draws it, with the card as it stands.
+    # 8. The day's list in its own window on the Display: a swipe on the band moves, a pinch checks a line off.
+    adb("shell", "am", "start", "-W", "-n", APP)
+    time.sleep(1)
+    if shows("‹ Shelf", 3):
+        tap("text", "‹ Shelf")
+    tap("text", "Today")
+    at = mark("Glasses")
+    shown = seek("On glasses") and tap("text", "On glasses")
+    lines = window(lambda w: amber(w) is not None, 15)
+    said = [l.get("text") or "" for l in (lines or [])]
+    left = next((int(m.group(1)) for m in (re.match(r"^(\d+) to go · 1 of \d+$", t) for t in said) if m), None)
+    check("On glasses on the Today tab puts the list on the Display, on the first line not done, in amber",
+          shown and amber(lines) == "Draft Sunday's sermon outline" and (said or [""])[0].startswith("Today, ") and left is not None,
+          f"tapped={shown} window={lines} {texts() if not shown else ''}")
+    screenshot("glasses-list.png")
+
+    def hint(lines):
+        """What the line he's on says under it: what a pinch does there."""
+        texts_ = [l.get("text") for l in (lines or [])]
+        i = next((k for k, l in enumerate(lines or []) if l.get("color") == "#F2A541"), None)
+        return texts_[i + 1] if i is not None and i + 1 < len(texts_) else None
+
+    check("the line he's on says a pinch checks it off", hint(lines) == "The one thing · 1:00 PM · Pinch to check off", str(lines))
+    before = posts()
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "select")
+    lines = window(lambda w: hint(w) == "The one thing · 1:00 PM · Done · pinch to undo", 10)
+    ticked = wait_log("Glasses", r"landing window: checked off i/t3", 10, at)
+    check("a pinch checks it off, and the window says so", ticked is not None and hint(lines) == "The one thing · 1:00 PM · Done · pinch to undo" and
+          any(re.match(rf"^{left - 1 if left else 0} to go · 1 of \d+$", l.get("text") or "") for l in (lines or [])), str(lines))
+    end = time.time() + 20
+    while posts() == before and time.time() < end:
+        time.sleep(0.5)
+    check("and the tap goes to The Landing", posts() > before, f"{posts() - before} sent")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: amber(w) == "Return the library books", 10)
+    check("a swipe on the band moves to the next line", amber(lines) == "Return the library books" and hint(lines) == "Reminder · Pinch to check off", str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: amber(w) == "Draft Sunday's sermon outline", 10)
+    check("a swipe back on the touchpad moves back", amber(lines) == "Draft Sunday's sermon outline", str(lines))
+    time.sleep(1)  # two pinches this close would be one pinch heard twice
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "select")
+    lines = window(lambda w: hint(w) == "The one thing · 1:00 PM · Pinch to check off", 10)
+    check("a pinch again puts it back", hint(lines) == "The one thing · 1:00 PM · Pinch to check off" and
+          wait_log("Glasses", r"landing window: put back i/t3", 10, at) is not None, str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the Today tab's button says so", gone and shows("On glasses", 10), f"gone={gone} {texts()}")
+    a = call("landing_show")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("Claude opens it", a.get("answered") and not a.get("error") and (a.get("text") or "").startswith("His Landing list is on the Display now")
+          and amber(lines) == "Draft Sunday's sermon outline", f"{a.get('text')} {lines}")
+    check("and the Today tab's button says it's on", shows("Off glasses", 10), str(texts()))
+    a = call("landing_close")
+    check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+
+    # 9. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)
     time.sleep(5)
     screenshot("glasses-briefing.png")
 
-    # 9. The morning pass takes every tap the phone sent, and refuses none.
+    # 10. The morning pass takes every tap the phone sent, and refuses none.
     res = agent("collect", work / "collect")
     check("the morning pass takes every tap from the phone and the glasses, refusing none",
           res.get("ok") is True and res.get("rejected") == 0 and res.get("held") == 0 and res.get("taps") == posts() - published,
           json.dumps(dict({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")}, posted=posts() - published))[:400])
 
-    # 10. Off again: the tools go.
+    # 11. Off again: the tools go.
     adb("shell", "am", "start", "-W", "-n", APP)
     tap("text", "Glasses")
     at = mark("Glasses")
