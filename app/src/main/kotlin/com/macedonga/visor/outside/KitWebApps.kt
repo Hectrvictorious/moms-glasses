@@ -36,6 +36,10 @@ import org.json.JSONObject
  * `{v, origin, session, rpc}` hands one JSON-RPC message to that session. A frame is "VDK1", a flags byte (1: more
  * follow), a message id (4 bytes, big endian), then the bytes. A session ends with its scan. Only the origins the
  * person allows in Settings > Apps get in, with the scopes chosen there; the Display lets only those scan at all.
+ *
+ * `{v, origin, session, launch, again}` needs no session: it asks [opener] to open one of this app's own windows on
+ * the Display, such as from a page in the glasses' app list, and the answer `{launch, ok, words}` goes back once on
+ * that scan. `again` is a page coming back to the front, which a window that just closed must not reopen.
  */
 @Singleton
 class KitWebApps @Inject constructor(
@@ -60,6 +64,9 @@ class KitWebApps @Inject constructor(
     fun start(dispatcher: Dispatcher) {
         this.dispatcher = dispatcher
     }
+
+    /** Opens the window a page names, for its origin; whether it opened, and words for the page. None: no windows. */
+    @Volatile var opener: (suspend (origin: String, window: String, again: Boolean) -> Pair<Boolean, String>)? = null
 
     fun scopesOf(origin: String): Set<Scope> = _grants.value[origin].orEmpty()
 
@@ -101,6 +108,9 @@ class KitWebApps @Inject constructor(
             return
         }
         if (message.optBoolean("open")) return open(connection, channel, requestId, origin, sessionId)
+        message.optString("launch").takeIf { it.isNotEmpty() }?.let { window ->
+            return openWindow(connection, channel, requestId, origin, window.take(40), message.optBoolean("again"))
+        }
         val rpc = message.optJSONObject("rpc") ?: return
         val session = sessions[sessionId]?.takeIf { it.origin == origin } ?: return log.add("VDK: a message for a closed web app session")
         session.rpc.receive(rpc.toString())
@@ -121,23 +131,40 @@ class KitWebApps @Inject constructor(
         log.add("VDK: the web app $origin connected through the glasses")
     }
 
+    private fun openWindow(connection: DataXConnection, channel: Int, requestId: String, origin: String, window: String, again: Boolean) {
+        log.add("VDK: the web app $origin asks for the window \"$window\"" + if (again) ", back in front" else "")
+        scope.launch {
+            val (ok, words) = runCatching { opener?.invoke(origin, window, again) }.getOrElse { false to "It didn't open: ${it.message}" }
+                ?: (false to "This app opens no windows for web apps.")
+            val answer = JSONObject().put("launch", window).put("ok", ok).put("words", words).toString()
+            advertise(connection, DataXConnection.mirror(channel), requestId, answer, 1)
+        }
+    }
+
+    /** [message] to a page as advertisements on its scan [requestId], in pieces of [CHUNK] bytes under message [id]. */
+    private suspend fun advertise(mux: DataXConnection, reply: Int, requestId: String, message: String, id: Int) {
+        val bytes = message.encodeToByteArray()
+        var at = 0
+        do {
+            val end = minOf(bytes.size, at + CHUNK)
+            val last = end == bytes.size
+            val frame = MAGIC + byteArrayOf(if (last) 0 else MORE.toByte()) + ByteBuffer.allocate(4).putInt(id).array() + bytes.copyOfRange(at, end)
+            runCatching { mux.send(reply, advertisement(requestId, frame), messageType = ADVERTISEMENT) }
+            at = end
+        } while (!last)
+    }
+
+    private fun advertisement(requestId: String, frame: ByteArray): ByteArray =
+        Wire.fieldString(1, requestId) + Wire.fieldString(2, ADDRESS) + Wire.fieldString(3, NAME) +
+            Wire.fieldVarint(4, RSSI) + Wire.fieldBytes(8, Wire.fieldVarint(1, COMPANY.toLong()) + Wire.fieldBytes(2, frame)) +
+            Wire.fieldVarint(10, System.currentTimeMillis()) + Wire.fieldVarint(11, 1)
+
     // One page's session: what Visor says goes out in order, as advertisements on the session's scan.
     private inner class Session(val origin: String, private val mux: DataXConnection, private val reply: Int, private val requestId: String, dispatcher: Dispatcher) {
         private val out = Channel<String>(Channel.UNLIMITED)
         private val messageIds = AtomicInteger(0)
         private val sender = scope.launch {
-            for (message in out) {
-                val bytes = message.encodeToByteArray()
-                val id = messageIds.incrementAndGet()
-                var at = 0
-                do {
-                    val end = minOf(bytes.size, at + CHUNK)
-                    val last = end == bytes.size
-                    val frame = MAGIC + byteArrayOf(if (last) 0 else MORE.toByte()) + ByteBuffer.allocate(4).putInt(id).array() + bytes.copyOfRange(at, end)
-                    runCatching { mux.send(reply, advertisement(frame), messageType = ADVERTISEMENT) }
-                    at = end
-                } while (!last)
-            }
+            for (message in out) advertise(mux, reply, requestId, message, messageIds.incrementAndGet())
         }
         val rpc = JsonRpcSession(dispatcher, Caller(WEB_UID, origin, network = true), send = { out.trySend(it).isSuccess }, close = { out.close() })
 
@@ -146,11 +173,6 @@ class KitWebApps @Inject constructor(
             out.close()
             sender.cancel()
         }
-
-        private fun advertisement(frame: ByteArray): ByteArray =
-            Wire.fieldString(1, requestId) + Wire.fieldString(2, ADDRESS) + Wire.fieldString(3, NAME) +
-                Wire.fieldVarint(4, RSSI) + Wire.fieldBytes(8, Wire.fieldVarint(1, COMPANY.toLong()) + Wire.fieldBytes(2, frame)) +
-                Wire.fieldVarint(10, System.currentTimeMillis()) + Wire.fieldVarint(11, 1)
     }
 
     private fun readGrants(): Map<String, Set<Scope>> {

@@ -7,7 +7,7 @@ published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's 
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
 Claude's tools as the model would, puts a sermon on the Display and reads it aloud, puts the day's list in its own window
 on the Display and checks a line off with the band, links a pretend boat app (boat_world.py) and puts the next boats on
-the Display, and lets the morning pass collect the taps. Last, a newer release of the app on a pretend GitHub installs
+the Display, opens both windows as their pages in the glasses' app list ask, and lets the morning pass collect the taps. Last, a newer release of the app on a pretend GitHub installs
 itself: once from the notice's Install, and once while the glasses are away.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
@@ -32,6 +32,8 @@ DRIVE = f"{VISOR}/com.hectrvictorious.pretendvisor.Drive"
 BRIEFING = f"{VISOR}/com.hectrvictorious.pretendvisor.BriefingActivity"
 MAIN = f"{PKG}/com.macedonga.visor.MainActivity"
 UPDATES = f"{PKG}/com.macedonga.visor.testphone.TestPhoneReceiver"
+# Where his app list pages live: the only site whose pages open his windows.
+PAGES = "https://hectrvictorious.github.io"
 # The app as built for the test phone (9.0.0, on the phone) and the newer one its pretend GitHub offers.
 OLD_APK = Path(os.environ.get("OLD_GLASSES", ROOT / "out" / "glasses.apk"))
 NEW_APK = Path(os.environ.get("NEW_GLASSES", ROOT / "out" / "joshs-glasses-9.0.1.apk"))
@@ -599,6 +601,24 @@ def main():
     a = call("landing_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
 
+    # 8b. From the glasses' app list: the Landing's page there asks the phone for the window (on the Display, through
+    #     its Bluetooth scans; here the test phone hands the ask over). Back in front right after back, the page doesn't
+    #     reopen it, and no other site's page opens anything.
+    at = mark("Visor")
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "landing")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("Landing in the glasses' app list opens the list's window", amber(lines) == "Draft Sunday's sermon outline" and
+          wait_log("Visor", r"Test phone: web launch landing: ok=true, Your Landing list is open\.", 10, at) is not None, f"{lines} {log('Visor')[-800:]}")
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "landing", "--ez", "again", "true")
+    check("its page, back in front right after back, doesn't reopen it", gone and
+          wait_log("Visor", r"Test phone: web launch landing: ok=false, closed", 10, at) is not None and window(lambda w: w is not None, 3) is None,
+          log("Visor")[-800:])
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", "https://example.com", "--es", "window", "landing")
+    check("another site's page opens nothing", wait_log("Visor", r"Test phone: web launch landing: ok=false, Only Josh's own pages", 10, at) is not None
+          and window(lambda w: w is not None, 3) is None, log("Visor")[-800:])
+
     # 9. The boat app: its timetable and weather, and with its family link the car reservations and his planned trip; in
     #    its own window on the Display, a swipe for the later boats; and for Claude.
     fam = Family()
@@ -675,6 +695,13 @@ def main():
     check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
     a = call("boat_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    at = mark("Visor")
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "boat")
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
+    check("Boat in the glasses' app list opens the boat's window", boat_lines(lines)[:1] == ["Swan's Island Boat"] and
+          wait_log("Visor", r"Test phone: web launch boat: ok=true, The boat is open\.", 10, at) is not None, f"{lines} {log('Visor')[-800:]}")
+    broadcast(DRIVE, "test.BACK")
+    check("and back closes it", window(lambda w: w is None, 10) is None)
 
     # 10. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)

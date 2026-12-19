@@ -69,8 +69,11 @@ class WebApps @Inject constructor(
         scans.stop(channelId)
     }
 
-    /** Add a page, from the Display's CREATE or the Add sheet, with Meta's [manifest] (base64) for a catalogue app. */
-    fun add(name: String, url: String, manifest: String? = null): AddResult {
+    /**
+     * Add a page, from the Display's CREATE or the Add sheet, with Meta's [manifest] (base64) for a catalogue app, and
+     * the address of its [icon] for the glasses' app list.
+     */
+    fun add(name: String, url: String, manifest: String? = null, icon: String? = null): AddResult {
         val uri = Uri.parse(url)
         if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return AddResult.NOT_HTTPS
         synchronized(lock) {
@@ -80,9 +83,9 @@ class WebApps @Inject constructor(
             if (list.size >= MAX_APPS) return AddResult.FULL
             val keys = fields.mapNotNull(::entryKey).toSet()
             val key = generateSequence(0) { it + 1 }.map { "$PREFIX$it" }.first { it !in keys }
-            // DisplayConfig {1 item {1 title}, 2 url, 3 signedWebAppManifest}: the manifest goes in as the catalogue sent it.
+            // DisplayConfig {1 item {1 title, 2 icon}, 2 url, 3 signedWebAppManifest}: the manifest goes in as the catalogue sent it.
             val config = listOfNotNull(
-                message(1, listOf(text(1, name.ifEmpty { uri.host.orEmpty() }))),
+                message(1, listOfNotNull(text(1, name.ifEmpty { uri.host.orEmpty() }), icon?.takeIf { it.startsWith("https://") }?.let { text(2, it) })),
                 text(2, url),
                 manifest?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }?.let { ProtoField(3, 2, bytes = it) },
             )
@@ -153,8 +156,12 @@ class WebApps @Inject constructor(
     }
 
     /** Get cookies: none. The phone's jar is no web app's business, whatever address it names. */
-    private fun cookies(f: Wire.Fields): ByteArray =
-        Wire.fieldBytes(1, f.bytes(1)) + Wire.fieldString(2, f.bytes(2).decodeToString())
+    private fun cookies(f: Wire.Fields): ByteArray {
+        val url = f.bytes(2).decodeToString()
+        // When the Display asks is not known yet: the page's address without its query says which page, and no more.
+        log.add("Web apps: the Display asked for cookies for ${url.substringBefore('?').substringBefore('#')}; none given")
+        return Wire.fieldBytes(1, f.bytes(1)) + Wire.fieldString(2, url)
+    }
 
     /** WebappAppInfo {1 partnerKey, 2 appName, 3 appUrl, 4 iconUrl}. */
     private fun info(app: WebApp): ByteArray =

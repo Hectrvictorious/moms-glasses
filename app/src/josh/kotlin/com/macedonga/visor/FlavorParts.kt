@@ -30,6 +30,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hectrvictorious.rehearse.Glasses
 import com.hectrvictorious.rehearse.JoshParts
 import com.hectrvictorious.rehearse.RehearseActivity
+import com.macedonga.visor.connection.WebAppBluetooth
+import com.macedonga.visor.connection.WebApps
 import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
@@ -37,11 +39,14 @@ import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.josh.ClaudeStatus
+import com.macedonga.visor.josh.Launchers
 import com.macedonga.visor.josh.PhoneClaude
 import com.macedonga.visor.josh.SPARK
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
+import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.outside.KitHost
+import com.macedonga.visor.outside.KitWebApps
 import com.macedonga.visor.pairs.pairPrefs
 import com.macedonga.visor.settings.ActionPill
 import com.macedonga.visor.settings.CARD_RADIUS
@@ -64,6 +69,14 @@ interface JoshEntry {
     fun connection(): GlassesConnection
 
     fun assistantConfig(): AssistantConfigStore
+
+    fun webApps(): WebApps
+
+    fun webAppBluetooth(): WebAppBluetooth
+
+    fun kitWebApps(): KitWebApps
+
+    fun log(): EventLog
 }
 
 private const val JOSH_INSTRUCTIONS = "You are Claude, talking with Josh through his Meta Ray-Ban Display glasses. He hears you through " +
@@ -103,6 +116,9 @@ fun startFlavor(app: Application, kit: KitHost) {
     claudeStatus = ClaudeStatus(entry::assistant, entry.connection()).also {
         it.start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
+    // The Landing and the boat in the glasses' app list, each opening its window.
+    Launchers(app, glasses, entry.connection(), entry.webApps(), entry.webAppBluetooth(), entry.kitWebApps(), entry.log())
+        .start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
 }
 
 /** His card on the home screen: what Claude is doing, his wake phrase, Claude on the phone, and his own parts. */
