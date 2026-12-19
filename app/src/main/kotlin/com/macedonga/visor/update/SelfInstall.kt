@@ -90,7 +90,7 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
      * running) and hands it to Android; whether that went, and what to tell Josh. [tapped]: Josh's Glasses' own Install,
      * so a tap Android still wants is asked for at once. Blocks: not on the main thread.
      */
-    suspend fun install(release: Release, before: suspend () -> Unit = {}, tapped: Boolean = false): Pair<Boolean, String> {
+    suspend fun install(release: Release, tapped: Boolean = false, before: suspend () -> Unit = {}): Pair<Boolean, String> {
         if (!allowed()) {
             return false to if (JOSH) "Your phone doesn't let Josh's Glasses install its updates yet (Install unknown apps)."
             else "Her phone doesn't allow Super Twila to install updates yet (Install unknown apps)."
