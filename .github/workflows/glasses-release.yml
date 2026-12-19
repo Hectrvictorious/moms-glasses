@@ -1,9 +1,9 @@
-# Builds Josh's Glasses, Josh's own app (The Landing on his glasses, Claude's tools in Visor, and Rehearse, his sermon
-# reader), signed, for a tag glasses-v1.2.3, and publishes it as a GitHub release that is never marked "latest": Super
+# Builds Josh's Glasses, Josh's own glasses app (the josh flavor of :app, with The Landing, Rehearse, his sermon
+# reader, and the Mom tab), signed, for a tag glasses-v1.2.3, and publishes it as a GitHub pre-release, never marked "latest": Super
 # Twila on his mother's phone updates from this repository's latest release, which stays hers.
-# Run it by hand for a draft release of the branch it runs on.
+# Run it by hand to publish the branch it runs on as a pre-release; GitHub's latest is never a pre-release, so hers stays hers.
 #
-# Secrets: VISOR_KEYSTORE_BASE64, VISOR_KEYSTORE_PASSWORD, VISOR_KEY_ALIAS (the same key as Super Twila's).
+# Secrets: the same six as Super Twila's release (the key and Meta's three app tokens).
 name: Josh's Glasses release
 
 on:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version for the draft release, without glasses-v (for example 0.1.0)"
+        description: "Version to publish, without glasses-v (for example 0.1.0)"
         required: true
 
 permissions:
@@ -68,14 +68,22 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Restore the release key
+      # Josh's Glasses is the glasses app itself now, so it needs Meta's app tokens as Super Twila does.
+      - name: Check the secrets and restore the release key
         env:
           KEYSTORE_BASE64: ${{ secrets.VISOR_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VISOR_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.VISOR_KEY_ALIAS }}
+          META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
+          META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
+          META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "error: the VISOR_KEYSTORE_BASE64 secret is not set" >&2
-            exit 1
-          fi
+          for secret in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS META_HW_TOKEN META_AR_TOKEN META_FRL_TOKEN; do
+            if [ -z "${!secret}" ]; then
+              echo "error: the VISOR_$secret secret is not set" >&2
+              exit 1
+            fi
+          done
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/visor-release.p12"
 
       - name: Build and test the release APK
@@ -85,13 +93,16 @@ jobs:
           VISOR_KEY_ALIAS: ${{ secrets.VISOR_KEY_ALIAS }}
           GLASSES_VERSION_NAME: ${{ steps.version.outputs.name }}
           GLASSES_VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: ./gradlew :rehearse:testDebugUnitTest :rehearse:assembleRelease
+          VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
+          VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
+          VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
+        run: ./gradlew :rehearse:testDebugUnitTest :app:testJoshDebugUnitTest :app:assembleJoshRelease
 
       - name: Name the APK
         env:
           NAME: ${{ steps.version.outputs.name }}
         run: |
-          apk=rehearse/build/outputs/apk/release/rehearse-release.apk
+          apk=app/build/outputs/apk/josh/release/app-josh-release.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep "certificate SHA-256"
           mkdir -p dist
           cp "$apk" "dist/joshs-glasses-$NAME.apk"
@@ -101,14 +112,14 @@ jobs:
         with:
           subject-path: dist/*.apk
 
-      - name: Publish the release, never as the latest
+      - name: Publish a pre-release, never the latest
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.version.outputs.name }}
           DRAFT: ${{ steps.version.outputs.draft }}
         run: |
-          flags=(--title "Josh's Glasses $NAME" --notes "Josh's Glasses: The Landing on his glasses, Claude's tools in Visor, and his sermon reader. Install joshs-glasses-$NAME.apk on his phone, beside Visor." --latest=false)
-          if [ "$DRAFT" = "true" ]; then flags+=(--draft --target "$GITHUB_SHA"); fi
+          flags=(--title "Josh's Glasses $NAME" --notes "Josh's Glasses: his own glasses app (Super Twila's code, his name), with Claude, The Landing, his sermons and the Mom tab. Install joshs-glasses-$NAME.apk on his phone." --latest=false --prerelease)
+          if [ "$DRAFT" = "true" ]; then flags+=(--target "$GITHUB_SHA"); fi
           gh release create "glasses-v$NAME" "dist/joshs-glasses-$NAME.apk" "dist/joshs-glasses-$NAME.apk.sha256" "${flags[@]}"
 
       - name: Remove the release key

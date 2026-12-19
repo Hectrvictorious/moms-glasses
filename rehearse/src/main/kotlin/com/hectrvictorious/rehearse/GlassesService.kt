@@ -54,7 +54,7 @@ class GlassesService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun glasses() = (application as GlassesApp).glasses
+    private fun glasses() = JoshParts.glasses(this)
 
     companion object {
         private const val CHANNEL = "glasses"
@@ -79,6 +79,7 @@ class GlassesService : Service() {
 class GlassesStart : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        if ((context.applicationContext as GlassesApp).glasses.connecting.value) GlassesService.start(context)
+        val glasses = JoshParts.glasses(context)
+        if (!glasses.embedded && glasses.connecting.value) GlassesService.start(context)
     }
 }

@@ -46,19 +46,20 @@ jobs:
         with:
           cache-read-only: true
 
-      # Two builds of the same code: 9.0.0 goes on the phone, 9.0.1 is the "latest release" it updates itself to.
-      # The screen helper is built beside them, with the same debug key, as a release builds it with the release key,
-      # and Josh's Glasses, Josh's own app, with its tests and the pretend Visor it is tried with.
+      # Two builds of the same code: 9.0.0 goes on the phone, 9.0.1 is the "latest release" it updates itself to, for
+      # Super Twila and for Josh's Glasses alike. The screen helper is built beside them, with the same debug key, as a
+      # release builds it with the release key, and the pretend Visor Josh's Glasses is tried with.
       - name: Build the test phone's two versions, the screen helper, Josh's Glasses and the pretend Visor
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug :rehearse:assembleDebug :rehearse:testDebugUnitTest :pretendvisor:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk out/old.apk
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 GLASSES_VERSION_NAME=9.0.0 GLASSES_VERSION_CODE=900 ./gradlew :app:assembleTwilaDebug :app:testTwilaDebugUnitTest :helper:assembleDebug :app:assembleJoshDebug :rehearse:testDebugUnitTest :pretendvisor:assembleDebug
+          cp app/build/outputs/apk/twila/debug/app-twila-debug.apk out/old.apk
           cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
-          cp rehearse/build/outputs/apk/debug/rehearse-debug.apk out/glasses.apk
+          cp app/build/outputs/apk/josh/debug/app-josh-debug.apk out/glasses.apk
           cp pretendvisor/build/outputs/apk/debug/pretendvisor-debug.apk out/pretendvisor.apk
-          VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 ./gradlew :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk out/super-twila-9.0.1.apk
+          VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 GLASSES_VERSION_NAME=9.0.1 GLASSES_VERSION_CODE=901 ./gradlew :app:assembleTwilaDebug :app:assembleJoshDebug
+          cp app/build/outputs/apk/twila/debug/app-twila-debug.apk out/super-twila-9.0.1.apk
+          cp app/build/outputs/apk/josh/debug/app-josh-debug.apk out/joshs-glasses-9.0.1.apk
 
       - name: A browser for Josh's page
         run: |
@@ -97,6 +98,8 @@ jobs:
         env:
           PY: .venv/bin/python
           LANDING: the-landing
+          # Her phone takes a real key from the Mom tab (e2e.py); without the secret that check is skipped.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           api-level: 35
           target: google_apis

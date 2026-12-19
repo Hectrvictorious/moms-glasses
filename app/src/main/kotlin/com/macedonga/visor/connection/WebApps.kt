@@ -3,7 +3,6 @@ package com.macedonga.visor.connection
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import android.webkit.CookieManager
 import com.macedonga.visor.R
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.protocol.Wire
@@ -70,8 +69,11 @@ class WebApps @Inject constructor(
         scans.stop(channelId)
     }
 
-    /** Add a page, from the Display's CREATE or the Add sheet, with Meta's [manifest] (base64) for a catalogue app. */
-    fun add(name: String, url: String, manifest: String? = null): AddResult {
+    /**
+     * Add a page, from the Display's CREATE or the Add sheet, with Meta's [manifest] (base64) for a catalogue app, and
+     * the address of its [icon] for the glasses' app list.
+     */
+    fun add(name: String, url: String, manifest: String? = null, icon: String? = null): AddResult {
         val uri = Uri.parse(url)
         if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return AddResult.NOT_HTTPS
         synchronized(lock) {
@@ -81,13 +83,8 @@ class WebApps @Inject constructor(
             if (list.size >= MAX_APPS) return AddResult.FULL
             val keys = fields.mapNotNull(::entryKey).toSet()
             val key = generateSequence(0) { it + 1 }.map { "$PREFIX$it" }.first { it !in keys }
-            // DisplayConfig {1 item {1 title}, 2 url, 3 signedWebAppManifest}: the manifest goes in as the catalogue sent it.
-            val config = listOfNotNull(
-                message(1, listOf(text(1, name.ifEmpty { uri.host.orEmpty() }))),
-                text(2, url),
-                manifest?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }?.let { ProtoField(3, 2, bytes = it) },
-            )
-            if (!write(fields + message(DISPLAY_CONFIGS, listOf(text(1, key), message(2, config))))) return AddResult.NOT_CONNECTED
+            val signed = manifest?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+            if (!write(fields + WebAppEntries.entry(key, name, url, icon, signed))) return AddResult.NOT_CONNECTED
             val s = settings.get()
             if (!asBool(s.value(DEVELOPER_MODE)) && !s.write(DEVELOPER_MODE, "true")) log.add("Web apps: developer mode did not go on")
         }
@@ -107,7 +104,25 @@ class WebApps @Inject constructor(
         write(fields.map { f -> if (entryKey(f) == key) renamed(f, name) else f })
     }
 
-    private fun ready() = connection.get().state.value.link == LinkState.READY && settings.get().state.value.readAt != null
+    /** The entry for page [from] opens [to] instead, as [name] with [icon], and keeps its key. False if there is none. */
+    fun move(from: String, to: String, name: String, icon: String? = null): Boolean = synchronized(lock) {
+        val fields = current() ?: return false
+        val moved = WebAppEntries.moved(fields, from, to, name, icon) ?: return false
+        write(moved).also { if (it) log.add("Web apps: ${Uri.parse(from).path} now opens ${Uri.parse(to).path}") }
+    }
+
+    /** Icons written as a bare address, which keep the Display from reading the list, made into Image {1 uri}. How many. */
+    fun mendIcons(): Int = synchronized(lock) {
+        val fields = current() ?: return 0
+        var mended = 0
+        val out = fields.map { f -> WebAppEntries.mended(f)?.also { mended++ } ?: f }
+        if (mended == 0 || !write(out)) return 0
+        log.add("Web apps: mended $mended icon${if (mended == 1) "" else "s"} the Display could not read")
+        mended
+    }
+
+    /** Connected, with the glasses' settings read: the list can be changed. */
+    fun ready() = connection.get().state.value.link == LinkState.READY && settings.get().state.value.readAt != null
 
     /** The setting as it is now, read into fields; null when it cannot be changed safely (not connected, unreadable). */
     private fun current(): List<ProtoField>? {
@@ -153,19 +168,12 @@ class WebApps @Inject constructor(
         }
     }
 
-    /** Get cookies: the phone's own jar for the page's address, as cookies for its host. */
+    /** Get cookies: none. The phone's jar is no web app's business, whatever address it names. */
     private fun cookies(f: Wire.Fields): ByteArray {
         val url = f.bytes(2).decodeToString()
-        val host = Uri.parse(url).host.orEmpty()
-        val jar = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
-        val cookies = jar.split(";").map { it.trim().split("=", limit = 2) }.filter { it.size == 2 }.fold(ByteArray(0)) { out, (name, value) ->
-            out + Wire.fieldBytes(
-                3,
-                Wire.fieldString(1, name) + Wire.fieldString(2, value) +
-                    Wire.fieldString(3, host) + Wire.fieldString(4, "/"),
-            )
-        }
-        return Wire.fieldBytes(1, f.bytes(1)) + Wire.fieldString(2, url) + cookies
+        // When the Display asks is not known yet: the page's address without its query says which page, and no more.
+        log.add("Web apps: the Display asked for cookies for ${url.substringBefore('?').substringBefore('#')}; none given")
+        return Wire.fieldBytes(1, f.bytes(1)) + Wire.fieldString(2, url)
     }
 
     /** WebappAppInfo {1 partnerKey, 2 appName, 3 appUrl, 4 iconUrl}. */
@@ -173,19 +181,11 @@ class WebApps @Inject constructor(
         Wire.fieldString(1, app.key) + Wire.fieldString(2, app.name) +
             Wire.fieldString(3, app.url) + Wire.fieldString(4, app.icon)
 
-    /** PartnerAppSettings {3 displayConfigs: map entry {1 key, 2 DisplayConfig {1 Item {1 title, 2 icon}, 2 url}}}. */
+    /** PartnerAppSettings {3 displayConfigs}: see [WebAppEntries]. */
     private fun appsIn(value: String): List<WebApp> =
         value.takeIf { it.isNotEmpty() }?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }?.let(::parseProto)?.let(::apps).orEmpty()
 
-    private fun apps(fields: List<ProtoField>): List<WebApp> = fields.filter { it.number == DISPLAY_CONFIGS }.mapNotNull { entry ->
-        val e = parseProto(entry.bytes) ?: return@mapNotNull null
-        val key = e.firstOrNull { it.number == 1 }?.bytes?.decodeToString() ?: return@mapNotNull null
-        val config = e.firstOrNull { it.number == 2 }?.bytes?.let(::parseProto) ?: return@mapNotNull null
-        val url = config.firstOrNull { it.number == 2 }?.bytes?.decodeToString()?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
-        val item = config.firstOrNull { it.number == 1 }?.bytes?.let(::parseProto).orEmpty()
-        val name = item.firstOrNull { it.number == 1 }?.bytes?.decodeToString().orEmpty()
-        WebApp(key, name.ifEmpty { Uri.parse(url).host.orEmpty() }, url, item.firstOrNull { it.number == 2 }?.bytes?.decodeToString().orEmpty())
-    }
+    private fun apps(fields: List<ProtoField>): List<WebApp> = fields.filter { it.number == DISPLAY_CONFIGS }.mapNotNull(WebAppEntries::appOf)
 
     /** [entry] with its item's title set to [name]; every other field kept as it was. */
     private fun renamed(entry: ProtoField, name: String): ProtoField {
@@ -199,8 +199,7 @@ class WebApps @Inject constructor(
         })
     }
 
-    private fun entryKey(entry: ProtoField): String? =
-        entry.takeIf { it.number == DISPLAY_CONFIGS }?.let { parseProto(it.bytes) }?.firstOrNull { it.number == 1 }?.bytes?.decodeToString()
+    private fun entryKey(entry: ProtoField): String? = WebAppEntries.keyOf(entry)
 
     private fun text(number: Int, value: String) = ProtoField(number, 2, bytes = value.encodeToByteArray())
 

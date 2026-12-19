@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <!-- Josh's Glasses: a deep night-blue field, so it never passes for Super Twila's red or Visor's black. -->
+  <path android:pathData="M0,0 H108 V108 H0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:type="radial" android:centerX="47" android:centerY="38" android:gradientRadius="88"
+        android:startColor="#22305A" android:endColor="#0B1024"/>
+    </aapt:attr>
+  </path>
+</vector>

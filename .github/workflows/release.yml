@@ -136,13 +136,13 @@ jobs:
           VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
-        run: ./gradlew :app:assembleRelease :helper:assembleRelease
+        run: ./gradlew :app:assembleTwilaRelease :helper:assembleRelease
 
       - name: Check the signatures and name the APKs
         env:
           NAME: ${{ steps.version.outputs.name }}
         run: |
-          apk=app/build/outputs/apk/release/app-release.apk
+          apk=app/build/outputs/apk/twila/release/app-twila-release.apk
           helper=helper/build/outputs/apk/release/helper-release.apk
           signer() { "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$1" | grep "certificate SHA-256"; }
           signer "$apk"

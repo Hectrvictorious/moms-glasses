@@ -107,9 +107,12 @@ object Acts {
     const val SCREEN_KEY = "screen_key"
     const val SCREEN_TYPE = "screen_type"
 
+    /** A new Claude API key for her assistant, in [Ask.text]. Kept only if Claude takes it. */
+    const val AI_KEY = "ai_key"
+
     /** Meant for the picture Josh is looking at: done soon, or not at all. */
     val SCREEN_HANDS = setOf(SCREEN_TAP, SCREEN_SWIPE, SCREEN_KEY, SCREEN_TYPE)
-    val ALL = setOf(CHECK, FOCUS_ON, BOOST_UP, BOOST_DOWN, RECONNECT, SEND_LOG, UPDATE, SCREEN_START, SCREEN_STOP, SCREEN_STILL) + SCREEN_HANDS
+    val ALL = setOf(CHECK, FOCUS_ON, BOOST_UP, BOOST_DOWN, RECONNECT, SEND_LOG, UPDATE, SCREEN_START, SCREEN_STOP, SCREEN_STILL, AI_KEY) + SCREEN_HANDS
 }
 
 /** What her phone hands the page in a [Hello]. */

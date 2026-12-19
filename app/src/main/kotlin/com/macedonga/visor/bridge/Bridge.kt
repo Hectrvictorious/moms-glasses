@@ -9,6 +9,9 @@ import android.os.PowerManager
 import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.Hearing
+import com.macedonga.visor.core.assistant.ModelsError
+import com.macedonga.visor.core.assistant.Provider
+import com.macedonga.visor.core.assistant.listModels
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.phone.CallHealth
 import com.macedonga.visor.update.SelfInstall
@@ -421,7 +424,45 @@ class Bridge @Inject constructor(
             }
             Acts.SCREEN_STILL -> if (visit.active) visit.heard()
             Acts.SCREEN_TAP, Acts.SCREEN_SWIPE, Acts.SCREEN_KEY, Acts.SCREEN_TYPE -> hands(ask)
+            Acts.AI_KEY -> aiKey(ask)
         }
+    }
+
+    /**
+     * A new Claude key from Josh: tried with Claude first (its list of models), and kept only if Claude takes it, so a
+     * wrong one never replaces a key that works. The key itself is never logged or sent back, only its last four.
+     */
+    private suspend fun aiKey(ask: Ask) {
+        val key = BridgeRules.claudeKey(ask.text)
+        if (key == null) {
+            done(ask, false, "That doesn't look like a Claude API key (one word starting sk-ant-). Her key is unchanged.")
+            return
+        }
+        val before = assistant.config.value
+        val trouble = try {
+            listModels(before.copy(provider = Provider.CLAUDE, apiKey = key))
+            null
+        } catch (e: ModelsError) {
+            if (e.refused) "Claude refused that key (${e.message})." else "Claude couldn't check that key (${e.message})."
+        } catch (e: java.io.IOException) {
+            "Her phone couldn't reach Claude to check the key (${e.javaClass.simpleName})."
+        }
+        if (trouble != null) {
+            log.add("Bridge: a new Claude key from Josh didn't work, so her key is unchanged")
+            done(ask, false, "$trouble Her key is unchanged.")
+            return
+        }
+        if (before.provider != Provider.CLAUDE) assistant.switchProvider(Provider.CLAUDE)
+        val old = before.apiKey.takeIf { before.provider == Provider.CLAUDE && it.isNotBlank() }
+        assistant.update { it.copy(apiKey = key) }
+        log.add("Bridge: Josh set a new Claude key, ending ${key.takeLast(4)}")
+        val report = status(System.currentTimeMillis())
+        if (send(report)) reporter.sent(report, report.t)
+        done(
+            ask, true,
+            "Her phone took the key ending ${key.takeLast(4)}, and Claude answered with it." +
+                (old?.let { " It replaced the key ending ${it.takeLast(4)}." } ?: ""),
+        )
     }
 
     /** A tap, swipe, key or typing on her screen. Only a failure is answered: the next picture shows the rest. */
@@ -558,6 +599,7 @@ class Bridge @Inject constructor(
         Acts.SCREEN_SWIPE -> "scroll her screen"
         Acts.SCREEN_KEY -> "press a button on her screen"
         Acts.SCREEN_TYPE -> "type on her screen"
+        Acts.AI_KEY -> "set a new Claude key"
         else -> act
     }
 

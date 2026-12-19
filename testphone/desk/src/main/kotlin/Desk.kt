@@ -1,7 +1,16 @@
 @file:OptIn(KitInternal::class)
 
+import com.hectrvictorious.rehearse.boat.BoatBook
+import com.hectrvictorious.rehearse.boat.BoatEnds
+import com.hectrvictorious.rehearse.boat.BoatNow
+import com.hectrvictorious.rehearse.boat.FamilyKey
+import com.hectrvictorious.rehearse.glasses.BoatScreen
+import com.hectrvictorious.rehearse.glasses.BoatWindow
 import com.hectrvictorious.rehearse.glasses.CardView
 import com.hectrvictorious.rehearse.glasses.GlassesTools
+import com.hectrvictorious.rehearse.glasses.LandingScreen
+import com.hectrvictorious.rehearse.glasses.ListDay
+import com.hectrvictorious.rehearse.glasses.ListWindow
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
@@ -17,6 +26,8 @@ import com.hectrvictorious.rehearse.landing.Today
 import com.macedonga.visor.kit.protocol.BriefingCard
 import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.KitJson
+import com.macedonga.visor.kit.protocol.LayoutNode
+import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.protocol.problem
 import java.io.File
 import com.hectrvictorious.rehearse.mom.Act
@@ -44,7 +55,8 @@ import kotlinx.serialization.json.JsonPrimitive
 // Josh's phone at a desk: the app's own code for The Landing, the Display card and Claude's tools, run with no phone.
 // Each run is one step, and the book keeps itself in --dir between runs as the phone keeps it in its files.
 //
-//   desk --dir D --key-file K [--edition URL] [--relay URL] [--archive URL] [--sermons DIR] [--now MS] COMMAND
+//   desk --dir D --key-file K [--edition URL] [--relay URL] [--archive URL] [--sermons DIR] [--now MS]
+//        [--boat-site URL] [--boat-relay URL] [--boat-key-file F] COMMAND
 //   sync | today | flush | tick KEY [undo] | add WORDS | card | click ID | tool NAME [ARGS_JSON] | specs | simulator DIR
 //
 // Each prints one line of JSON.
@@ -73,12 +85,21 @@ fun main(args: Array<String>) = runBlocking {
     val now: () -> Long = opts["now"]?.toLong()?.let { fixed -> { fixed } } ?: System::currentTimeMillis
     val book = LandingBook(key, FileShelf(dir), HttpNet("desk"), ends, now)
     val shown = File(dir, "prompter.txt")
+    val listed = File(dir, "window.txt")
+    // The boat app: its live site unless told otherwise, and its family's news with a family link in --boat-key-file.
+    val boatEnds = BoatEnds(opts["boat-site"] ?: BoatEnds.LIVE.site, opts["boat-relay"] ?: BoatEnds.LIVE.relay)
+    val boat = BoatBook(FileShelf(File(dir, "boat")), HttpNet("desk"), { boatEnds }, now)
+    opts["boat-key-file"]?.let { boat.use(FamilyKey.from(File(it).readText()) ?: fail("no family link in the boat key file")) }
+    val boated = File(dir, "boat.txt")
     val tools = GlassesTools(
         book = { book },
         shelf = DirShelf(opts["sermons"]?.let(::File)),
         prompter = { FilePrompter(shown) },
         scope = this,
         clock = now,
+        window = { FileList(listed, book) },
+        boat = { boat },
+        boatWindow = { FileBoat(boated, boat, now) },
     )
     val out: JsonElement = when (rest.firstOrNull()) {
         "sync" -> { book.sync(); obj("status" to status(book), "today" to today(book.today())) }
@@ -115,7 +136,12 @@ fun main(args: Array<String>) = runBlocking {
         "tool" -> {
             val name = rest.getOrElse(1) { fail("tool needs a name") }
             val reply = tools.answer(name, rest.getOrNull(2)?.let { Json.parseToJsonElement(it) } ?: JsonObject(emptyMap()))
-            obj("text" to JsonPrimitive(reply.text), "error" to JsonPrimitive(reply.error), "prompter" to (shown.takeIf { it.exists() }?.readText()?.let(::JsonPrimitive) ?: JsonNull))
+            obj(
+                "text" to JsonPrimitive(reply.text), "error" to JsonPrimitive(reply.error),
+                "prompter" to (shown.takeIf { it.exists() }?.readText()?.let(::JsonPrimitive) ?: JsonNull),
+                "window" to (listed.takeIf { it.exists() }?.readLines()?.let { JsonArray(it.map(::JsonPrimitive)) } ?: JsonNull),
+                "boat" to (boated.takeIf { it.exists() }?.readLines()?.let { JsonArray(it.map(::JsonPrimitive)) } ?: JsonNull),
+            )
         }
         "simulator" -> {
             // The Display simulator's own drawing code, from kit-fake, for a browser to draw the card with.
@@ -179,6 +205,33 @@ private class FilePrompter(private val file: File) : Teleprompter {
     }
 }
 
+/** The list's own window as a file: its texts as the Display would show them, top to bottom, or nothing once closed. */
+private class FileList(private val file: File, private val book: LandingBook) : LandingScreen {
+    override suspend fun show() {
+        val view = ListWindow.view(ListDay(book.today(), book.status.value.waiting), key = null, was = -1)
+        fun texts(n: LayoutNode): List<String> = (if (n.type == LayoutType.TEXT) listOfNotNull(n.text) else emptyList()) + n.children.flatMap(::texts)
+        file.writeText(texts(ListWindow.layout(view).root).joinToString("\n"))
+    }
+
+    override suspend fun close() {
+        file.delete()
+    }
+}
+
+/** The boat's own window as a file: its texts as the Display would show them, top to bottom, or nothing once closed. */
+private class FileBoat(private val file: File, private val boat: BoatBook, private val now: () -> Long) : BoatScreen {
+    override suspend fun show() {
+        boat.refresh()
+        val at = java.time.Instant.ofEpochMilli(now()).atZone(BoatNow.ET)
+        fun texts(n: LayoutNode): List<String> = (if (n.type == LayoutType.TEXT) listOfNotNull(n.text) else emptyList()) + n.children.flatMap(::texts)
+        file.writeText(texts(BoatWindow.layout(at, boat.day.value, 0).root).joinToString("\n"))
+    }
+
+    override suspend fun close() {
+        file.delete()
+    }
+}
+
 /**
  * The Mom tab's own code, kept open as the app keeps it while the tab is on view:
  *
@@ -209,6 +262,7 @@ private suspend fun momDesk(args: List<String>) {
         val out: JsonElement = when (words[0]) {
             "refresh" -> JsonPrimitive(link.refresh())
             "ask" -> JsonPrimitive(link.ask(words.getOrElse(1) { fail("ask needs an act") }))
+            "aikey" -> JsonPrimitive(link.newAiKey(line.substringAfter(' ')))
             "look" -> JsonPrimitive(link.startLook())
             "tap" -> JsonPrimitive(link.hand(Act.SCREEN_TAP, num(1), num(2), hold = words.getOrNull(3) == "hold"))
             "swipe" -> JsonPrimitive(link.hand(Act.SCREEN_SWIPE, num(1), num(2), num(3), num(4)))

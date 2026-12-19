@@ -30,6 +30,11 @@ class Opened(val id: String, val title: String, val manuscript: Manuscript)
 /** The shelf of manuscripts and the one being rehearsed: where he is in it, how he's listened to, and his pace. */
 class Rehearsal(app: Application) : AndroidViewModel(app) {
     private val library = Library(app)
+    val folder = SermonFolder(app, library)
+
+    /** The watched folder's name, for the shelf. */
+    var folderName by mutableStateOf(folder.name)
+        private set
     private val prefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
     private val debuggable = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val hearing = Hearing(app, ::heard)
@@ -74,6 +79,31 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { TestEars.open.collect { take(Import.shared(it)) } }
             viewModelScope.launch { TestEars.heard.collect { (text, final) -> heard(text, final) } }
         }
+    }
+
+    /** New or changed sermons from the watched folder onto the shelf. */
+    fun syncFolder(resolver: ContentResolver, quiet: Boolean = true) {
+        if (folder.tree == null) return
+        viewModelScope.launch {
+            val said = withContext(Dispatchers.IO) { runCatching { folder.sync(resolver) }.getOrElse { "The sermons folder couldn't be read (${it.message})." } }
+            shelf = library.all()
+            if (said != null) say("folder: $said")
+            if (said != null || !quiet) notice = said ?: "Nothing new in ${folder.name}."
+        }
+    }
+
+    fun watchFolder(resolver: ContentResolver, uri: Uri) {
+        runCatching { folder.watch(resolver, uri) }.onFailure {
+            notice = "That folder can't be watched (${it.message})."
+            return
+        }
+        folderName = folder.name
+        syncFolder(resolver, quiet = false)
+    }
+
+    fun stopFolder(resolver: ContentResolver) {
+        folder.stop(resolver)
+        folderName = null
     }
 
     fun take(result: Import.Result) {

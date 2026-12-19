@@ -33,6 +33,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantPhase
@@ -106,7 +107,8 @@ class WakeWordModel @Inject constructor(
     private val _step = MutableStateFlow<WakeStep>(WakeStep.Phrase)
     val step: StateFlow<WakeStep> = _step.asStateFlow()
 
-    private val _phrase = MutableStateFlow("")
+    // Josh's Glasses starts from "Hey Claude", or the phrase he has.
+    private val _phrase = MutableStateFlow(if (JOSH) _enrolled.value ?: JOSH_PHRASE else "")
     val phrase: StateFlow<String> = _phrase.asStateFlow()
 
     /** How loud the voice is in the take under way, 0 to 1. */
@@ -231,6 +233,7 @@ class WakeWordModel @Inject constructor(
         private const val MIN_BYTES = 8_000
         const val PREFS = "wake_word"
         const val ENROLLED = "enrolled"
+        const val JOSH_PHRASE = "Hey Claude"
         private const val OPEN = "open_sessions"
         private val lasting = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }

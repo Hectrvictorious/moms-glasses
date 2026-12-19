@@ -3,9 +3,12 @@
 package com.macedonga.visor.outside
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.Process
 import com.macedonga.visor.BuildConfig
+import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.Hello
 import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.Scope
@@ -17,6 +20,7 @@ import com.macedonga.visor.kit.server.McpAdapter
 import com.macedonga.visor.kit.server.ShellServer
 import com.macedonga.visor.log.EventLog
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +37,7 @@ import kotlinx.coroutines.launch
  */
 @Singleton
 class KitHost @Inject constructor(
+    @ApplicationContext context: Context,
     private val developer: DeveloperMode,
     private val grants: KitGrants,
     routes: KitRoutes,
@@ -43,6 +48,7 @@ class KitHost @Inject constructor(
     private val log: EventLog,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val own = context.packageName
 
     private val gate = object : Gate {
         override fun admit(uid: Int): Caller? {
@@ -51,6 +57,7 @@ class KitHost @Inject constructor(
         }
 
         override fun granted(caller: Caller): Set<Scope> = when {
+            caller.uid == OWN_UID && caller.packageName == own -> OWN_SCOPES
             caller.uid == KitWebApps.WEB_UID -> webApps.scopesOf(caller.packageName)
             caller.network -> clients.scopesOf(caller.packageName)
             else -> grants.scopesOf(caller.packageName)
@@ -70,6 +77,12 @@ class KitHost @Inject constructor(
     }
 
     private val dispatcher = Dispatcher(BuildConfig.VERSION_NAME, gate, routes.routes(), log::add)
+
+    /**
+     * Josh's Glasses' own parts (The Landing's card, the sermon tools, the Mom tab), connected in this process with the
+     * scopes they use, as an app beside it would be once Josh had allowed them.
+     */
+    suspend fun connectOwn(): Visor = Visor.connect(dispatcher, Caller(OWN_UID, own))
     val server = KitServer(dispatcher)
     private val shell = ShellServer(dispatcher)
     private val mcp = McpAdapter(dispatcher, "Visor", BuildConfig.VERSION_NAME)
@@ -109,6 +122,10 @@ class KitHost @Inject constructor(
         }
     }
 }
+
+private val OWN_UID = Process.myUid()
+// Microphone: Josh's teleprompter follows his voice through the Display's own recognition.
+private val OWN_SCOPES = setOf(Scope.STATE, Scope.DISPLAY, Scope.ASSISTANT, Scope.VOICE, Scope.NOTIFY, Scope.INPUTS, Scope.MICROPHONE)
 
 /** What apps bind with the VDK's BIND action. */
 @AndroidEntryPoint
