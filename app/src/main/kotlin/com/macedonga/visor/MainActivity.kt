@@ -47,7 +47,8 @@ class MainActivity : ComponentActivity() {
         val open = if (savedInstanceState == null) intent?.getStringExtra(EXTRA_OPEN) else null
         open?.let(::take)
         // The mark opens the app where the system splash leaves it, unless the launch goes straight somewhere else.
-        val mark = savedInstanceState == null && open == null
+        // Josh's Glasses has no Visor mark: his spark on the splash, then straight to his home.
+        val mark = !JOSH && savedInstanceState == null && open == null
         setContent {
             VisorTheme { VisorNav(opens.receiveAsFlow(), mark) }
         }
@@ -61,10 +62,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Also after the system's association dialog, which returns here.
+    // Also after the system's association dialog, which returns here, and Android's page for installing updates.
     override fun onResume() {
         super.onResume()
         observeCompanions(this, log)
+        if (JOSH) updates.backFromAsking(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,9 +74,13 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_OPEN)?.let(::take)
     }
 
-    // The update notification comes here, not to the browser: a PendingIntent stays explicit.
+    // The update notification comes here, not to the browser: a PendingIntent stays explicit. Josh's Glasses installs it.
     private fun take(open: String) {
-        if (open == OPEN_UPDATE) updates.newer.value?.let { openLink(this, it.url) } else opens.trySend(open)
+        when {
+            open != OPEN_UPDATE -> opens.trySend(open)
+            JOSH -> updates.installNow(this)
+            else -> updates.newer.value?.let { openLink(this, it.url) }
+        }
     }
 
     companion object {
@@ -84,5 +90,6 @@ class MainActivity : ComponentActivity() {
         const val OPEN_LIVE = "live"
         const val OPEN_META_AI = "metaai"
         const val OPEN_ACCOUNTS = "accounts"
+        const val OPEN_WAKE_WORD = "wakeword"
     }
 }

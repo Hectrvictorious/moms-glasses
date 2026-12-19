@@ -1,15 +1,23 @@
 package com.macedonga.visor.update
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.JOSH
 import com.macedonga.visor.MainActivity
 import com.macedonga.visor.R
+import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.log.EventLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -23,7 +31,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,10 +46,16 @@ data class Release(val version: String, val url: String, val sum: String? = null
 
 /**
  * Asks GitHub for the latest release twice a day while Visor runs, and tells once about each newer one. Josh's Glasses
- * asks every hour and tells him with a notice that pops up: nothing installs his updates for him.
+ * asks every hour and installs a newer one itself: once his glasses have been off for a few minutes, so it never cuts
+ * into a sermon or a walk, or at once when he taps Install. Android asks him once to let the app install its updates.
  */
 @Singleton
-class Updates @Inject constructor(@ApplicationContext private val context: Context, private val installer: SelfInstall) {
+class Updates @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val installer: SelfInstall,
+    private val connection: GlassesConnection,
+    private val log: EventLog,
+) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
@@ -50,16 +67,125 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     /** The latest release, when it is newer than this build. */
     val newer: StateFlow<Release?> = _newer.asStateFlow()
 
+    // Josh's Glasses: since when his glasses have been off or not worn; null while he wears them.
+    @Volatile
+    private var awaySince: Long? = null
+
+    // Debug builds: the test phone's word on the glasses, in place of the connection's.
+    @Volatile
+    private var testAway: Boolean? = null
+
     fun start() {
         if (loop != null || !BuildConfig.TAGGED) return
+        if (JOSH) {
+            sayIfUpdated()
+            scope.launch {
+                connection.state.map { it.link != LinkState.READY || it.device?.worn == false }.distinctUntilChanged()
+                    .collect { away -> if (testAway == null) awaySince = if (away) System.currentTimeMillis() else null }
+            }
+        }
+        tick()
+    }
+
+    private fun tick() {
         val every = if (JOSH) JOSH_EVERY_MS else EVERY_MS
-        val tick = if (JOSH) JOSH_TICK_MS else TICK_MS
         loop = scope.launch {
             while (true) {
                 if (_enabled.value && System.currentTimeMillis() - prefs.getLong(KEY_CHECKED, 0) > every) check()
-                delay(tick)
+                if (JOSH) runCatching { installWhileAway() }
+                delay(testMs(KEY_TEST_TICK) ?: if (JOSH) JOSH_TICK_MS else TICK_MS)
             }
         }
+    }
+
+    /**
+     * Josh's Glasses puts a newer release on by itself once his glasses have been off or not worn for [AWAY_MS], and
+     * the app isn't on his screen: it closes, and says once it is back that it updated.
+     */
+    private suspend fun installWhileAway() {
+        val newer = _newer.value ?: return
+        val since = awaySince ?: return
+        if (System.currentTimeMillis() - since < (testMs(KEY_TEST_AWAY) ?: AWAY_MS) || onScreen()) return
+        if (!installer.allowed() || !installer.worthTrying(newer.version)) return
+        log.add("Update: the glasses have been away ${(System.currentTimeMillis() - since) / 1000} s, so ${newer.version} goes on now")
+        installer.install(newer)
+    }
+
+    // One of the app's screens in front: he is using it, so it doesn't close under him.
+    private fun onScreen(): Boolean {
+        val me = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+        return me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    /** Whether the app may install its own updates (Android's "Install unknown apps", for this app). */
+    fun installsItself(): Boolean = installer.allowed()
+
+    /** Android's page for letting the app install its updates; back from it, [backFromAsking] goes on. */
+    fun askToInstall(context: Context) {
+        prefs.edit().putLong(KEY_ASKED, System.currentTimeMillis()).apply()
+        val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + this.context.packageName))
+        if (context !is Activity) page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(page) }
+    }
+
+    /**
+     * Josh's Glasses, from his tap on the notice or on About: the newer release goes on now, and the app opens again
+     * after. The first time, Android's page for letting the app install its updates opens instead.
+     */
+    fun installNow(context: Context) {
+        val newer = _newer.value ?: return
+        if (!installer.allowed()) {
+            askToInstall(context)
+            Toast.makeText(context, R.string.update_allow_toast, Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(context, context.getString(R.string.update_installing, newer.version), Toast.LENGTH_LONG).show()
+        prefs.edit().putBoolean(KEY_REOPEN, true).apply()
+        scope.launch {
+            val (handed, words) = installer.install(newer, tapped = true)
+            if (handed) return@launch
+            prefs.edit().remove(KEY_REOPEN).apply()
+            withContext(Dispatchers.Main) { Toast.makeText(this@Updates.context, words, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    /**
+     * Back in the app: if he was just on Android's page and allowed it there, the update he asked for goes on. (The
+     * app can come back new: Android may close it when that switch changes.)
+     */
+    fun backFromAsking(context: Context) {
+        val asked = prefs.getLong(KEY_ASKED, 0)
+        if (asked == 0L) return
+        val allowed = installer.allowed()
+        if (allowed || System.currentTimeMillis() - asked > ASKED_MS) prefs.edit().remove(KEY_ASKED).apply()
+        if (allowed && System.currentTimeMillis() - asked <= ASKED_MS) installNow(context)
+    }
+
+    /** After Josh's Glasses updated itself: a quiet word that it did, and back on screen if he tapped Install. */
+    private fun sayIfUpdated() {
+        val ran = prefs.getString(KEY_RAN, null)
+        val reopen = prefs.getBoolean(KEY_REOPEN, false)
+        prefs.edit().putString(KEY_RAN, BuildConfig.VERSION_NAME).remove(KEY_REOPEN).apply()
+        if (ran == null || !newerThan(BuildConfig.VERSION_NAME, ran)) return
+        log.add("Update: Josh's Glasses ${BuildConfig.VERSION_NAME} is on, after $ran")
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // The notice of this release goes; one of a newer release stays.
+        if (_newer.value == null) manager.cancel(NOTIFICATION_ID)
+        manager.createNotificationChannel(NotificationChannel(DONE_CHANNEL, context.getString(R.string.update_done_channel), NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            context, 4, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(context, DONE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_visor)
+            .setContentTitle(context.getString(R.string.update_done, BuildConfig.VERSION_NAME))
+            .setContentText(context.getString(R.string.update_done_text, ran))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(DONE_NOTIFICATION_ID, notification)
+        // Its companion device association lets the app open its screen from here; without one, the notice is there.
+        if (reopen) runCatching { context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     fun setEnabled(on: Boolean) {
@@ -103,6 +229,24 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         check(BuildConfig.DEBUG)
         prefs.edit().putString(KEY_TEST_LATEST, url).remove(KEY_CHECKED).commit()
     }
+
+    /** Debug builds: the test phone's ticks and how long its glasses count as away, in milliseconds; kept across updates. */
+    internal fun useTestTiming(tickMs: Long, awayMs: Long) {
+        check(BuildConfig.DEBUG)
+        prefs.edit().putLong(KEY_TEST_TICK, tickMs).putLong(KEY_TEST_AWAY, awayMs).commit()
+        if (loop == null) return
+        loop?.cancel()
+        tick()
+    }
+
+    /** Debug builds: the test phone's glasses, away (off or not worn) or worn, in place of the connection's word. */
+    internal fun useTestGlasses(away: Boolean) {
+        check(BuildConfig.DEBUG)
+        testAway = away
+        awaySince = if (away) System.currentTimeMillis() else null
+    }
+
+    private fun testMs(key: String): Long? = if (BuildConfig.DEBUG) prefs.getLong(key, 0).takeIf { it > 0 } else null
 
     private fun latest(): Release? {
         val own = if (JOSH) RELEASES else LATEST
@@ -152,10 +296,16 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         val open = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_UPDATE)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val download = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = when {
+            !JOSH -> R.string.update_ready_text
+            installer.allowed() -> R.string.update_ready_josh
+            else -> R.string.update_ready_josh_ask
+        }
         val notification = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_visor)
             .setContentTitle(context.getString(R.string.update_ready, release.version))
-            .setContentText(context.getString(R.string.update_ready_text))
+            .setContentText(context.getString(text))
+            .setStyle(Notification.BigTextStyle().bigText(context.getString(text)))
             .setContentIntent(download)
             .setAutoCancel(true)
             .build()
@@ -173,7 +323,18 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
         const val EVERY_MS = 12 * 60 * 60 * 1000L
         const val TICK_MS = 60 * 60 * 1000L
         const val JOSH_EVERY_MS = 60 * 60 * 1000L
-        const val JOSH_TICK_MS = 10 * 60 * 1000L
+        const val JOSH_TICK_MS = 60 * 1000L
+        // His glasses off or not worn for this long before an update goes on by itself.
+        const val AWAY_MS = 5 * 60 * 1000L
+        // Back from Android's page within this long: the update he asked for goes on.
+        const val ASKED_MS = 10 * 60 * 1000L
+        const val DONE_CHANNEL = "updates_done"
+        const val DONE_NOTIFICATION_ID = 11
+        const val KEY_RAN = "ran"
+        const val KEY_ASKED = "asked_at"
+        const val KEY_REOPEN = "reopen"
+        const val KEY_TEST_TICK = "test_tick"
+        const val KEY_TEST_AWAY = "test_away"
         const val KEY_ENABLED = "enabled"
         const val KEY_CHECKED = "checked"
         const val KEY_VERSION = "version"

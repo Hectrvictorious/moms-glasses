@@ -7,13 +7,15 @@ published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's 
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
 Claude's tools as the model would, puts a sermon on the Display and reads it aloud, puts the day's list in its own window
 on the Display and checks a line off with the band, links a pretend boat app (boat_world.py) and puts the next boats on
-the Display, and lets the morning pass collect the taps.
+the Display, and lets the morning pass collect the taps. Last, a newer release of the app on a pretend GitHub installs
+itself: once from the notice's Install, and once while the glasses are away.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
 
 Real glasses are still the test of what the Display itself draws and of Visor's own handling.
 """
-import base64, datetime, html, json, os, re, subprocess, sys, tempfile, time
+import base64, datetime, functools, hashlib, html, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile
+import threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +30,11 @@ EARS = f"{PKG}/com.hectrvictorious.rehearse.TestEarsReceiver"
 VISOR = "com.macedonga.visor"
 DRIVE = f"{VISOR}/com.hectrvictorious.pretendvisor.Drive"
 BRIEFING = f"{VISOR}/com.hectrvictorious.pretendvisor.BriefingActivity"
+MAIN = f"{PKG}/com.macedonga.visor.MainActivity"
+UPDATES = f"{PKG}/com.macedonga.visor.testphone.TestPhoneReceiver"
+# The app as built for the test phone (9.0.0, on the phone) and the newer one its pretend GitHub offers.
+OLD_APK = Path(os.environ.get("OLD_GLASSES", ROOT / "out" / "glasses.apk"))
+NEW_APK = Path(os.environ.get("NEW_GLASSES", ROOT / "out" / "joshs-glasses-9.0.1.apk"))
 LANDING = Path(os.environ.get("LANDING", ROOT / "the-landing")).resolve()
 OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
 OUT.mkdir(parents=True, exist_ok=True)
@@ -285,6 +292,84 @@ def screenshot(name):
 
 def crashed():
     return "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash", check_rc=False)
+
+
+def tap_where(ok, seconds=10):
+    """Taps the first text on screen that satisfies [ok]; False when none shows."""
+    end = time.time() + seconds
+    while time.time() < end:
+        for m in re.finditer(r' text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen()):
+            if ok(html.unescape(m.group(1))):
+                x1, y1, x2, y2 = map(int, m.groups()[1:])
+                adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                return True
+        time.sleep(1)
+    return False
+
+
+def on_top():
+    """The activity the phone shows."""
+    out = adb("shell", "dumpsys", "activity", "activities", check_rc=False)
+    m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=].*? ([\w.]+/[\w.$]+)", out)
+    return m.group(1) if m else ""
+
+
+def version():
+    m = re.search(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PKG))
+    return m.group(1) if m else None
+
+
+def becomes(v, seconds):
+    end = time.time() + seconds
+    while time.time() < end and version() != v:
+        time.sleep(3)
+    return version() == v
+
+
+def notice(text, seconds=30):
+    """Whether a notification on the phone says [text], within [seconds]."""
+    end = time.time() + seconds
+    while True:
+        if text in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False):
+            return True
+        if time.time() > end:
+            return False
+        time.sleep(1)
+
+
+def installs_allowed():
+    return "allow" in adb("shell", "appops", "get", PKG, "REQUEST_INSTALL_PACKAGES", check_rc=False).lower()
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def pretend_github(where):
+    """GitHub's list of releases, newest first, as the app reads it: a draft of his, one of Super Twila's, then his
+    9.0.1 with its APK and sum. Served to the phone at 10.0.2.2; the address it is served at."""
+    github = Server(("127.0.0.1", 0), functools.partial(Quiet, directory=str(where)))
+    threading.Thread(target=github.serve_forever, daemon=True).start()
+    base = f"http://10.0.2.2:{github.server_address[1]}"
+    apk = "joshs-glasses-9.0.1.apk"
+    shutil.copy(NEW_APK, where / apk)
+    (where / f"{apk}.sha256").write_text(hashlib.sha256(NEW_APK.read_bytes()).hexdigest() + f"  {apk}\n")
+
+    def asset(n):
+        return {"name": n, "browser_download_url": f"{base}/{n}"}
+
+    (where / "releases.json").write_text(json.dumps([
+        {"tag_name": "glasses-v9.0.2", "draft": True, "html_url": base, "assets": []},
+        {"tag_name": "v9.0.5", "draft": False, "html_url": base, "assets": [asset("super-twila-9.0.5.apk")]},
+        {"tag_name": "glasses-v9.0.1", "draft": False, "prerelease": True, "html_url": base, "assets": [asset(apk), asset(f"{apk}.sha256")]},
+    ]))
+    return github, base
 
 
 def main():
@@ -611,6 +696,12 @@ def main():
     time.sleep(1)
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
 
+    # 13. Updates install themselves. A newer release of his on a pretend GitHub pops up a notice; its Install opens
+    # Android's switch for the app, once, and back from it the app is the new version with no other tap. Then, back on
+    # the old version, the same release waits while the glasses are worn and goes on by itself once they've been away.
+    if check("the test phone has the app's 9.0.0 and a 9.0.1 to update to", version() == "9.0.0" and NEW_APK.exists(), f"{version()} {NEW_APK}"):
+        updates(work / "releases")
+
     check("Josh's Glasses and the pretend Visor never crashed", not crashed(), adb("logcat", "-d", "-b", "crash", check_rc=False)[-1500:])
     (OUT / "glasses-logcat.txt").write_text(log("Glasses") + log("PretendVisor"))
     httpd.shutdown()
@@ -620,6 +711,62 @@ def main():
         print("--- the app's log (made-up data only) ---\n" + log("Glasses")[-6000:] + "\n--- the pretend Visor's ---\n" + log("PretendVisor")[-3000:])
     print(f"Josh's Glasses: {passed}/{len(checks)} passed")
     return 0 if passed == len(checks) else 1
+
+
+def updates(where):
+    where.mkdir()
+    github, base = pretend_github(where)
+    # As on his phone before: the app may not install apps yet, and a test phone's service keeps it running, as the
+    # glasses service does on his.
+    adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "default")
+    adb("shell", "cmd", "deviceidle", "whitelist", f"+{PKG}", check_rc=False)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    at = mark("Visor")
+    # Worn for now: nothing installs by itself in this part. Ticks every 2 s; away counts after 30 s.
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "false")
+    broadcast(UPDATES, "test.UPDATE_TIMING", "--el", "tick", "2000", "--el", "away", "30000")
+    broadcast(UPDATES, "test.RELEASES", "--es", "url", f"{base}/releases.json")
+    check("a newer release of his, past a draft and one of Super Twila's, pops up a notice that says how to install it",
+          notice("Josh's Glasses 9.0.1 is out") and notice("Tap to install it", 2), log("Visor")[-1500:])
+
+    # His tap on the notice, in the shade; if the shade won't show it, what its tap does.
+    adb("shell", "cmd", "statusbar", "expand-notifications", check_rc=False)
+    tapped = tap_where(lambda t: t.endswith("9.0.1 is out"))
+    if not tapped:
+        adb("shell", "cmd", "statusbar", "collapse", check_rc=False)
+        adb("shell", "am", "start", "-n", MAIN, "--es", "open", "update", "-f", str(0x20000000))
+    print(f"    tapped the notice in the shade: {tapped}", flush=True)
+    end = time.time() + 15
+    while "com.android.settings" not in on_top() and time.time() < end:
+        time.sleep(1)
+    asked = "com.android.settings" in on_top()
+    switched = asked and tap("text", "Allow from this source")
+    end = time.time() + 15
+    while not installs_allowed() and time.time() < end:
+        time.sleep(1)
+    check("Install opens Android's switch for the app, and he turns it on", asked and installs_allowed(), f"top={on_top()} switched={switched} {texts()}")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check("back from it, the update installs itself with no other tap", becomes("9.0.1", 180), f"{version()} {texts()}")
+    check("Android never asked for a tap", wait_log("Visor", r"Update: Android wants a tap", 1, at) is None)
+    check("back on 9.0.1, a quiet notice says it updated itself",
+          notice("Updated to 9.0.1", 60) and notice("It updated itself from 9.0.0", 2), log("Visor")[-1500:])
+    print(f"    on top after the update: {on_top()}", flush=True)
+
+    # Back on 9.0.0, as if he hadn't updated: worn, it waits; away for the while, it installs itself.
+    adb("install", "-r", "-d", "-g", str(OLD_APK), timeout=300)
+    adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    at = mark("Visor")
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "false")
+    broadcast(UPDATES, "test.START")
+    check("put back on 9.0.0", version() == "9.0.0", version())
+    time.sleep(45)
+    check("while the glasses are worn, it waits", version() == "9.0.0", version())
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "true")
+    check("once the glasses have been away a while, it installs itself, with nothing tapped", becomes("9.0.1", 150) and
+          wait_log("Visor", r"Update: the glasses have been away", 1, at) is not None, f"{version()} {log('Visor')[-1500:]}")
+    check("and says so once it's back", wait_log("Visor", r"Update: Josh's Glasses 9\.0\.1 is on, after 9\.0\.0", 60, at) is not None)
+    github.shutdown()
 
 
 if __name__ == "__main__":

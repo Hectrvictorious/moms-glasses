@@ -3,6 +3,7 @@ package com.macedonga.visor
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,8 +42,10 @@ import com.macedonga.visor.josh.SPARK
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
 import com.macedonga.visor.outside.KitHost
+import com.macedonga.visor.pairs.pairPrefs
 import com.macedonga.visor.settings.ActionPill
 import com.macedonga.visor.settings.CARD_RADIUS
+import com.macedonga.visor.settings.WakeWordModel
 import com.macedonga.visor.settings.WidePill
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -98,12 +105,15 @@ fun startFlavor(app: Application, kit: KitHost) {
     }
 }
 
-/** His card on the home screen: what Claude is doing, Claude on the phone, and his own parts. */
+/** His card on the home screen: what Claude is doing, his wake phrase, Claude on the phone, and his own parts. */
 @Composable
 fun FlavorHomeCard(modifier: Modifier) {
     val context = LocalContext.current
     val status = claudeStatus ?: return
     val phase by status.phase.collectAsStateWithLifecycle()
+    val connection = remember { EntryPointAccessors.fromApplication(context.applicationContext, JoshEntry::class.java).connection() }
+    val pair by connection.pair.collectAsStateWithLifecycle()
+    val phrase = wakePhrase(context, pair)
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
@@ -120,13 +130,22 @@ fun FlavorHomeCard(modifier: Modifier) {
             SparkMark(Modifier.size(28.dp), pulsing = working)
             Text(
                 when (phase) {
-                    AssistantPhase.LISTENING -> "Claude is ready: say Hey Meta"
+                    AssistantPhase.LISTENING -> "Claude is ready: say ${phrase ?: "Hey Meta"}"
                     AssistantPhase.THINKING -> "Claude is thinking"
                     AssistantPhase.SPEAKING -> "Claude is answering"
                     else -> "Josh's Glasses"
                 },
                 style = Visor.type.title,
                 color = Visor.colors.textPrimary,
+            )
+        }
+        // Until the glasses know his phrase: the glasses learn it from three takes of his own voice, once.
+        if (phrase == null) {
+            WidePill("Wake Claude with “${WakeWordModel.JOSH_PHRASE}”", { openWakeWord(context) }, Modifier.fillMaxWidth())
+            Text(
+                "Your glasses learn it once: say it three times with them on, somewhere quiet.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
             )
         }
         WidePill("Talk to Claude on the phone", { PhoneClaude.open(context) }, Modifier.fillMaxWidth())
@@ -144,6 +163,26 @@ fun FlavorHomeCard(modifier: Modifier) {
             ActionPill("Mom", { openParts(context, 3) })
         }
     }
+}
+
+/** The wake phrase the glasses last learned from here, kept up to date while the card shows. */
+@Composable
+private fun wakePhrase(context: Context, pair: String?): String? {
+    val prefs = remember(pair) { pairPrefs(context, WakeWordModel.PREFS, pair) }
+    var phrase by remember(prefs) { mutableStateOf(prefs.getString(WakeWordModel.ENROLLED, null)) }
+    DisposableEffect(prefs) {
+        val heard = SharedPreferences.OnSharedPreferenceChangeListener { p, key -> if (key == WakeWordModel.ENROLLED) phrase = p.getString(key, null) }
+        prefs.registerOnSharedPreferenceChangeListener(heard)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(heard) }
+    }
+    return phrase?.ifBlank { null }
+}
+
+// The custom wake word page, in this activity.
+private fun openWakeWord(context: Context) {
+    context.startActivity(
+        Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_WAKE_WORD).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    )
 }
 
 private fun openParts(context: Context, tab: Int) {

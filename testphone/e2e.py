@@ -129,7 +129,7 @@ def wait_top(part, seconds=45):
         if part in on_top():
             return
         time.sleep(1.5)
-    raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}")
+    raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}; on screen: {texts()}")
 
 
 def helper_bound():

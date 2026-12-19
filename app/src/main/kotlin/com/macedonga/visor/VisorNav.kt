@@ -205,6 +205,7 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                 MainActivity.OPEN_META_AI -> MetaAiKey
                 MainActivity.OPEN_ACCOUNTS -> AccountsKey
                 MainActivity.OPEN_LIVE -> LiveKey
+                MainActivity.OPEN_WAKE_WORD -> WakeWordKey
                 else -> return@collect
             }
             if (backStack.lastOrNull() == key) return@collect

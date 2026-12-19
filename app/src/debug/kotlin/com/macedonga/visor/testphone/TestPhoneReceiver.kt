@@ -22,6 +22,8 @@ import kotlinx.coroutines.launch
  *
  *     am broadcast -n com.hectrvictorious.momsglasses/com.macedonga.visor.testphone.TestPhoneReceiver -a test.KEY --es key STK1:...
  *     ... -a test.RELEASES --es url http://10.0.2.2:8001/latest.json
+ *     ... -a test.UPDATE_TIMING --el tick 3000 --el away 20000
+ *     ... -a test.UPDATE_GLASSES --ez away false
  *     ... -a test.START
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
@@ -46,6 +48,18 @@ class TestPhoneReceiver : BroadcastReceiver() {
             "RELEASES" -> intent.getStringExtra("url")?.let {
                 updates.useTestReleases(it)
                 log.add("Test phone: releases from $it")
+            }
+            // Josh's Glasses: its update ticks, and how long his glasses must be away before one installs, in milliseconds.
+            "UPDATE_TIMING" -> {
+                val tick = intent.getLongExtra("tick", 0)
+                updates.useTestTiming(tick, intent.getLongExtra("away", 0))
+                log.add("Test phone: update ticks every $tick ms")
+            }
+            // Josh's Glasses: his pretend glasses, away (off or not worn) or worn, as its updates see them.
+            "UPDATE_GLASSES" -> {
+                val away = intent.getBooleanExtra("away", true)
+                updates.useTestGlasses(away)
+                log.add("Test phone: the glasses are ${if (away) "away" else "worn"}, for updates")
             }
             "START" -> context.startForegroundService(Intent(context, TestPhoneService::class.java))
             // As on her phone, set up long ago: the app opens on its home screen.

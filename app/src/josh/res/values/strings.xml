@@ -25,12 +25,14 @@
     <string name="star_title">Enjoying Josh\'s Glasses?</string>
     <string name="about_sum_update">Josh\'s Glasses %1$s, %2$s is out</string>
     <string name="update_ready">Josh\'s Glasses %1$s is out</string>
+    <string name="bridge_update_tap" translatable="false">Tap to finish the Josh\'s Glasses update</string>
+    <string name="bridge_installs_why" translatable="false">A new version goes on by itself once your glasses have been off for 5 minutes, never while you wear them.</string>
     <string name="bug_report_asked">Bug report on its way to Download/Josh\'s Glasses</string>
     <string name="onboard_access_title">What Josh\'s Glasses asks for</string>
     <string name="onboard_open">Open Josh\'s Glasses</string>
     <string name="features_changes">What Josh\'s Glasses changes</string>
-    <string name="toolkit_body">%1$s wants to show things on your glasses\' screen. Josh\'s Glasses sets your glasses up for it once.</string>
-    <string name="toolkit_step_manifest">Adding Josh\'s Glasses to your glasses</string>
-    <string name="toolkit_point_trust">Adds Josh\'s Glasses to the devices your glasses trust</string>
+    <string name="toolkit_body">%1$s wants to show things on your glasses\' screen. This app sets your glasses up for it once.</string>
+    <string name="toolkit_step_manifest">Adding this app to your glasses</string>
+    <string name="toolkit_point_trust">Adds this app to the devices your glasses trust</string>
     <string name="josh_card" translatable="false">Josh\'s Glasses</string>
 </resources>
