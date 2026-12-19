@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Boat",
+  "description": "Opens the next boats between Bass Harbor and Swan's Island on the Display.",
+  "appearance": {
+    "theme_color": "#F6F7F4",
+    "icon": { "src": "../icon.png", "type": "monochrome" },
+    "icon_background": {
+      "colors": ["#4A90C8", "#2D6A99", "#1F4A70"],
+      "stops": [0.0, 0.55, 1.0],
+      "inner_glow_color": "#A9D2F2"
+    }
+  }
+}
