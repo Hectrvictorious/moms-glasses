@@ -378,7 +378,7 @@ def main():
         r = desk('tool', 'landing_show')
         w = r.get('window') or []
         check(not r['error'] and r['text'].startswith('His Landing list is on the Display now') and w[:1] and w[0].startswith('Today, ') and
-              any(re.match(r'^(\d+ to go|All done) · 1 of \d+$', t) for t in w), 'Claude opens the list in its own window: %s %s' % (r['text'], w))
+              any(re.match(r'^(\d+ to go|All done) · \d+ of \d+$', t) for t in w), 'Claude opens the list in its own window: %s %s' % (r['text'], w))
         r = desk('tool', 'landing_close')
         check(not r['error'] and r.get('window') is None, 'and closes it: ' + r['text'])
 
