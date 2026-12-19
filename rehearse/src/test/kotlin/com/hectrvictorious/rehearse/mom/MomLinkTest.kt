@@ -63,6 +63,24 @@ class MomLinkTest {
     }
 
     @Test
+    fun aNewAiKeyGoesSealedAndOnlyHerAnswerStays() = runTest {
+        val ntfy = PretendNtfy()
+        val link = link(ntfy)
+        val key = "sk-ant-api03-" + "k".repeat(80)
+        // Not a Claude key: nothing is sent.
+        assertNull(link.newAiKey("hello"))
+        assertTrue(ntfy.sent.isEmpty())
+        assertEquals("a1", link.newAiKey("  $key\n"))
+        assertEquals(listOf(MomAsk("a1", T0, Act.AI_KEY, text = key)), ntfy.asks())
+        assertTrue(ntfy.sent.none { key in it.second })
+        runCurrent()
+        ntfy.live.emit(her("""{"kind":"done","t":5,"ask":"a1","ok":true,"words":"Her phone took the key ending kkkk."}"""))
+        runCurrent()
+        assertEquals(listOf(Answer("a1", Act.AI_KEY, T0, true, "Her phone took the key ending kkkk.")), link.state.value.answers)
+        assertTrue(key !in link.state.value.toString())
+    }
+
+    @Test
     fun herTopicIsListenedToOnlyAWhileAfterAnAsk() = runTest {
         val ntfy = PretendNtfy()
         val link = link(ntfy)

@@ -62,6 +62,7 @@ import com.hectrvictorious.rehearse.mom.MomLink
 import com.hectrvictorious.rehearse.mom.MomState
 import com.hectrvictorious.rehearse.mom.Tone
 import com.hectrvictorious.rehearse.mom.ago
+import com.hectrvictorious.rehearse.mom.claudeKey
 import com.hectrvictorious.rehearse.mom.rows
 import java.text.DateFormat
 import java.util.Date
@@ -140,6 +141,7 @@ private fun MomPhone(mom: Mom, link: MomLink) {
         if (lookKey != null) list.animateScrollToItem(LOOK_ITEM)
     }
     var unpairing by remember { mutableStateOf(false) }
+    var keying by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -186,6 +188,7 @@ private fun MomPhone(mom: Mom, link: MomLink) {
                     enabled = state.look == null,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("See her screen") }
+                OutlinedButton(onClick = { keying = true }, modifier = Modifier.fillMaxWidth()) { Text("New AI key") }
             }
         }
         state.look?.let { look -> item(key = "look") { LookCard(mom, look) } }
@@ -209,6 +212,8 @@ private fun MomPhone(mom: Mom, link: MomLink) {
         }
     }
 
+    if (keying) NewKeyDialog(mom) { keying = false }
+
     if (unpairing) {
         AlertDialog(
             onDismissRequest = { unpairing = false },
@@ -228,6 +233,57 @@ private fun MomPhone(mom: Mom, link: MomLink) {
             },
         )
     }
+}
+
+/**
+ * A new Claude key for her glasses, pasted from the clipboard and sent sealed to her phone, which keeps it only if Claude
+ * takes it. The key is shown only by its last four, and leaves the clipboard once pasted.
+ */
+@Composable
+private fun NewKeyDialog(mom: Mom, close: () -> Unit) {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("New AI key for Mom") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Make a key at platform.claude.com (API keys > Create key), copy it, then tap Paste key. Her phone " +
+                        "tries it with Claude and keeps it only if it works; her old key stays otherwise. The answer " +
+                        "shows under What happened.",
+                )
+                val k = key
+                if (k != null) Text("Ready to send: sk-ant-…${k.takeLast(4)}", style = MaterialTheme.typography.titleSmall)
+                if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    val found = claudeKey(text)
+                    if (found == null) {
+                        problem = "The clipboard has no Claude key. Copy the whole key (it starts sk-ant-), then paste."
+                    } else {
+                        key = found
+                        problem = ""
+                        // A key doesn't stay on the clipboard.
+                        runCatching { clipboard?.clearPrimaryClip() }
+                    }
+                }) { Text("Paste key") }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = key != null,
+                onClick = {
+                    val k = key ?: return@TextButton
+                    mom.act { newAiKey(k) }
+                    close()
+                },
+            ) { Text("Send to her phone") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
 }
 
 /** A look at her screen: the newest picture, and hands on it. */

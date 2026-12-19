@@ -171,6 +171,9 @@ object Act {
     const val SCREEN_KEY = "screen_key"
     const val SCREEN_TYPE = "screen_type"
 
+    /** A new Claude API key for her assistant, in the ask's text. Her phone keeps it only if Claude takes it. */
+    const val AI_KEY = "ai_key"
+
     /** Answered only when they fail: hands on her screen, and "still looking". */
     val QUIET = setOf(SCREEN_TAP, SCREEN_SWIPE, SCREEN_KEY, SCREEN_TYPE, SCREEN_STILL)
 
@@ -189,6 +192,11 @@ object Act {
         SCREEN_SWIPE to "Swipe on her screen",
         SCREEN_KEY to "Button on her screen",
         SCREEN_TYPE to "Typing on her screen",
+        AI_KEY to "New AI key",
         "screen_end" to "Her screen",
     )
 }
+
+/** A Claude API key as the console hands it out, or null: one word, starting sk-ant- (BridgeRules.claudeKey). */
+fun claudeKey(text: String?): String? =
+    text?.trim()?.takeIf { it.startsWith("sk-ant-") && it.length in 40..400 && it.none(Char::isWhitespace) }
