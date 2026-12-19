@@ -109,6 +109,12 @@ class MomLink(
     }
 
     /**
+     * Sends her phone a new Claude key, sealed like every ask; the ask's id, or null when [text] isn't a Claude key.
+     * Only her phone's answer is kept here, never the key.
+     */
+    suspend fun newAiKey(text: String): String? = claudeKey(text)?.let { ask(Act.AI_KEY, text = it) }
+
+    /**
      * Starts a look at her screen; the ask's id, or null when one is open. Her phone's first answer, and then her
      * pictures, come on the stream.
      */

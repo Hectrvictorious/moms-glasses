@@ -98,6 +98,8 @@ jobs:
         env:
           PY: .venv/bin/python
           LANDING: the-landing
+          # Her phone takes a real key from the Mom tab (e2e.py); without the secret that check is skipped.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           api-level: 35
           target: google_apis

@@ -262,6 +262,7 @@ private suspend fun momDesk(args: List<String>) {
         val out: JsonElement = when (words[0]) {
             "refresh" -> JsonPrimitive(link.refresh())
             "ask" -> JsonPrimitive(link.ask(words.getOrElse(1) { fail("ask needs an act") }))
+            "aikey" -> JsonPrimitive(link.newAiKey(line.substringAfter(' ')))
             "look" -> JsonPrimitive(link.startLook())
             "tap" -> JsonPrimitive(link.hand(Act.SCREEN_TAP, num(1), num(2), hold = words.getOrNull(3) == "hold"))
             "swipe" -> JsonPrimitive(link.hand(Act.SCREEN_SWIPE, num(1), num(2), num(3), num(4)))

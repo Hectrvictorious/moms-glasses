@@ -14,6 +14,10 @@ object BridgeRules {
      */
     const val MAX_HANDS_AGE_MS = 2 * 60_000L
 
+    /** A Claude API key as the console hands it out, or null: one word, starting sk-ant-. */
+    fun claudeKey(text: String?): String? =
+        text?.trim()?.takeIf { it.startsWith("sk-ant-") && it.length in 40..400 && it.none(Char::isWhitespace) }
+
     enum class Verdict { RUN, STALE, AHEAD, SEEN, UNKNOWN }
 
     fun judge(ask: Ask, now: Long, seen: Set<String>): Verdict = when {

@@ -132,6 +132,18 @@ class BridgeTest {
         assertEquals(BridgeRules.Verdict.STALE, BridgeRules.judge(ask(act = Acts.SCREEN_TAP, t = late), now, emptySet()))
         assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(act = Acts.SCREEN_START, t = late), now, emptySet()))
         assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(act = Acts.SCREEN_STILL), now, emptySet()))
+        assertEquals(BridgeRules.Verdict.RUN, BridgeRules.judge(ask(act = Acts.AI_KEY), now, emptySet()))
+    }
+
+    @Test
+    fun takesOnlyAClaudeKey() {
+        val key = "sk-ant-api03-" + "a".repeat(80)
+        assertEquals(key, BridgeRules.claudeKey("  $key\n"))
+        assertEquals(null, BridgeRules.claudeKey(null))
+        assertEquals(null, BridgeRules.claudeKey(""))
+        assertEquals(null, BridgeRules.claudeKey("sk-proj-" + "a".repeat(80)))
+        assertEquals(null, BridgeRules.claudeKey("sk-ant-short"))
+        assertEquals(null, BridgeRules.claudeKey("sk-ant-api03-" + "a".repeat(40) + " " + "b".repeat(40)))
     }
 
     @Test
