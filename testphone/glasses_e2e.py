@@ -242,6 +242,18 @@ def seek(text, swipes=8):
     return False
 
 
+def seek_where(ok, swipes=8):
+    """Scrolls, down and then back up, until a text on screen satisfies [ok]; that text, or None."""
+    for down in (True, False):
+        for i in range(swipes + 1):
+            hit = next((x for x in all_texts() if ok(x)), None)
+            if hit is not None:
+                return hit
+            if i < swipes:
+                swipe(down)
+    return None
+
+
 def texts():
     """The words on screen, for a failure's report."""
     return all_texts()[:40]
@@ -252,10 +264,18 @@ def all_texts():
     return [html.unescape(t) for t in re.findall(r' text="([^"]*)"', screen()) if t]
 
 
-def after(label):
-    """The text on screen right after [label]."""
-    t = all_texts()
-    return t[t.index(label) + 1] if label in t and t.index(label) + 1 < len(t) else None
+def text_after(label, nudges=2):
+    """The text on screen right after [label]. When [label] is at the bottom edge, what follows it may be cut off: a
+    short swipe brings it up."""
+    for i in range(nudges + 1):
+        t = all_texts()
+        if label in t and t.index(label) + 1 < len(t):
+            return t[t.index(label) + 1]
+        if i < nudges:
+            w, h = size()
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.6)), str(w // 2), str(int(h * 0.45)), "400")
+            time.sleep(1)
+    return None
 
 
 def screenshot(name):
@@ -509,10 +529,10 @@ def main():
         tap("text", "‹ Shelf")
     tap("text", "Boat")
     check("the Boat tab shows the next boat each way", shows("Swan's Island Boat", 20) and shows("From Swan's Island", 20) and seek("From Bass Harbor"), texts())
-    bh = after("From Bass Harbor") or ""
+    bh = text_after("From Bass Harbor") or ""
     m = re.match(r"^(\d{1,2}):(\d\d) ([AP]M)( · in .+| tomorrow| [A-Z][a-z]+day)$", bh)
     check("the next boat from Bass Harbor says when it goes", m is not None, bh)
-    when = after(bh) or ""
+    when = text_after(bh) or ""
     check("and the ride the site's forecast gives it", "NW 9 kt, gusts 14" in when, when)
     check("and the notice on 511", seek("New England 511, Bass Harbor to Swans Island: The 3:00 PM is running 30 minutes late (made up)."), texts())
     check("before the family link, the tab says how to link it", seek("Link your boat app") and seek("Paste the link"), texts())
@@ -529,14 +549,11 @@ def main():
     broadcast(SETUP, "test.BOAT_LINK", "--es", "b64", b64("Tap this to link your Swan’s Island Boat app with mine, so planned trips show up on both phones: " + fam.link))
     check("the boat app links from the family link its Info tab sends", wait_log("Glasses", r"test: boat linked", 15, at) is not None)
 
-    def cars():
-        return next((x for x in all_texts() if x.startswith("2/4 cars") and x.endswith("Planned · Josh")), None)
-
-    end = time.time() + 30
-    while time.time() < end and not (seek("From Bass Harbor", 3) and cars()):
-        time.sleep(1)
-    check("with it, the car reservations and his trip on that boat", cars() is not None, texts())
-    check("and the boat on the run", seek("Swan's Island Boat") and any(x.endswith(" · the Philbrook") for x in all_texts()), texts())
+    end, cars = time.time() + 30, None
+    while time.time() < end and cars is None:
+        cars = seek_where(lambda x: x.startswith("2/4 cars") and x.endswith("Planned · Josh"), 3)
+    check("with it, the car reservations and his trip on that boat", cars is not None, texts())
+    check("and the boat on the run", seek_where(lambda x: x.endswith(" · the Philbrook")) is not None, texts())
     screenshot("glasses-boat.png")
     shown = seek("On glasses") and tap("text", "On glasses")
 
@@ -545,7 +562,7 @@ def main():
 
     lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"] and any(x.startswith("2/4 cars") for x in boat_lines(w)), 15)
     said = boat_lines(lines)
-    gone_at = bh.split(" · ")[0].split(" tomorrow")[0]
+    gone_at = f"{m.group(1)}:{m.group(2)} {m.group(3)}" if m else "?"
     check("On glasses on the Boat tab puts the next boat each way on the Display, the times in amber, the cars on the boat",
           shown and said[:1] == ["Swan's Island Boat"] and len([l for l in lines or [] if l.get("color") == "#F2A541"]) == 2 and
           any(x.startswith(gone_at) for x in said) and any(x.startswith("2/4 cars") and x.endswith("Planned · Josh") for x in said),
