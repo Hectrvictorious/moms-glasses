@@ -1,11 +1,11 @@
-# Publishes Josh's bridge page (bridge/) to GitHub Pages when it changes on main.
-# Needs Pages turned on once: Settings, Pages, Source "GitHub Actions".
+# Publishes Josh's bridge page (bridge/) and his glasses' app list pages (glasses/) to GitHub Pages when they change
+# on main. Needs Pages turned on once: Settings, Pages, Source "GitHub Actions".
 name: Bridge page
 
 on:
   push:
     branches: [main]
-    paths: ["bridge/**", ".github/workflows/bridge-page.yml"]
+    paths: ["bridge/**", "glasses/**", ".github/workflows/bridge-page.yml"]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,8 @@ jobs:
         run: |
           mkdir site
           cp bridge/index.html bridge/app.js bridge/crypto.js bridge/style.css bridge/manifest.json bridge/icon-*.png site/
+          mkdir site/glasses
+          cp glasses/*.html glasses/open.js glasses/glasses.css site/glasses/
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
