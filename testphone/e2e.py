@@ -969,6 +969,28 @@ with sync_playwright() as p:
 
     step("calls not allowed: she hears who can fix it, and his page says what to turn on", not_allowed)
     adb("shell", "pm", "grant", PKG, "android.permission.CALL_PHONE", check_rc=False)
+
+    # --- a new Claude key from the Mom tab: tried with Claude on her phone, kept only if it works -----------------
+    def wrong_key():
+        assert TAB.do("aikey", "not a key") is None
+        a = TAB.answer(TAB.do("aikey", "sk-ant-api03-" + "x" * 90))
+        print("her phone on a made-up key:", a["words"], flush=True)
+        assert a["ok"] is False and "Her key is unchanged." in a["words"], a
+        TAB.rows_say("AI answers: Not set up")
+
+    step("a made-up AI key: her phone tries it, refuses it, and keeps her key", wrong_key)
+
+    def real_key():
+        key = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not key:
+            print("No ANTHROPIC_API_KEY: the real key check is skipped.", flush=True)
+            return
+        a = TAB.answer(TAB.do("aikey", key))
+        assert a["ok"] is True and f"took the key ending {key[-4:]}" in a["words"], a
+        TAB.rows_say("AI answers: Set up")
+        assert key not in logcat(), "the key showed in her phone's log"
+
+    step("a real AI key: her phone takes it, and the tab says AI answers are set up", real_key)
     TAB.close()
 
     # --- Josh's Glasses itself, on this phone: his page's Copy her code, shared to it, pairs the Mom tab ----------
