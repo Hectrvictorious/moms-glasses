@@ -131,5 +131,4 @@ dependencies {
 
     // Keep it on's rules, played out against made-up glasses.
     testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
 }
