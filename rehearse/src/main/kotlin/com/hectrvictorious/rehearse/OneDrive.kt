@@ -93,7 +93,7 @@ class OneDrive(context: Context) {
         if (item.size > max) return null
         // The listing's download link needs no sign-in; without one, Graph's content address does.
         val r = if (item.download != null) fetch(item.download, null) else fetch("$GRAPH/me/drive/items/${enc(item.id)}/content", token())
-        return r.takeIf { it.size <= max }
+        return r?.takeIf { it.size <= max }
     }
 
     private fun token(): String {
