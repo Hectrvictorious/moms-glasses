@@ -592,7 +592,14 @@ with sync_playwright() as p:
         adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
         adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
         wait_helper()
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        # Settings sometimes takes the first Back for itself (a tip about the switch just turned on): Back again, up to three.
+        for _ in range(3):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            try:
+                wait_top(MAIN, 10)
+                break
+            except TimeoutError:
+                pass
         wait_top(MAIN)
         # The card looks again for a few seconds; the UI dump pauses the helper, so it waits before reading the screen.
         time.sleep(8)
