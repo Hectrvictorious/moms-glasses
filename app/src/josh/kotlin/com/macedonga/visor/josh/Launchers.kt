@@ -146,7 +146,9 @@ class Launchers(
         private const val PREFS = "launchers"
         private const val PLACED_URL = "url_"
         private const val PLACED_027 = "placed"
-        private const val AGAIN_MS = 6_000L
+        // Back on the glasses leaves the toolkit app, and the page comes to the front and asks through a Bluetooth scan:
+        // seconds, more with the phone a way off. 6 s was too short; a window he closed came straight back (Dec 21).
+        private const val AGAIN_MS = 30_000L
         private const val READY_MS = 120_000L
         private const val RETRY_MS = 10_000L
     }
