@@ -35,4 +35,6 @@
     <string name="toolkit_step_manifest">Adding this app to your glasses</string>
     <string name="toolkit_point_trust">Adds this app to the devices your glasses trust</string>
     <string name="josh_card" translatable="false">Josh\'s Glasses</string>
+    <string name="phone_screen_label" translatable="false">Phone screen on glasses</string>
+    <string name="phone_screen_description" translatable="false">Puts this phone\'s screen on your Display glasses and taps what you pick with the band, only while the phone screen window is open. What it sees goes nowhere but your glasses.</string>
 </resources>

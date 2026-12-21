@@ -103,7 +103,8 @@ class GlassesPartsTest {
         val tools = GlassesTools({ null }, object : SermonShelf {
             override fun list() = emptyList<Sermon>()
             override fun text(id: String): String? = null
-        }, { null }, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
+        }, { null }, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()), phone = { { "" } }, phoneOffered = { true })
+        assertTrue(tools.specs.any { it.name == GlassesTools.PHONE_SCREEN_SHOW })
         val name = Regex("^[A-Za-z][A-Za-z0-9_-]{0,39}$")
         tools.specs.forEach { spec ->
             assertTrue(spec.name, name.matches(spec.name))

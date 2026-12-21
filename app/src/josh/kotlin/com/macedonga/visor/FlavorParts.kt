@@ -1,9 +1,13 @@
 package com.macedonga.visor
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +24,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +47,8 @@ import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.josh.ClaudeStatus
 import com.macedonga.visor.josh.Launchers
 import com.macedonga.visor.josh.PhoneClaude
+import com.macedonga.visor.josh.PhoneScreenHelper
+import com.macedonga.visor.josh.PhoneScreenService
 import com.macedonga.visor.josh.SPARK
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
@@ -59,6 +67,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** What Josh's own parts need from the app. */
 @EntryPoint
@@ -103,6 +112,8 @@ fun startFlavor(app: Application, kit: KitHost) {
     }
     val glasses = JoshParts.glasses(app)
     glasses.phoneClaude = { PhoneClaude.open(app) }
+    // Before the first connection, which offers Claude the tools: his phone's screen on the Display.
+    glasses.phoneScreen = PhoneScreenHelper(app)
     // The test phone runs a pretend Visor beside a debug build; otherwise the glasses are this app's own.
     if (!(BuildConfig.DEBUG && Kit.isInstalled(app))) {
         glasses.embed(
@@ -131,6 +142,9 @@ fun FlavorHomeCard(modifier: Modifier) {
     val pair by connection.pair.collectAsStateWithLifecycle()
     val phrase = wakePhrase(context, pair)
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
+    val scope = rememberCoroutineScope()
+    var setup by rememberSaveable { mutableStateOf(false) }
+    var screenNote by remember { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
         modifier
@@ -177,8 +191,50 @@ fun FlavorHomeCard(modifier: Modifier) {
             ActionPill("Sermons", { openParts(context, 1) })
             ActionPill("Boat", { openParts(context, 4) })
             ActionPill("Mom", { openParts(context, 3) })
+            ActionPill("Phone screen", {
+                val glasses = JoshParts.glasses(context)
+                scope.launch {
+                    setup = glasses.phoneScreen?.missing() != null
+                    screenNote = if (setup) null else glasses.showPhoneScreen() ?: "On your Display: swipe on the band to move, pinch to tap."
+                }
+            })
+        }
+        screenNote?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
+        // Once, when he first asks for the phone's screen: Android's own switch for it.
+        if (setup) {
+            Text(
+                "Turn on the phone screen switch once: Open settings, then Installed apps, Phone screen on glasses, on, Allow. " +
+                    "Then come back and tap Phone screen again.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionPill("Open settings", { openAccessibility(context) })
+                ActionPill("Switch grey?", { openAppInfo(context) })
+            }
+            Text(
+                "If the switch is grey: in App info, tap the three dots at the top right, then Allow restricted settings.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
         }
     }
+}
+
+// Android's Accessibility settings, with the phone screen switch picked out where Settings does that.
+private fun openAccessibility(context: Context) {
+    val service = ComponentName(context, PhoneScreenService::class.java).flattenToString()
+    val open = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .putExtra(":settings:fragment_args_key", service)
+        .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", service) })
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(open) }
+}
+
+// This app's App info, where Android keeps Allow restricted settings.
+private fun openAppInfo(context: Context) {
+    val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(info.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 /** The wake phrase the glasses last learned from here, kept up to date while the card shows. */
