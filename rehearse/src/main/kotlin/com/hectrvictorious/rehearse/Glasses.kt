@@ -194,7 +194,12 @@ class Glasses(context: Context) {
     val tools = GlassesTools(
         book = { _book.value },
         shelf = object : SermonShelf {
-            override fun list() = Library(app).all().map { Sermon(it.id, it.title, it.words) }
+            override fun list(): List<Sermon> {
+                // Asked from the glasses, the folder may hold a sermon the phone's shelf hasn't been opened to take yet.
+                val library = Library(app)
+                runCatching { SermonFolder(app, library).sync(app.contentResolver) }.onFailure { say("sermons folder: ${it.message}") }
+                return library.all().map { Sermon(it.id, it.title, it.words) }
+            }
 
             override fun text(id: String) = Library(app).text(id)
         },
@@ -435,7 +440,7 @@ class Glasses(context: Context) {
         if ((_link.value as? Link.Open)?.display != true) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
         val library = Library(app)
         val text = library.text(id) ?: return "That manuscript is gone."
-        return runCatching { sermonScreen.show(Library.title(text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+        return runCatching { sermonScreen.show(library.titleOf(id, text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
 
     suspend fun closeSermon() {

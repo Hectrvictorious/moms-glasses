@@ -62,7 +62,13 @@ class SermonFolder(context: Context, private val library: Library) {
         for (f in files.filter { readable(it.name, it.type) }) {
             val stamp = "${f.modified}/${f.size}"
             val before = seen.optJSONObject(f.id)
-            if (before?.optString("stamp") == stamp) continue
+            if (before?.optString("stamp") == stamp) {
+                // Taken before titles came from file names: name it now.
+                before.optString("id").takeIf { it.isNotEmpty() && library.text(it) != null }?.let { id ->
+                    Library.fileTitle(f.name)?.let { library.name(id, it) }
+                }
+                continue
+            }
             val doc = DocumentsContract.buildDocumentUriUsingTree(uri, f.id)
             val bytes: ByteArray? = runCatching { resolver.openInputStream(doc)?.use { it.readBytes() } }.getOrNull()
             if (bytes == null || bytes.size > Import.MAX_BYTES) {
@@ -81,6 +87,7 @@ class SermonFolder(context: Context, private val library: Library) {
                         added++
                         library.add(r.text)
                     }
+                    Library.fileTitle(f.name)?.let { library.name(id, it) }
                     seen.put(f.id, JSONObject().put("stamp", stamp).put("id", id))
                 }
             }

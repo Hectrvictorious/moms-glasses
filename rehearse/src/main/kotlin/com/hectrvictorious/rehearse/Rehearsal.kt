@@ -165,7 +165,7 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
         pace.clear()
         wordsPerMinute = null
         listenedMs = 0
-        opened = Opened(id, Library.title(text), manuscript)
+        opened = Opened(id, library.titleOf(id, text), manuscript)
         tab = 1
         shelf = library.all()
         say("opened ${opened?.title} (${manuscript.words.size} words), at word $position")

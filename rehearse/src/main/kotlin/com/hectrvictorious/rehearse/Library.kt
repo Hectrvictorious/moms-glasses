@@ -3,7 +3,7 @@ package com.hectrvictorious.rehearse
 import android.content.Context
 import java.io.File
 
-/** One manuscript on the shelf: its title (its first line), length, and when it was last opened or added. */
+/** One manuscript on the shelf: its title (its file's name, else its first line), length, and when it was last opened or added. */
 data class Shelved(val id: String, val title: String, val words: Int, val at: Long)
 
 /**
@@ -13,11 +13,13 @@ data class Shelved(val id: String, val title: String, val words: Int, val at: Lo
 class Library(context: Context) {
     private val dir = File(context.filesDir, "manuscripts").apply { mkdirs() }
     private val places = context.getSharedPreferences("places", Context.MODE_PRIVATE)
+    private val names = context.getSharedPreferences("titles", Context.MODE_PRIVATE)
 
     fun all(): List<Shelved> = dir.listFiles { f -> f.isFile && f.name.endsWith(".txt") }.orEmpty()
         .map { f ->
             val text = f.readText()
-            Shelved(f.name.removeSuffix(".txt"), title(text), WORD.findAll(text).count(), f.lastModified())
+            val id = f.name.removeSuffix(".txt")
+            Shelved(id, titleOf(id, text), WORD.findAll(text).count(), f.lastModified())
         }
         .sortedByDescending { it.at }
 
@@ -35,6 +37,14 @@ class Library(context: Context) {
 
     fun text(id: String): String? = file(id)?.takeIf { it.exists() }?.readText()
 
+    /** [id]'s title: the name it came with (a file's name), else its first line. */
+    fun titleOf(id: String, text: String): String = names.getString(id, null) ?: title(text)
+
+    /** Names [id] [title], as its file is called; a manuscript that opens with "Welcome" still reads as its sermon. */
+    fun name(id: String, title: String) {
+        names.edit().putString(id, title).apply()
+    }
+
     /** [id]'s text replaced by a newer copy; his place stays unless the new text is shorter. */
     fun replace(id: String, text: String) {
         val f = file(id) ?: return
@@ -51,6 +61,7 @@ class Library(context: Context) {
     fun delete(id: String) {
         file(id)?.delete()
         places.edit().remove(id).apply()
+        names.edit().remove(id).apply()
     }
 
     /** The word he got to, to open there next time. */
@@ -66,6 +77,11 @@ class Library(context: Context) {
     companion object {
         private val ID = Regex("m[0-9]{1,19}")
         private val WORD = Regex("[\\p{L}\\p{N}]+")
+        private val DATED = Regex("^\\d{4}-\\d{2}-\\d{2}[\\s_-]*")
+
+        /** A file's name as a title: "2026-12-24 Christmas Eve.docx" is "Christmas Eve". */
+        fun fileTitle(fileName: String): String? =
+            fileName.substringBeforeLast('.').replace(DATED, "").trim().takeIf { it.isNotEmpty() }
 
         /** The first line that says something, short enough for a list. */
         fun title(text: String): String {
