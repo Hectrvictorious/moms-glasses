@@ -178,18 +178,40 @@ private fun Shelf(model: Rehearsal) {
         }
         item {
             val watched = model.folderName
-            if (watched == null) {
-                OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Watch a sermons folder") }
+            val code = model.onedriveCode
+            if (code != null) {
+                Text("Sign in to OneDrive", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Pick your OneDrive Sermons folder once: new and changed sermons there come here by themselves.",
+                    "On Microsoft's page, type this code, then sign in with the account your OneDrive uses:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(code.user, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("code", code.user))
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(code.page))) }
+                    }) { Text("Copy code and open the page") }
+                    TextButton(onClick = { model.cancelOneDrive() }) { Text("Cancel") }
+                }
+            } else if (watched == null) {
+                if (model.folder.onedrive.offered) {
+                    Button(onClick = { model.connectOneDrive(context.contentResolver) }) { Text("Connect OneDrive") }
+                    Text(
+                        "Sign in once: new and changed sermons in your OneDrive Sermons folder come here by themselves.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Watch a folder on this phone") }
             } else {
                 Text("Watching: $watched", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = { model.syncFolder(context.contentResolver, quiet = false) }) { Text("Check now") }
                     TextButton(onClick = { model.stopFolder(context.contentResolver) }) { Text("Stop watching") }
+                }
+                if (model.folder.onedrive.offered && !model.folder.onedrive.connected) {
+                    TextButton(onClick = { model.connectOneDrive(context.contentResolver) }) { Text("Read straight from OneDrive instead") }
                 }
             }
         }

@@ -83,7 +83,7 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
 
     /** New or changed sermons from the watched folder onto the shelf. */
     fun syncFolder(resolver: ContentResolver, quiet: Boolean = true) {
-        if (folder.tree == null) return
+        if (folder.tree == null && !folder.onedrive.connected) return
         viewModelScope.launch {
             val said = withContext(Dispatchers.IO) { runCatching { folder.sync(resolver) }.getOrElse { "The sermons folder couldn't be read (${it.message})." } }
             shelf = library.all()
@@ -99,6 +99,36 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
         }
         folderName = folder.name
         syncFolder(resolver, quiet = false)
+    }
+
+    /** Signing in to OneDrive: the code he types on Microsoft's page, while it waits. */
+    var onedriveCode by mutableStateOf<OneDrive.Code?>(null)
+        private set
+
+    /** Signs in to OneDrive with a code on Microsoft's page; then its Sermons folder is the one watched. */
+    fun connectOneDrive(resolver: ContentResolver) {
+        if (onedriveCode != null) return
+        viewModelScope.launch {
+            val code = withContext(Dispatchers.IO) { runCatching { folder.onedrive.start() } }.getOrElse {
+                notice = "OneDrive sign-in didn't start (${it.message})."
+                return@launch
+            }
+            onedriveCode = code
+            val ok = withContext(Dispatchers.IO) { runCatching { folder.onedrive.finish(code) { onedriveCode !== code } }.getOrDefault(false) }
+            if (onedriveCode !== code) return@launch
+            onedriveCode = null
+            if (!ok) {
+                notice = "OneDrive sign-in didn't finish. Try again."
+                return@launch
+            }
+            folder.useOneDrive(resolver)
+            folderName = folder.name
+            syncFolder(resolver, quiet = false)
+        }
+    }
+
+    fun cancelOneDrive() {
+        onedriveCode = null
     }
 
     fun stopFolder(resolver: ContentResolver) {

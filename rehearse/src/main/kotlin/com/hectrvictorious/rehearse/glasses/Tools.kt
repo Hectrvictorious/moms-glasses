@@ -15,7 +15,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -259,7 +261,8 @@ class GlassesTools(
 
     private suspend fun sermonShow(title: String): ToolReply {
         val screen = prompter() ?: return NO_DISPLAY
-        val all = shelf.list()
+        // Listing checks his sermons folder first, which may mean a trip to OneDrive.
+        val all = withContext(Dispatchers.IO) { shelf.list() }
         if (all.isEmpty()) return ToolReply("Rehearse has no manuscripts yet. Josh can share one to it from his phone.", error = true)
         val sermon = if (title.isBlank()) all.first() else when (val m = Match.find(title, all.map { Item(it.id, it.title, "", "", false, true) })) {
             is Match.One -> all.first { it.id == m.item.key }
