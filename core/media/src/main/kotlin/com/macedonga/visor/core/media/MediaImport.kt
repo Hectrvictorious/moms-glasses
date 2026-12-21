@@ -103,6 +103,11 @@ class MediaImport(
     private val _captures = MutableStateFlow<List<Capture>>(emptyList())
     val captures: StateFlow<List<Capture>> = _captures.asStateFlow()
 
+    private val _lists = MutableStateFlow(0)
+
+    /** How many capture lists the glasses have finished: it moves once [captures] is complete again. */
+    val lists: StateFlow<Int> = _lists.asStateFlow()
+
     val transfers: StateFlow<List<Transfer>> get() = receiver.transfers
 
     private val _saved = MutableStateFlow(0)
@@ -570,6 +575,7 @@ class MediaImport(
                 }
             }
             MT_LIST_DONE -> {
+                _lists.update { it + 1 }
                 val kept = index.entries.value
                 val dismissed = index.dismissed.value
                 for (c in captures.value) if (c.handle in kept || c.handle in dismissed) deleteFromGlasses(c.handle)

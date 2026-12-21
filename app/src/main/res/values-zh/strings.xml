@@ -143,6 +143,7 @@
     <string name="import_always">始终</string>
     <string name="import_off">从不</string>
     <string name="import_channel">导入</string>
+    <string name="photo_texts_channel">短信发送的照片</string>
     <plurals name="import_done">
         <item quantity="other">%d 张新照片或视频</item>
     </plurals>
