@@ -145,7 +145,7 @@
     <string name="import_always">Sempre</string>
     <string name="import_off">Mai</string>
     <string name="import_channel">Importazioni</string>
-    <string name="photo_texts_channel">Foto inviate per SMS</string>
+    <string name="photo_texts_channel">Foto e video inviati per SMS</string>
     <plurals name="import_done">
         <item quantity="one">%d nuova foto o video</item>
         <item quantity="other">%d nuove foto e video</item>

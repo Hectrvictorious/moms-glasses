@@ -58,7 +58,7 @@ class PhoneLine @Inject constructor(
     private val position: PhonePosition,
     private val log: EventLog,
     private val health: CallHealth,
-    private val photoTexts: PhotoTexts,
+    private val captureTexts: CaptureTexts,
 ) : Handset {
 
     override suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone = withContext(Dispatchers.IO) {
@@ -183,7 +183,7 @@ class PhoneLine @Inject constructor(
     private fun spoken(n: ContactNumber): String =
         n.name.takeIf { it.isNotBlank() && !isPhoneNumber(it) } ?: n.number.filter { it.isDigit() }.toList().joinToString(" ")
 
-    override suspend fun text(who: String, kind: String, message: String, photos: Int): HandsetDone = withContext(Dispatchers.IO) {
+    override suspend fun text(who: String, kind: String, message: String, photos: Int, videos: Int): HandsetDone = withContext(Dispatchers.IO) {
         if (!context.allows(Manifest.permission.SEND_SMS)) {
             return@withContext HandsetDone(
                 "Visor may not send texts. Tell the wearer to allow Text messages in Visor, Settings > Phone access.", failed = true,
@@ -193,7 +193,7 @@ class PhoneLine @Inject constructor(
             is Pick.Not -> return@withContext HandsetDone(pick.text, failed = !pick.ask, asked = pick.ask)
             is Pick.One -> pick.number
         }
-        if (photos > 0) return@withContext photoTexts.send(number, photos, message)
+        if (photos > 0 || videos > 0) return@withContext captureTexts.send(number, photos, videos, message)
         val why = messages.text(number.number, message)
         log.add("Phone: ${if (why == null) "texted" else "could not text"} ${number.label}${why?.let { ": $it" }.orEmpty()}")
         if (why != null) HandsetDone("The text to ${number.label} did not go: $why.", failed = true, subject = number.name)

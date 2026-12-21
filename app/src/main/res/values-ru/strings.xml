@@ -157,7 +157,7 @@
     <string name="import_always">Всегда</string>
     <string name="import_off">Никогда</string>
     <string name="import_channel">Импорт</string>
-    <string name="photo_texts_channel">Фото в сообщениях</string>
+    <string name="photo_texts_channel">Фото и видео в сообщениях</string>
     <plurals name="import_done">
         <item quantity="one">%d новое фото или видео</item>
         <item quantity="few">%d новых фото и видео</item>

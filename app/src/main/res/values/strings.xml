@@ -146,7 +146,7 @@
     <string name="import_always">Always</string>
     <string name="import_off">Never</string>
     <string name="import_channel">Imports</string>
-    <string name="photo_texts_channel">Photos sent by text</string>
+    <string name="photo_texts_channel">Photos and videos sent by text</string>
     <plurals name="import_done">
         <item quantity="one">%d new photo or video</item>
         <item quantity="other">%d new photos and videos</item>
