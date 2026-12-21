@@ -44,7 +44,8 @@
     }
     if (busy) return;
     busy = true;
-    say.textContent = `Opening ${label}…`;
+    // Back in front is most often back from the window itself: no "Opening…" then, which read as the app reopening.
+    say.textContent = again ? `Pinch to open ${label} again.` : `Opening ${label}…`;
     let listener;
     const answer = new Promise((resolve) => {
       listener = (event) => {
@@ -74,7 +75,12 @@
     busy = false;
     if (!a) say.textContent = "Josh's Glasses on your phone didn't answer. Keep the phone close, then pinch to try again.";
     else if (a.ok) say.textContent = a.words;
-    else if (a.words === "closed") say.textContent = `Pinch to open ${label} again.`;
+    else if (a.words === "closed") {
+      say.textContent = `Pinch to open ${label} again.`;
+      // He went back to leave: the page goes too, where the glasses let a page close itself. Opened again from the
+      // app list, it starts fresh and opens the window.
+      if (again) window.close();
+    }
     else say.textContent = a.words;
   }
 
