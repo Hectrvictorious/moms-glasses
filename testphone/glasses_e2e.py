@@ -472,10 +472,10 @@ def main():
     check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
-    # Eleven inside the glasses app: the last opens the Claude app on the phone.
-    check("Claude has the eleven tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
-                                                          "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close",
-                                                          "phone_claude"], str(s.get("tools")))
+    # Thirteen inside the glasses app: the Claude app on the phone, and the phone's own screen on the Display.
+    check("Claude has the thirteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close",
+                                                            "phone_claude", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
     before = posts()
@@ -695,6 +695,10 @@ def main():
     check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
     a = call("boat_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    # His screen helper isn't on the test phone: Claude says how to set it up, and nothing goes on the Display.
+    a = call("phone_screen_show")
+    check("without the screen helper, Claude says to set it up", a.get("answered") and a.get("error") and
+          "screen helper isn't on the phone" in (a.get("text") or "") and window(lambda w: w is None, 5) is None, (a.get("text") or ""))
     at = mark("Visor")
     broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "boat")
     lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
