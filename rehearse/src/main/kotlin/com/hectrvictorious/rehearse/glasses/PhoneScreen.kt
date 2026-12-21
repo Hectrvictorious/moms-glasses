@@ -19,12 +19,12 @@ class ScreenLook(val jpeg: ByteArray, val width: Int, val height: Int, val spots
     }
 }
 
-/** Josh's phone's own screen, through his screen helper. */
+/** Josh's phone's own screen, through the app's own Accessibility service. */
 interface PhoneScreen {
     /** Null when it can be used; otherwise what's missing, in words for Josh. */
     fun missing(): String?
 
-    /** Keeps the helper answering while the window shows ([on]), or lets it stop. It stops by itself a minute after. */
+    /** Lets the phone's screen be seen and tapped while the window shows ([on]), and not after. */
     fun keep(on: Boolean)
 
     /** The screen now. Throws with the reason when there's no picture. */

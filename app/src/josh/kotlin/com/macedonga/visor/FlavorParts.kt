@@ -1,9 +1,13 @@
 package com.macedonga.visor
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -32,8 +36,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hectrvictorious.rehearse.Glasses
 import com.hectrvictorious.rehearse.JoshParts
 import com.hectrvictorious.rehearse.RehearseActivity
-import com.macedonga.visor.bridge.JoshHelpCard
-import com.macedonga.visor.bridge.ScreenHelperClient
 import com.macedonga.visor.connection.WebAppBluetooth
 import com.macedonga.visor.connection.WebApps
 import com.macedonga.visor.core.assistant.Assistant
@@ -46,6 +48,7 @@ import com.macedonga.visor.josh.ClaudeStatus
 import com.macedonga.visor.josh.Launchers
 import com.macedonga.visor.josh.PhoneClaude
 import com.macedonga.visor.josh.PhoneScreenHelper
+import com.macedonga.visor.josh.PhoneScreenService
 import com.macedonga.visor.josh.SPARK
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
@@ -65,7 +68,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** What Josh's own parts need from the app. */
 @EntryPoint
@@ -84,8 +86,6 @@ interface JoshEntry {
     fun kitWebApps(): KitWebApps
 
     fun log(): EventLog
-
-    fun screenHelper(): ScreenHelperClient
 }
 
 private const val JOSH_INSTRUCTIONS = "You are Claude, talking with Josh through his Meta Ray-Ban Display glasses. He hears you through " +
@@ -113,7 +113,7 @@ fun startFlavor(app: Application, kit: KitHost) {
     val glasses = JoshParts.glasses(app)
     glasses.phoneClaude = { PhoneClaude.open(app) }
     // Before the first connection, which offers Claude the tools: his phone's screen on the Display.
-    glasses.phoneScreen = PhoneScreenHelper(entry.screenHelper())
+    glasses.phoneScreen = PhoneScreenHelper(app)
     // The test phone runs a pretend Visor beside a debug build; otherwise the glasses are this app's own.
     if (!(BuildConfig.DEBUG && Kit.isInstalled(app))) {
         glasses.embed(
@@ -146,70 +146,95 @@ fun FlavorHomeCard(modifier: Modifier) {
     var setup by rememberSaveable { mutableStateOf(false) }
     var screenNote by remember { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(CARD_RADIUS)
-    Column(modifier) {
-        Column(
-            Modifier
-                .padding(horizontal = 16.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Visor.colors.raised)
-                .border(1.5.dp, SPARK.copy(alpha = 0.6f), shape)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SparkMark(Modifier.size(28.dp), pulsing = working)
-                Text(
-                    when (phase) {
-                        AssistantPhase.LISTENING -> "Claude is ready: say ${phrase ?: "Hey Meta"}"
-                        AssistantPhase.THINKING -> "Claude is thinking"
-                        AssistantPhase.SPEAKING -> "Claude is answering"
-                        else -> "Josh's Glasses"
-                    },
-                    style = Visor.type.title,
-                    color = Visor.colors.textPrimary,
-                )
-            }
-            // Until the glasses know his phrase: the glasses learn it from three takes of his own voice, once.
-            if (phrase == null) {
-                WidePill("Wake Claude with “${WakeWordModel.JOSH_PHRASE}”", { openWakeWord(context) }, Modifier.fillMaxWidth())
-                Text(
-                    "Your glasses learn it once: say it three times with them on, somewhere quiet.",
-                    style = Visor.type.label,
-                    color = Visor.colors.textSecondary,
-                )
-            }
-            WidePill("Talk to Claude on the phone", { PhoneClaude.open(context) }, Modifier.fillMaxWidth())
-            if (PhoneClaude.installed(context) && !PhoneClaude.isAssistant(context)) {
-                Text(
-                    "To open Claude listening, make it the phone's assistant: Settings, Apps, Default apps, Digital assistant app.",
-                    style = Visor.type.label,
-                    color = Visor.colors.textSecondary,
-                )
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionPill("Today", { openParts(context, 0) })
-                ActionPill("Sermons", { openParts(context, 1) })
-                ActionPill("Boat", { openParts(context, 4) })
-                ActionPill("Mom", { openParts(context, 3) })
-                ActionPill("Phone screen", {
-                    val phone = JoshParts.glasses(context).phoneScreen
-                    scope.launch {
-                        val missing = withContext(Dispatchers.IO) { phone?.missing() }
-                        if (missing != null) {
-                            setup = true
-                            screenNote = null
-                        } else {
-                            screenNote = JoshParts.glasses(context).showPhoneScreen() ?: "On your Display: swipe on the band to move, pinch to tap."
-                        }
-                    }
-                })
-            }
-            screenNote?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
+    Column(
+        modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Visor.colors.raised)
+            .border(1.5.dp, SPARK.copy(alpha = 0.6f), shape)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SparkMark(Modifier.size(28.dp), pulsing = working)
+            Text(
+                when (phase) {
+                    AssistantPhase.LISTENING -> "Claude is ready: say ${phrase ?: "Hey Meta"}"
+                    AssistantPhase.THINKING -> "Claude is thinking"
+                    AssistantPhase.SPEAKING -> "Claude is answering"
+                    else -> "Josh's Glasses"
+                },
+                style = Visor.type.title,
+                color = Visor.colors.textPrimary,
+            )
         }
-        // Setting up the screen helper, once he has asked for the phone's screen: the same steps as Mom's help card.
-        if (setup) JoshHelpCard(Modifier.padding(top = 12.dp))
+        // Until the glasses know his phrase: the glasses learn it from three takes of his own voice, once.
+        if (phrase == null) {
+            WidePill("Wake Claude with “${WakeWordModel.JOSH_PHRASE}”", { openWakeWord(context) }, Modifier.fillMaxWidth())
+            Text(
+                "Your glasses learn it once: say it three times with them on, somewhere quiet.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
+        }
+        WidePill("Talk to Claude on the phone", { PhoneClaude.open(context) }, Modifier.fillMaxWidth())
+        if (PhoneClaude.installed(context) && !PhoneClaude.isAssistant(context)) {
+            Text(
+                "To open Claude listening, make it the phone's assistant: Settings, Apps, Default apps, Digital assistant app.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionPill("Today", { openParts(context, 0) })
+            ActionPill("Sermons", { openParts(context, 1) })
+            ActionPill("Boat", { openParts(context, 4) })
+            ActionPill("Mom", { openParts(context, 3) })
+            ActionPill("Phone screen", {
+                val glasses = JoshParts.glasses(context)
+                scope.launch {
+                    setup = glasses.phoneScreen?.missing() != null
+                    screenNote = if (setup) null else glasses.showPhoneScreen() ?: "On your Display: swipe on the band to move, pinch to tap."
+                }
+            })
+        }
+        screenNote?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
+        // Once, when he first asks for the phone's screen: Android's own switch for it.
+        if (setup) {
+            Text(
+                "Turn on the phone screen switch once: Open settings, then Installed apps, Phone screen on glasses, on, Allow. " +
+                    "Then come back and tap Phone screen again.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionPill("Open settings", { openAccessibility(context) })
+                ActionPill("Switch grey?", { openAppInfo(context) })
+            }
+            Text(
+                "If the switch is grey: in App info, tap the three dots at the top right, then Allow restricted settings.",
+                style = Visor.type.label,
+                color = Visor.colors.textSecondary,
+            )
+        }
     }
+}
+
+// Android's Accessibility settings, with the phone screen switch picked out where Settings does that.
+private fun openAccessibility(context: Context) {
+    val service = ComponentName(context, PhoneScreenService::class.java).flattenToString()
+    val open = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .putExtra(":settings:fragment_args_key", service)
+        .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", service) })
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(open) }
+}
+
+// This app's App info, where Android keeps Allow restricted settings.
+private fun openAppInfo(context: Context) {
+    val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(info.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 /** The wake phrase the glasses last learned from here, kept up to date while the card shows. */

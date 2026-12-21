@@ -39,7 +39,7 @@
 
         <provider
             android:name=".ScreenDoor"
-            android:authorities="${applicationId}.screen"
+            android:authorities="com.hectrvictorious.momsglasses.helper.screen"
             android:exported="true"
             android:permission="com.hectrvictorious.momsglasses.permission.SCREEN" />
     </application>

@@ -132,7 +132,7 @@ class PhoneOnDisplay(
                             }
                         }
                     }
-                    // The helper answers only while it's told the window is open.
+                    // The phone answers only while it's told the window is open.
                     launch {
                         while (true) {
                             delay(KEEP_MS)
@@ -202,7 +202,7 @@ class PhoneOnDisplay(
             say("phone screen window: ${if (pick is Pick.Press) pick.key.name.lowercase() else "tap"}${if (done) "" else " didn't go"}")
             delay(SETTLE_MS)
             val look = runCatching { phone.look() }.getOrElse { x ->
-                view.value = now.copy(busy = "No picture: ${x.message ?: "the helper didn't answer"}")
+                view.value = now.copy(busy = "No picture: ${x.message ?: "the phone didn't answer"}")
                 return@withLock
             }
             // A scroll keeps the box on its key, to scroll again with a pinch; anything else starts at the top.

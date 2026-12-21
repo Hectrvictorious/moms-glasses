@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.widget.Toast
-import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.JOSH
 import com.macedonga.visor.R
 import com.macedonga.visor.log.EventLog
@@ -28,11 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * The screen helper, which [SelfInstall.installHelper] puts on the phone: Super Twila's on hers, kept up to date, and
- * Josh's Glasses' own on his, for his phone's screen on the Display.
- */
-const val HELPER_PACKAGE = BuildConfig.SCREEN_HELPER
+/** Super Twila's screen helper, which [SelfInstall.installHelper] puts on her phone and keeps up to date. */
+const val HELPER_PACKAGE = "com.hectrvictorious.momsglasses.helper"
 
 // Super Twila's installs are told to Josh's page, about her phone; Josh's Glasses' are his own.
 private val TAG = if (JOSH) "Update" else "Bridge"
@@ -120,7 +116,7 @@ class SelfInstall @Inject constructor(@ApplicationContext private val context: C
      * during setup); later ones go on with no tap, because Super Twila installed it.
      */
     suspend fun installHelper(release: Release): Pair<Boolean, String> {
-        if (!allowed()) return false to "${context.getString(R.string.app_name)} isn't allowed to install apps on $PHONE yet (Install unknown apps)."
+        if (!allowed()) return false to "Super Twila isn't allowed to install apps on her phone yet (Install unknown apps)."
         val url = release.helper ?: return false to "Release ${release.version} has no screen helper in it."
         val sumUrl = release.helperSum ?: return false to "The screen helper in ${release.version} has no checksum file."
         helperAnswered(null)

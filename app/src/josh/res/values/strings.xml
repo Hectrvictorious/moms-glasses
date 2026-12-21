@@ -35,27 +35,6 @@
     <string name="toolkit_step_manifest">Adding this app to your glasses</string>
     <string name="toolkit_point_trust">Adds this app to the devices your glasses trust</string>
     <string name="josh_card" translatable="false">Josh\'s Glasses</string>
-    <!-- The setup card for his phone's screen on the Display (the same card as Mom's Help from Josh). -->
-    <string name="help_card" translatable="false">Phone screen on your glasses</string>
-    <string name="help_card_step" translatable="false">Phone screen on your glasses · Step %1$d of 3</string>
-    <string name="help_allow_title" translatable="false">Let Josh\'s Glasses install its screen helper</string>
-    <string name="help_allow_body" translatable="false">Tap Allow, turn on Allow from this source, then come back here.</string>
-    <string name="help_allow_button" translatable="false">Allow</string>
-    <string name="help_get_title" translatable="false">Get the screen helper</string>
-    <string name="help_get_body" translatable="false">A small app with no internet of its own that takes the pictures of your screen and makes the taps. Tap Get the helper, then Install.</string>
-    <string name="help_get_button" translatable="false">Get the helper</string>
-    <string name="help_get_asking" translatable="false">Your phone is asking now: tap Install.</string>
-    <string name="help_get_stopped" translatable="false">It stopped before it finished. Tap Get the helper, then Install.</string>
-    <string name="help_get_blocked" translatable="false">Android blocked it. Turn off Auto Blocker (Settings, Security and privacy), then try again.</string>
-    <string name="help_get_failed" translatable="false">It didn\'t install. Tap Get the helper to try again.</string>
-    <string name="help_get_offline" translatable="false">Couldn\'t reach GitHub. Check the connection and try again.</string>
-    <string name="help_on_title" translatable="false">Turn on the screen helper</string>
-    <string name="help_on_body" translatable="false">Tap Open settings, then Installed apps, then Josh\'s Glasses screen helper. Turn it on, tap Allow, and come back.</string>
-    <string name="help_on_button" translatable="false">Open settings</string>
-    <string name="help_on_grey" translatable="false">Switch grey? Tap here</string>
-    <string name="help_on_grey_then" translatable="false">Tap the three dots at the top right, then Allow restricted settings. Then tap Open settings again.</string>
-    <string name="help_done_title" translatable="false">All set</string>
-    <string name="help_done_body" translatable="false">Say “show my phone screen”, or tap Phone screen, to put it on your Display. Swipe on the band to move, pinch to tap.</string>
-    <string name="help_done_button" translatable="false">OK</string>
-    <string name="help_for_josh" translatable="false">Why: %1$s</string>
+    <string name="phone_screen_label" translatable="false">Phone screen on glasses</string>
+    <string name="phone_screen_description" translatable="false">Puts this phone\'s screen on your Display glasses and taps what you pick with the band, only while the phone screen window is open. What it sees goes nowhere but your glasses.</string>
 </resources>

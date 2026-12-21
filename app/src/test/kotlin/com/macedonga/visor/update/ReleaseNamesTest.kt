@@ -1,6 +1,5 @@
 package com.macedonga.visor.update
 
-import com.macedonga.visor.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -15,11 +14,7 @@ class ReleaseNamesTest {
     fun eachAppFindsItsOwnFile() {
         for (v in listOf("1.1.0", "10.2.3", "1.2.0-beta.1")) {
             assertEquals(listOf("super-twila-$v.apk"), files(v).filter(SUPER_TWILA_APK::matches))
-            // Each app's helper is the one its own releases carry: Super Twila's, or Josh's Glasses' own.
-            val own = BuildConfig.RELEASE_APK
-            val release = listOf("$own-$v.apk", "$own-$v.apk.sha256", "$own-screen-helper-$v.apk", "$own-screen-helper-$v.apk.sha256")
-            assertEquals(listOf("$own-screen-helper-$v.apk"), release.filter(HELPER_APK::matches))
-            assertEquals(listOf("$own-$v.apk"), release.filter(OWN_APK::matches))
+            assertEquals(listOf("super-twila-screen-helper-$v.apk"), files(v).filter(HELPER_APK::matches))
         }
     }
 

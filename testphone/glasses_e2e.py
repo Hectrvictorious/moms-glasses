@@ -695,10 +695,10 @@ def main():
     check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
     a = call("boat_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
-    # His screen helper isn't on the test phone: Claude says how to set it up, and nothing goes on the Display.
+    # The phone screen switch is off on the test phone: Claude says how to turn it on, and nothing goes on the Display.
     a = call("phone_screen_show")
-    check("without the screen helper, Claude says to set it up", a.get("answered") and a.get("error") and
-          "screen helper isn't on the phone" in (a.get("text") or "") and window(lambda w: w is None, 5) is None, (a.get("text") or ""))
+    check("with the phone screen switch off, Claude says how to turn it on", a.get("answered") and a.get("error") and
+          "phone screen switch is off" in (a.get("text") or "") and window(lambda w: w is None, 5) is None, (a.get("text") or ""))
     at = mark("Visor")
     broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "boat")
     lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)

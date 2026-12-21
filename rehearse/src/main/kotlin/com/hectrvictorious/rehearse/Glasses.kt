@@ -160,7 +160,7 @@ class Glasses(context: Context) {
     /** Whether the boat is on the Display now, as far as the phone knows. */
     val boatShowing: StateFlow<Boolean> get() = boatWindow.showing
 
-    /** Inside the glasses app: Josh's own phone screen, through his screen helper; null where this app can't see it. */
+    /** Inside the glasses app: Josh's own phone screen, through the app's own Accessibility service; null where this app can't see it. */
     @Volatile var phoneScreen: PhoneScreen? = null
 
     // His phone's screen in its own window on the Display, a picture at a time, picked through with the band.

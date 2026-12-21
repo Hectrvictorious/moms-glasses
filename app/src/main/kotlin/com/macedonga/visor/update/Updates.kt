@@ -355,7 +355,7 @@ internal val SUPER_TWILA_APK = Regex("super-twila-[0-9][0-9A-Za-z.+-]*\\.apk")
  * The screen helper's APK in a release. Named to come after Super Twila's own when GitHub lists a release's files by
  * name, because Super Twila 1.0.1 opens the first APK it finds.
  */
-internal val HELPER_APK = Regex(BuildConfig.RELEASE_APK + "-screen-helper-[0-9][0-9A-Za-z.+-]*\\.apk")
+internal val HELPER_APK = Regex("super-twila-screen-helper-[0-9][0-9A-Za-z.+-]*\\.apk")
 
 /** 1.2.10 against 1.2.9 by number; a release is newer than its own pre-releases (1.2.0-beta.1). */
 internal fun newerThan(a: String, b: String): Boolean {

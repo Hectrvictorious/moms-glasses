@@ -8,7 +8,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
-import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.R
 import com.macedonga.visor.log.EventLog
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -27,10 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
-/**
- * The screen helper, the separate app that can see and tap the phone's screen: Super Twila's, or Josh's Glasses' own.
- * It has no internet of its own.
- */
+/** Super Twila's screen helper, the separate app that can see and tap her screen. It has no internet of its own. */
 @Singleton
 class ScreenHelperClient @Inject constructor(@ApplicationContext private val context: Context) {
 
@@ -53,9 +49,9 @@ class ScreenHelperClient @Inject constructor(@ApplicationContext private val con
         runCatching { context.contentResolver.call(DOOR, method, arg, extras) }.getOrNull()
 
     companion object {
-        const val PACKAGE = BuildConfig.SCREEN_HELPER
+        const val PACKAGE = "com.hectrvictorious.momsglasses.helper"
         const val STATUS = "status"
-        val DOOR: Uri = Uri.parse("content://$PACKAGE.screen")
+        val DOOR: Uri = Uri.parse("content://com.hectrvictorious.momsglasses.helper.screen")
     }
 }
 

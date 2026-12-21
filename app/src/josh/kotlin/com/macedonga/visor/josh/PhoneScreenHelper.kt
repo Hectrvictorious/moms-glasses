@@ -1,67 +1,38 @@
 package com.macedonga.visor.josh
 
-import android.os.Bundle
+import android.content.Context
 import com.hectrvictorious.rehearse.glasses.PhoneScreen
 import com.hectrvictorious.rehearse.glasses.ScreenLook
-import com.hectrvictorious.rehearse.glasses.Spot
-import com.macedonga.visor.bridge.ScreenHelperClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-/**
- * Josh's phone screen for his Display, through his own screen helper (helper/, josh flavor): it takes the pictures,
- * finds what can be tapped and makes the taps. It has no internet; the pictures go only to his glasses.
- */
-class PhoneScreenHelper(private val helper: ScreenHelperClient) : PhoneScreen {
+/** Josh's phone screen for his Display, through this app's own Accessibility service ([PhoneScreenService]). */
+class PhoneScreenHelper(private val context: Context) : PhoneScreen {
+    private fun service(): PhoneScreenService = PhoneScreenService.running ?: error("the phone screen switch is off")
+
     override fun missing(): String? = when {
-        !helper.installed() -> "The screen helper isn't on the phone yet. In Josh's Glasses, tap Phone screen to set it up."
-        !helper.on() -> "The screen helper is off. Turn it on in the phone's Accessibility settings (Josh's Glasses, Phone screen)."
+        !PhoneScreenService.enabled(context) || PhoneScreenService.running == null ->
+            "The phone screen switch is off. In Josh's Glasses, tap Phone screen to turn it on."
         else -> null
     }
 
     override fun keep(on: Boolean) {
-        helper.call("notice", if (on) "on" else "off")
+        PhoneScreenService.open = on
     }
 
-    override suspend fun look(): ScreenLook = withContext(Dispatchers.IO) {
-        val shot = answer("take", extras = Bundle().apply { putInt("width", WIDTH); putInt("quality", QUALITY) })
-        val found = runCatching { answer("spots") }.getOrNull()
-        val words = found?.getStringArray("words").orEmpty()
-        val edges = found?.getFloatArray("edges") ?: FloatArray(0)
-        val spots = words.indices.filter { it * 4 + 3 < edges.size }.map { i ->
-            Spot(words[i], edges[i * 4], edges[i * 4 + 1], edges[i * 4 + 2], edges[i * 4 + 3])
-        }
-        ScreenLook(shot.getByteArray("jpeg") ?: error("no picture"), shot.getInt("w"), shot.getInt("h"), spots, shot.getString("app"))
+    override suspend fun look(): ScreenLook {
+        val s = service()
+        val (jpeg, w, h) = s.take(WIDTH, QUALITY)
+        val spots = runCatching { s.spots() }.getOrDefault(emptyList())
+        return ScreenLook(jpeg, w, h, spots, s.foreground)
     }
 
-    override suspend fun tap(x: Float, y: Float): Boolean = withContext(Dispatchers.IO) {
-        helper.call("tap", extras = Bundle().apply { putFloat("x", x); putFloat("y", y) })?.getBoolean("ok") == true
-    }
+    override suspend fun tap(x: Float, y: Float): Boolean = service().tap(x, y)
 
-    override suspend fun press(key: PhoneScreen.Key): Boolean = withContext(Dispatchers.IO) {
-        val out = when (key) {
-            PhoneScreen.Key.BACK -> helper.call("global", "back")
-            PhoneScreen.Key.HOME -> helper.call("global", "home")
-            // A finger's swipe across the middle: up to scroll down, down to scroll up.
-            PhoneScreen.Key.SCROLL_DOWN -> helper.call("swipe", extras = swipe(0.72f, 0.28f))
-            PhoneScreen.Key.SCROLL_UP -> helper.call("swipe", extras = swipe(0.28f, 0.72f))
-        }
-        out?.getBoolean("ok") == true
-    }
-
-    private fun swipe(from: Float, to: Float) = Bundle().apply {
-        putFloat("x", 0.5f)
-        putFloat("y", from)
-        putFloat("x2", 0.5f)
-        putFloat("y2", to)
-        putLong("ms", SWIPE_MS)
-    }
-
-    /** One call that must work: throws with the helper's own reason when it doesn't. */
-    private fun answer(method: String, extras: Bundle? = null): Bundle {
-        val out = helper.call(method, extras = extras) ?: error("the screen helper didn't answer")
-        out.getString("error")?.let { error(if (it == "off") "the screen helper is off" else it) }
-        return out
+    override suspend fun press(key: PhoneScreen.Key): Boolean = when (key) {
+        PhoneScreen.Key.BACK -> service().global(back = true)
+        PhoneScreen.Key.HOME -> service().global(back = false)
+        // A finger's swipe across the middle: up to scroll down, down to scroll up.
+        PhoneScreen.Key.SCROLL_DOWN -> service().swipe(0.5f, 0.72f, 0.5f, 0.28f, SWIPE_MS)
+        PhoneScreen.Key.SCROLL_UP -> service().swipe(0.5f, 0.28f, 0.5f, 0.72f, SWIPE_MS)
     }
 
     private companion object {
