@@ -96,17 +96,26 @@ jobs:
           VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
-        run: ./gradlew :rehearse:testDebugUnitTest :app:testJoshDebugUnitTest :app:assembleJoshRelease
+        run: ./gradlew :rehearse:testDebugUnitTest :app:testJoshDebugUnitTest :app:assembleJoshRelease :helper:assembleJoshRelease
 
       - name: Name the APK
         env:
           NAME: ${{ steps.version.outputs.name }}
         run: |
           apk=app/build/outputs/apk/josh/release/app-josh-release.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep "certificate SHA-256"
+          helper=helper/build/outputs/apk/josh/release/helper-josh-release.apk
+          signer() { "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$1" | grep "certificate SHA-256"; }
+          signer "$apk"
+          # His screen helper answers only an app signed alike (the screen permission is signature-level).
+          if [ "$(signer "$apk")" != "$(signer "$helper")" ]; then
+            echo "error: the screen helper is not signed with the app's key" >&2
+            exit 1
+          fi
           mkdir -p dist
           cp "$apk" "dist/joshs-glasses-$NAME.apk"
-          (cd dist && sha256sum "joshs-glasses-$NAME.apk" > "joshs-glasses-$NAME.apk.sha256")
+          cp "$helper" "dist/joshs-glasses-screen-helper-$NAME.apk"
+          (cd dist && sha256sum "joshs-glasses-$NAME.apk" > "joshs-glasses-$NAME.apk.sha256" \
+            && sha256sum "joshs-glasses-screen-helper-$NAME.apk" > "joshs-glasses-screen-helper-$NAME.apk.sha256")
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -120,7 +129,8 @@ jobs:
         run: |
           flags=(--title "Josh's Glasses $NAME" --notes "Josh's Glasses: his own glasses app (Super Twila's code, his name), with Claude, The Landing, his sermons and the Mom tab. Install joshs-glasses-$NAME.apk on his phone." --latest=false --prerelease)
           if [ "$DRAFT" = "true" ]; then flags+=(--target "$GITHUB_SHA"); fi
-          gh release create "glasses-v$NAME" "dist/joshs-glasses-$NAME.apk" "dist/joshs-glasses-$NAME.apk.sha256" "${flags[@]}"
+          gh release create "glasses-v$NAME" "dist/joshs-glasses-$NAME.apk" "dist/joshs-glasses-$NAME.apk.sha256" \
+            "dist/joshs-glasses-screen-helper-$NAME.apk" "dist/joshs-glasses-screen-helper-$NAME.apk.sha256" "${flags[@]}"
 
       - name: Remove the release key
         if: always()

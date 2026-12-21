@@ -84,9 +84,28 @@ class GlassesTools(
     private val boat: () -> BoatBook? = { null },
     /** The boat's window on the Display; null when the glasses have no display or the app may not use it. */
     private val boatWindow: () -> BoatScreen? = { null },
+    /** The phone's own screen's window on the Display; null when it can't show now. */
+    private val phoneWindow: () -> PhoneScreenWindow? = { null },
+    /** Whether this app can show the phone's screen at all (offered only then). */
+    private val phoneOffered: () -> Boolean = { false },
 ) {
-    /** The tools offered now: the phone's Claude only inside the glasses app. */
-    val specs: List<ToolSpec> get() = if (phone() != null) base + phoneSpec else base
+    /** The tools offered now: the phone's Claude and the phone's screen only inside the glasses app. */
+    val specs: List<ToolSpec>
+        get() = base + listOfNotNull(phoneSpec.takeIf { phone() != null }) + if (phoneOffered()) screenSpecs else emptyList()
+
+    private val screenSpecs = listOf(
+        ToolSpec {
+            name = PHONE_SCREEN_SHOW
+            description = "Shows Josh's phone screen on his glasses' Display, a picture at a time, so he can look at his " +
+                "phone and tap things on it without taking it out: he swipes on the band to move a box from one button to " +
+                "the next and pinches to tap it; Scroll, Back and Home come after the screen's buttons. Use it when he " +
+                "asks to see, show, open or mirror his phone or its screen on his glasses."
+        },
+        ToolSpec {
+            name = PHONE_SCREEN_CLOSE
+            description = "Closes the window with Josh's phone screen on the Display."
+        },
+    )
 
     private val phoneSpec = ToolSpec {
         name = PHONE_CLAUDE
@@ -172,6 +191,11 @@ class GlassesTools(
                 BOAT_TIMES -> boatTimes(args.text("day"))
                 BOAT_SHOW -> boatShow()
                 BOAT_CLOSE -> boatWindow()?.let { it.close(); ToolReply("The boat is off the Display.") } ?: NO_DISPLAY
+                PHONE_SCREEN_SHOW -> phoneWindow()?.let {
+                    it.show()
+                    ToolReply("His phone's screen is on the Display. He swipes on the band to move the box, pinches to tap; back on the glasses closes it.")
+                } ?: NO_DISPLAY
+                PHONE_SCREEN_CLOSE -> phoneWindow()?.let { it.close(); ToolReply("The phone's screen is off the Display.") } ?: NO_DISPLAY
                 PHONE_CLAUDE -> phone()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Claude on the phone.", error = true)
                 else -> ToolReply("No tool called $tool here.", error = true)
             }
@@ -349,6 +373,8 @@ class GlassesTools(
         const val BOAT_TIMES = "boat_times"
         const val BOAT_SHOW = "boat_show"
         const val BOAT_CLOSE = "boat_close"
+        const val PHONE_SCREEN_SHOW = "phone_screen_show"
+        const val PHONE_SCREEN_CLOSE = "phone_screen_close"
 
         private const val FRESH_MS = 2 * 60_000L
         private const val SYNC_WAIT_MS = 5_000L

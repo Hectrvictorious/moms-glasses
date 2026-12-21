@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -28,6 +29,9 @@ import kotlin.math.roundToInt
 
 /** One look at the screen: a JPEG, its size, and a coarse 16 x 32 grey thumbnail that tells a real change from none. */
 class Frame(val jpeg: ByteArray, val width: Int, val height: Int, val sig: ByteArray)
+
+/** Something on the screen that can be tapped: its words and its edges, as fractions of the screen. */
+class Spot(val words: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
 /**
  * The accessibility service: screenshots, taps and the system's back, home and recents, for Super Twila to pass to
@@ -78,7 +82,7 @@ class ScreenHelper : AccessibilityService() {
     fun notice(on: Boolean) {
         visitUntil = if (on) SystemClock.elapsedRealtime() + VISIT_MS else 0L
         main.post {
-            if (on) showNotice() else hideNotice()
+            if (on && BuildConfig.NOTICE) showNotice() else hideNotice()
             main.removeCallbacks(expire)
             if (on) main.postDelayed(expire, VISIT_MS + 500)
         }
@@ -228,6 +232,42 @@ class ScreenHelper : AccessibilityService() {
         return performGlobalAction(action)
     }
 
+    /**
+     * What can be tapped on the screen now, top to bottom, left to right: each one's words (its own, or the first its
+     * children have) and where it is, as fractions of the screen. At most [MAX_SPOTS].
+     */
+    fun spots(): List<Spot> {
+        check(visiting()) { "Josh's visit isn't announced" }
+        val (w, h) = size()
+        val found = mutableListOf<Spot>()
+        val roots = runCatching { windows.mapNotNull { it.root } }.getOrDefault(emptyList()).ifEmpty { listOfNotNull(rootInActiveWindow) }
+        val box = Rect()
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 40 || found.size >= MAX_SPOTS || !node.isVisibleToUser) return
+            if (node.isClickable || node.isCheckable || node.isEditable) {
+                node.getBoundsInScreen(box)
+                if (box.width() >= MIN_SIDE && box.height() >= MIN_SIDE && box.intersect(0, 0, w, h)) {
+                    found += Spot(words(node).take(60), box.left / w.toFloat(), box.top / h.toFloat(), box.right / w.toFloat(), box.bottom / h.toFloat())
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        roots.forEach { walk(it, 0) }
+        // A box inside another box that taps too is kept: the inner one is usually the one meant.
+        return found.distinctBy { listOf(it.left, it.top, it.right, it.bottom) }
+            .sortedWith(compareBy({ ((it.top + it.bottom) / 2 * ROWS).toInt() }, { it.left }))
+    }
+
+    private fun words(node: AccessibilityNodeInfo, depth: Int = 0): String {
+        val own = (node.contentDescription ?: node.text ?: node.hintText)?.toString()?.trim().orEmpty()
+        if (own.isNotEmpty() || depth > 4) return own
+        for (i in 0 until node.childCount) {
+            val inner = node.getChild(i)?.let { words(it, depth + 1) }.orEmpty()
+            if (inner.isNotEmpty()) return inner
+        }
+        return ""
+    }
+
     /** Puts [text] in the box that has the cursor, in place of what is there. */
     fun type(text: String): Boolean {
         check(visiting()) { "Josh's visit isn't announced" }
@@ -290,6 +330,10 @@ class ScreenHelper : AccessibilityService() {
         private const val LONG_PRESS_MS = 900L
         private const val SIG_W = 16
         private const val SIG_H = 32
+        private const val MAX_SPOTS = 80
+        private const val MIN_SIDE = 8
+        // Spots whose middles fall in the same of these bands across the screen read as one row, left to right.
+        private const val ROWS = 40
         private const val NOTICE_RED = 0xE6C62828.toInt()
     }
 }

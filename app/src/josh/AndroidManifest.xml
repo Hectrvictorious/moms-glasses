@@ -3,6 +3,8 @@
     <!-- Josh's Glasses: Talk to Claude opens the Claude app, listening when it is the phone's assistant. -->
     <queries>
         <package android:name="com.anthropic.claude" />
+        <!-- His screen helper (helper/, josh flavor), for his phone's screen on the Display. -->
+        <package android:name="com.hectrvictorious.glasses.helper" />
         <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
         </intent>

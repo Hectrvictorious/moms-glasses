@@ -29,6 +29,8 @@ android {
             // Her releases are the repository's latest; the APK is super-twila-<version>.apk.
             buildConfigField("String", "RELEASE_TAG", "\"v\"")
             buildConfigField("String", "RELEASE_APK", "\"super-twila\"")
+            // Her screen helper (helper/, twila flavor): Josh sees her screen through it.
+            buildConfigField("String", "SCREEN_HELPER", "\"com.hectrvictorious.momsglasses.helper\"")
         }
         create("josh") {
             dimension = "who"
@@ -43,6 +45,8 @@ android {
             // His releases are never the latest (her updater reads /releases/latest): glasses-vX.Y.Z, joshs-glasses-<version>.apk.
             buildConfigField("String", "RELEASE_TAG", "\"glasses-v\"")
             buildConfigField("String", "RELEASE_APK", "\"joshs-glasses\"")
+            // His own screen helper (helper/, josh flavor): his phone's screen on his Display.
+            buildConfigField("String", "SCREEN_HELPER", "\"com.hectrvictorious.glasses.helper\"")
         }
     }
 

@@ -136,14 +136,14 @@ jobs:
           VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
-        run: ./gradlew :app:assembleTwilaRelease :helper:assembleRelease
+        run: ./gradlew :app:assembleTwilaRelease :helper:assembleTwilaRelease
 
       - name: Check the signatures and name the APKs
         env:
           NAME: ${{ steps.version.outputs.name }}
         run: |
           apk=app/build/outputs/apk/twila/release/app-twila-release.apk
-          helper=helper/build/outputs/apk/release/helper-release.apk
+          helper=helper/build/outputs/apk/twila/release/helper-twila-release.apk
           signer() { "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$1" | grep "certificate SHA-256"; }
           signer "$apk"
           # The two talk only when signed alike (the screen permission is signature-level).

@@ -52,9 +52,9 @@ jobs:
       - name: Build the test phone's two versions, the screen helper, Josh's Glasses and the pretend Visor
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 GLASSES_VERSION_NAME=9.0.0 GLASSES_VERSION_CODE=900 ./gradlew :app:assembleTwilaDebug :app:testTwilaDebugUnitTest :helper:assembleDebug :app:assembleJoshDebug :rehearse:testDebugUnitTest :pretendvisor:assembleDebug
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 GLASSES_VERSION_NAME=9.0.0 GLASSES_VERSION_CODE=900 ./gradlew :app:assembleTwilaDebug :app:testTwilaDebugUnitTest :helper:assembleTwilaDebug :app:assembleJoshDebug :rehearse:testDebugUnitTest :pretendvisor:assembleDebug
           cp app/build/outputs/apk/twila/debug/app-twila-debug.apk out/old.apk
-          cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
+          cp helper/build/outputs/apk/twila/debug/helper-twila-debug.apk out/helper.apk
           cp app/build/outputs/apk/josh/debug/app-josh-debug.apk out/glasses.apk
           cp pretendvisor/build/outputs/apk/debug/pretendvisor-debug.apk out/pretendvisor.apk
           VISOR_VERSION_NAME=9.0.1 VISOR_VERSION_CODE=901 GLASSES_VERSION_NAME=9.0.1 GLASSES_VERSION_CODE=901 ./gradlew :app:assembleTwilaDebug :app:assembleJoshDebug

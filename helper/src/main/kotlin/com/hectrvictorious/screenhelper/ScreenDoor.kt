@@ -8,7 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 
 /**
- * Super Twila's way in: `call`s on content://com.hectrvictorious.momsglasses.helper.screen. Only an app holding the
+ * Super Twila's way in (Josh's Glasses' in the josh flavor): `call`s on content://<application id>.screen. Only an app holding the
  * signature permission, that is one signed with Super Twila's key, gets an answer. No internet here: what this sees
  * goes back to Super Twila, which seals it for Josh's page.
  */
@@ -49,6 +49,13 @@ class ScreenDoor : ContentProvider() {
                 "swipe" -> out.putBoolean("ok", helper.swipe(f(extras, "x"), f(extras, "y"), f(extras, "x2"), f(extras, "y2"), extras?.getLong("ms", 350L) ?: 350L))
                 "global" -> out.putBoolean("ok", helper.global(arg.orEmpty()))
                 "type" -> out.putBoolean("ok", helper.type(arg.orEmpty()))
+                "spots" -> {
+                    val spots = helper.spots()
+                    out.putStringArray("words", spots.map { it.words }.toTypedArray())
+                    out.putFloatArray("edges", spots.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray())
+                    out.putString("app", helper.foreground)
+                    out.putBoolean("ok", true)
+                }
                 else -> out.putString("error", "unknown: $method")
             }
         } catch (e: Exception) {

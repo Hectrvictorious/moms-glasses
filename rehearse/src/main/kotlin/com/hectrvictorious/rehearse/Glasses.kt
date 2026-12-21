@@ -10,6 +10,8 @@ import com.hectrvictorious.rehearse.glasses.BoatScreen
 import com.hectrvictorious.rehearse.glasses.GlassesTools
 import com.hectrvictorious.rehearse.glasses.LandingScreen
 import com.hectrvictorious.rehearse.glasses.ListDay
+import com.hectrvictorious.rehearse.glasses.PhoneScreen
+import com.hectrvictorious.rehearse.glasses.PhoneScreenWindow
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
@@ -158,11 +160,21 @@ class Glasses(context: Context) {
     /** Whether the boat is on the Display now, as far as the phone knows. */
     val boatShowing: StateFlow<Boolean> get() = boatWindow.showing
 
-    // One window of ours on the Display at a time: the sermon, the list and the boat each make way for the others.
+    /** Inside the glasses app: Josh's own phone screen, through his screen helper; null where this app can't see it. */
+    @Volatile var phoneScreen: PhoneScreen? = null
+
+    // His phone's screen in its own window on the Display, a picture at a time, picked through with the band.
+    private val phoneWindow = PhoneOnDisplay({ visor }, { phoneScreen }, scope, ::say)
+
+    /** Whether the phone's screen is on the Display now, as far as the phone knows. */
+    val phoneShowing: StateFlow<Boolean> get() = phoneWindow.showing
+
+    // One window of ours on the Display at a time: the sermon, the list, the boat and the phone each make way for the others.
     private val sermonScreen = object : Teleprompter {
         override suspend fun show(title: String, text: String) {
             landingWindow.close()
             boatWindow.close()
+            phoneWindow.close()
             teleprompter.show(title, text)
         }
 
@@ -172,6 +184,7 @@ class Glasses(context: Context) {
         override suspend fun show() {
             teleprompter.leave()
             boatWindow.close()
+            phoneWindow.close()
             landingWindow.show()
         }
 
@@ -183,10 +196,21 @@ class Glasses(context: Context) {
             scope.launch { runCatching { boat.refresh() } }
             teleprompter.leave()
             landingWindow.close()
+            phoneWindow.close()
             boatWindow.show()
         }
 
         override suspend fun close() = boatWindow.close()
+    }
+    private val phoneScreenWindow = object : PhoneScreenWindow {
+        override suspend fun show() {
+            teleprompter.leave()
+            landingWindow.close()
+            boatWindow.close()
+            phoneWindow.show()
+        }
+
+        override suspend fun close() = phoneWindow.close()
     }
 
     private val display: Boolean get() = (_link.value as? Link.Open)?.display == true
@@ -209,6 +233,8 @@ class Glasses(context: Context) {
         window = { if (display) listScreen else null },
         boat = { boat },
         boatWindow = { if (display) boatScreen else null },
+        phoneWindow = { if (display && phoneScreen != null) phoneScreenWindow else null },
+        phoneOffered = { phoneScreen != null },
     )
 
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
@@ -305,6 +331,16 @@ class Glasses(context: Context) {
 
     suspend fun closeBoat() {
         runCatching { boatWindow.close() }
+    }
+
+    /** Puts the phone's own screen on the Display in its own window; the reason when it can't. */
+    suspend fun showPhoneScreen(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        return runCatching { phoneScreenWindow.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closePhoneScreen() {
+        runCatching { phoneWindow.close() }
     }
 
     /** Where the boat app lives. A debug build on the test phone may point it at a pretend site instead. */

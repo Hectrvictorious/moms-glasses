@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Josh\'s Glasses screen helper</string>
+    <string name="service_label">Josh\'s Glasses screen helper</string>
+    <string name="service_description">Shows this phone\'s screen on your Display glasses, and taps what you pick with the band, while Josh\'s Glasses has the phone screen window open. Nothing leaves the phone but the picture on your glasses: this app has no internet.</string>
+    <string name="about_title">Your phone on your glasses</string>
+    <string name="about_body">Josh\'s Glasses uses this to put a picture of this screen on your Display and tap what you pick with the band. It only works while the phone screen window is open on your glasses, and it has no internet of its own.</string>
+    <string name="about_off">It is turned off. Open Accessibility, then Installed apps, then Josh\'s Glasses screen helper, and turn it on. If Android says it is a restricted setting, open App info, then the menu at the top right, then Allow restricted settings, and turn it on again.</string>
+    <string name="about_on">It is on.</string>
+    <string name="open_accessibility">Open Accessibility</string>
+    <string name="open_app_info">Open App info</string>
+    <string name="looking">On your glasses</string>
+</resources>
