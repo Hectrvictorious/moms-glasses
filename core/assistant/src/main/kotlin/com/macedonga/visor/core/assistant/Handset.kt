@@ -40,6 +40,9 @@ interface Handset {
     /** Where the phone is: its address and coordinates. */
     suspend fun location(): HandsetDone
 
+    /** The forecast for [town], or for where the phone is when empty. */
+    suspend fun weather(town: String): HandsetDone
+
     /** The phone's battery, connection and sound: ringing, vibrate or silent, and Do not disturb. */
     fun status(): HandsetDone
 
@@ -58,7 +61,8 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
         "text message with send_text. messages reads the chats in the phone's notifications and reply_message answers one. " +
-        "recent_calls says who called, find_phone rings the phone, location says where the wearer is, phone_status gives " +
+        "recent_calls says who called, find_phone rings the phone, location says where the wearer is, weather " +
+        "gives the forecast there or in a town (use it for the weather, not a web search), phone_status gives " +
         "the phone's battery and sound mode, calendar reads the wearer's events."
 
     val tools: List<Triple<String, String, JSONObject>> = listOf(
@@ -116,8 +120,14 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         Triple(
             "location",
             "Where the wearer is now, from the phone: the street address and coordinates. Use it for questions about " +
-                "here, such as where am I, the weather here, or what is near.",
+                "here, such as where am I or what is near.",
             schema(),
+        ),
+        Triple(
+            "weather",
+            "The National Weather Service's forecast for the week, with this hour's weather and any warnings, for the United " +
+                "States. Use it for every question about the weather. Say which place the forecast is for, and only what was asked, in a sentence or two.",
+            schema("town" to text("The town the wearer named, with the state when they said it; empty for where they are now.")),
         ),
         Triple(
             "phone_status",
@@ -152,6 +162,7 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         }
         "messages" -> messages(input.optString("from").trim()) to null
         "location" -> handset.location().let { ToolResult(it.text, it.failed) to null }
+        "weather" -> handset.weather(input.optString("town").trim()).let { ToolResult(it.text, it.failed) to null }
         "phone_status" -> handset.status().let { ToolResult(it.text, it.failed) to null }
         "calendar" -> handset.calendar(input.optInt("from", 0).coerceIn(-7, 365), input.optInt("days", 1).coerceIn(1, 14)).let {
             ToolResult(it.text, it.failed) to null
