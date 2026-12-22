@@ -159,6 +159,11 @@ class GlassesEars(
         queue.offer(END)
     }
 
+    /** What was heard so far goes to the recogniser as a whole utterance; listening goes on in a new session. */
+    fun flush() {
+        if (accepting) queue.offer(FLUSH)
+    }
+
     /** Everything stops now, results or not. */
     fun stop() {
         accepting = false
@@ -202,7 +207,7 @@ class GlassesEars(
             try {
                 while (true) {
                     val chunk = queue.take()
-                    if (chunk === END) break
+                    if (chunk === END || chunk === FLUSH) break
                     val bytes = ByteArray(chunk.size * 2)
                     for (i in chunk.indices) {
                         bytes[i * 2] = chunk[i].toByte()
@@ -340,6 +345,7 @@ class GlassesEars(
         const val RESTARTS = 5
         const val RESTART_WINDOW_MS = 5_000L
         val END = ShortArray(0)
+        val FLUSH = ShortArray(0)
         /** Languages the on-device recogniser turned out not to hold, for the life of the process. */
         val notOnDevice: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     }

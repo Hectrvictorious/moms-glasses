@@ -30,8 +30,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -202,6 +204,23 @@ class Assistant(
         val words = CopyOnWriteArrayList<String>().also { l.words[micInteraction] = it }
         val asked = { words.joinToString(" ").trim() }
         val lastWord = AtomicLong(0)
+        val micEndedAt = AtomicLong(0)
+        ended.invokeOnCompletion { micEndedAt.set(System.currentTimeMillis()) }
+        val mine = AtomicReference<GlassesEars?>()
+        // Some recognisers give no words until the audio ends, which it does not while the glasses wait for the phone:
+        // after a pause in the words so far, the recogniser is told the utterance is over.
+        val flushing = AtomicBoolean(false)
+        val soFar = AtomicReference("")
+        val onWords: (String) -> Unit = { text ->
+            // The same words again are no new speech.
+            if (soFar.getAndSet(text) != text) lastWord.set(System.currentTimeMillis())
+            if (micInteraction !in l.claimed && !onlyWakeWord(text) && flushing.compareAndSet(false, true)) scope.launch {
+                settle(lastWord, micEndedAt)
+                if (micEndedAt.get() == 0L && words.isEmpty() && micInteraction !in l.claimed && micInteraction !in l.closed) mine.get()?.flush()
+                flushing.set(false)
+            }
+        }
+        val phoneHears = !l.foreign && store.config.value.speechLanguage.isEmpty() && !l.partnerSessions.containsKey(micInteraction)
         ears = GlassesEars(
             context, spoken(l),
             onUtterance = utterance@ { text, startMs, endMs ->
@@ -210,8 +229,9 @@ class Assistant(
                     partnerUtterance(l, partner, text, startMs, endMs)
                     return@utterance
                 }
-                lastWord.set(System.currentTimeMillis())
-                if ((l.foreign || micInteraction !in l.answered) && !WAKE_WORD_ONLY.matches(text.trim())) words += text
+                // The words as they came say when the wearer last spoke; a recogniser that gives none so far says it here.
+                if (soFar.getAndSet("").isEmpty()) lastWord.set(System.currentTimeMillis())
+                if ((l.foreign || micInteraction !in l.answered) && !onlyWakeWord(text)) words += text
                 scope.launch {
                     val interaction = l.partnerInteraction(micInteraction)
                     if (interaction !in l.partnerTurns) delay(OWN_RECOGNITION_GRACE_MS)
@@ -232,10 +252,11 @@ class Assistant(
                         // Nothing came from the glasses: the whole question was left to the server. Their own
                         // transcript comes only after their stream ends, so wait for that, and never answer the wake word.
                         else -> {
-                            if (WAKE_WORD_ONLY.matches(text.trim())) return@launch
+                            if (onlyWakeWord(text)) return@launch
                             if (interaction !in l.partnerTurns) {
-                                withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() }
-                                settle(lastWord)
+                                val waited = withTimeoutOrNull(MIC_END_WAIT_MS) { settle(lastWord, micEndedAt) }
+                                say("Timing: question over ${System.currentTimeMillis() - lastWord.get()} ms after the last word, " +
+                                    "the microphone ${if (micEndedAt.get() == 0L) "still open" else "closed"}${if (waited == null) ", gave up waiting" else ""}")
                             }
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
@@ -255,22 +276,25 @@ class Assistant(
                     l.heard.getOrPut(micInteraction) { CompletableDeferred() }.complete(asked())
                 }
             },
-        ).also { it.start() }
+            onPartial = onWords.takeIf { phoneHears },
+        ).also {
+            mine.set(it)
+            it.start()
+        }
     }
 
-    /**
-     * After the microphone ends, the recogniser's last words can still be on their way: wait until none has come for
-     * [QUIET_MS], never more than [QUESTION_GRACE_MS]. A fixed wait here made every answer slow.
-     */
-    private suspend fun settle(lastWord: AtomicLong) {
-        val endedAt = System.currentTimeMillis()
+    /** The wake word and nothing after it, "Hey Meta" or the wearer's own: the question is still to come. */
+    private fun onlyWakeWord(text: String): Boolean =
+        WAKE_WORD_ONLY.matches(text.trim()) || CallAsks.onlyWake(text, runCatching(wakePhrases).getOrDefault(emptyList()))
+
+    /** Wait until the question is over, by [QuestionEnd]; a fixed wait here made every answer slow. */
+    private suspend fun settle(lastWord: AtomicLong, micEndedAt: AtomicLong) {
         while (true) {
-            val now = System.currentTimeMillis()
-            val quiet = now - maxOf(lastWord.get(), endedAt)
-            if (quiet >= QUIET_MS || now - endedAt >= QUESTION_GRACE_MS) break
-            delay(minOf(QUIET_MS - quiet, QUESTION_GRACE_MS - (now - endedAt)))
+            val left = QuestionEnd.waitMs(System.currentTimeMillis(), lastWord.get(), micEndedAt.get())
+            if (left == 0L) return
+            // The microphone can close meanwhile, which changes the wait.
+            delay(minOf(left, SETTLE_STEP_MS))
         }
-        say("Timing: question settled ${System.currentTimeMillis() - endedAt} ms after the microphone ended")
     }
 
     /** Live AI, while the glasses run a session with this phone as its server. */
@@ -1985,8 +2009,7 @@ class Assistant(
         const val REGISTER_AGAIN_MS = 2_500L
         // svc15's statuses for a channel its restarted assistant closed.
         val CHANNEL_GONE = setOf(0xc002, 0xc010)
-        const val QUESTION_GRACE_MS = 3_000L
-        const val QUIET_MS = 1_000L
+        const val SETTLE_STEP_MS = 100L
         // How long a 3p turn waits for the rest of its question before it is answered.
         const val PARTNER_JOIN_MS = 1_500L
         // ev57 field 11, invocationMethod: 1 for the wake word, 3 for the reply to an answer that asked something, 5 for
