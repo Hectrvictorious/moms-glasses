@@ -189,15 +189,6 @@ object CallAsks {
         return said
     }
 
-    /** Whether [said] is one of the wearer's own wake [phrases] and nothing more, "hey" before it or not, spelled as loosely as above. */
-    fun onlyWake(said: String, phrases: List<String>): Boolean {
-        val heard = letters(said)
-        return phrases.map(::letters).filter { it.length >= MIN_WAKE_LETTERS }.any { target ->
-            val far = maxOf(1, target.length / 4)
-            distance(heard, target) <= far || (heard.startsWith("hey") && distance(heard.removePrefix("hey"), target) <= far)
-        }
-    }
-
     /** The number in [who], said as digits or as words ("five five five, one two three four"), else null. */
     private fun digits(who: String): String? {
         val out = StringBuilder()
