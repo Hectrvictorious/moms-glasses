@@ -244,23 +244,100 @@ class PhoneLine @Inject constructor(
     }
 
     override suspend fun location(): HandsetDone {
-        if (!context.allows(Manifest.permission.ACCESS_FINE_LOCATION) && !context.allows(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            return HandsetDone("Visor may not use the phone's location. Tell the wearer to allow Location in Visor, Settings > Phone access.", failed = true)
-        }
-        if (!position.enabled()) return HandsetDone("Location is off on the phone; the wearer turns it on in the phone's quick settings.", failed = true)
-        val now = System.currentTimeMillis()
-        val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { now - it.time < STALE_MS }
-            ?: return HandsetDone(
-                "The phone could not tell where it is just now." + if (!context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-                    " With Visor in the background, Android needs Location set to Allow all the time, in Visor, Settings > Phone access."
-                } else "",
-                failed = true,
-            )
+        val (fix, why) = whereNow()
+        if (fix == null) return HandsetDone(why, failed = true)
         val place = address(fix)
-        val minutes = (now - fix.time) / 60_000
+        val minutes = (System.currentTimeMillis() - fix.time) / 60_000
         val where = "%.5f, %.5f, within %d m".format(Locale.ROOT, fix.latitude, fix.longitude, fix.accuracy.toInt()) +
             if (minutes > 0) ", $minutes min ago" else ""
         return HandsetDone(if (place != null) "$place ($where)." else "No address is known for it ($where).")
+    }
+
+    /** The phone's place, or null and why not, in words for the model. */
+    private suspend fun whereNow(): Pair<Location?, String> {
+        if (!context.allows(Manifest.permission.ACCESS_FINE_LOCATION) && !context.allows(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            return null to "Visor may not use the phone's location. Tell the wearer to allow Location in Visor, Settings > Phone access."
+        }
+        if (!position.enabled()) return null to "Location is off on the phone; the wearer turns it on in the phone's quick settings."
+        val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { System.currentTimeMillis() - it.time < STALE_MS }
+            ?: return null to "The phone could not tell where it is just now." +
+                if (!context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                    " With Visor in the background, Android needs Location set to Allow all the time, in Visor, Settings > Phone access."
+                } else ""
+        return fix to ""
+    }
+
+    override suspend fun weather(town: String): HandsetDone {
+        val latitude: Double
+        val longitude: Double
+        val name: String?
+        if (town.isEmpty()) {
+            val (fix, why) = whereNow()
+            if (fix == null) return HandsetDone("$why Or the wearer can name a town.", failed = true)
+            latitude = fix.latitude
+            longitude = fix.longitude
+            name = addressAt(fix)?.let(::townOf)
+        } else {
+            val found = townNamed(town) ?: return HandsetDone("The phone found no place called $town. Ask the wearer for the town and state.", failed = true)
+            latitude = found.latitude
+            longitude = found.longitude
+            name = townOf(found) ?: town
+        }
+        return try {
+            HandsetDone(withContext(Dispatchers.IO) { Weather().at(latitude, longitude, name) })
+        } catch (e: NoForecast) {
+            log.add("Weather: ${e.message}")
+            HandsetDone(e.message.orEmpty(), failed = true)
+        }
+    }
+
+    private fun townOf(a: Address): String? =
+        (a.locality ?: a.subAdminArea)?.let { listOfNotNull(it, a.adminArea).joinToString(", ") }
+
+    /** The place called [town], the nearest one to the phone when several are: there is a Topsham in Vermont too. */
+    private suspend fun townNamed(town: String): Address? {
+        // The last place known is near enough to choose by, and quick.
+        val here = if (context.allows(Manifest.permission.ACCESS_FINE_LOCATION) || context.allows(Manifest.permission.ACCESS_COARSE_LOCATION)) position.fix() else null
+        val near = here?.let { places(town, it) }.orEmpty().ifEmpty { places(town, null) }.filter { it.hasLatitude() && it.hasLongitude() }
+        if (here == null) return near.firstOrNull()
+        return near.minByOrNull {
+            FloatArray(1).also { d -> Location.distanceBetween(here.latitude, here.longitude, it.latitude, it.longitude, d) }[0]
+        }
+    }
+
+    /** The places called [town], only those within a few hours' drive of [near] when given. */
+    private suspend fun places(town: String, near: Location?): List<Address> {
+        if (!Geocoder.isPresent()) return emptyList()
+        val geocoder = Geocoder(context, Locale.US)
+        val south = near?.let { (it.latitude - NEAR_DEGREES).coerceAtLeast(-90.0) }
+        val north = near?.let { (it.latitude + NEAR_DEGREES).coerceAtMost(90.0) }
+        val west = near?.let { (it.longitude - NEAR_DEGREES).coerceAtLeast(-180.0) }
+        val east = near?.let { (it.longitude + NEAR_DEGREES).coerceAtMost(180.0) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return withTimeoutOrNull(GEOCODE_MS) {
+                suspendCancellableCoroutine { done ->
+                    val listener = object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) { if (done.isActive) done.resume(addresses.toList()) }
+                        override fun onError(errorMessage: String?) { if (done.isActive) done.resume(emptyList()) }
+                    }
+                    if (south != null && west != null && north != null && east != null) {
+                        geocoder.getFromLocationName(town, MAX_PLACES, south, west, north, east, listener)
+                    } else {
+                        geocoder.getFromLocationName(town, MAX_PLACES, listener)
+                    }
+                }
+            }.orEmpty()
+        }
+        @Suppress("DEPRECATION")
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                if (south != null && west != null && north != null && east != null) {
+                    geocoder.getFromLocationName(town, MAX_PLACES, south, west, north, east)
+                } else {
+                    geocoder.getFromLocationName(town, MAX_PLACES)
+                }
+            }.getOrNull().orEmpty()
+        }
     }
 
     override fun status(): HandsetDone {
@@ -327,9 +404,14 @@ class PhoneLine @Inject constructor(
 
     /** The street address of [fix], in the phone's language, when the phone's geocoder knows it. */
     private suspend fun address(fix: Location): String? {
+        val found = addressAt(fix)
+        return found?.getAddressLine(0) ?: found?.run { listOfNotNull(thoroughfare, locality, countryName).joinToString(", ") }?.ifEmpty { null }
+    }
+
+    private suspend fun addressAt(fix: Location): Address? {
         if (!Geocoder.isPresent()) return null
         val geocoder = Geocoder(context, Locale.getDefault())
-        val found: Address? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             withTimeoutOrNull(GEOCODE_MS) {
                 suspendCancellableCoroutine { done ->
                     geocoder.getFromLocation(fix.latitude, fix.longitude, 1, object : Geocoder.GeocodeListener {
@@ -342,7 +424,6 @@ class PhoneLine @Inject constructor(
             @Suppress("DEPRECATION")
             withContext(Dispatchers.IO) { runCatching { geocoder.getFromLocation(fix.latitude, fix.longitude, 1)?.firstOrNull() }.getOrNull() }
         }
-        return found?.getAddressLine(0) ?: found?.run { listOfNotNull(thoroughfare, locality, countryName).joinToString(", ") }?.ifEmpty { null }
     }
 
     @SuppressLint("MissingPermission") // checked with allows()
@@ -356,6 +437,8 @@ class PhoneLine @Inject constructor(
         const val STALE_MS = 15 * 60_000L
         const val GEOCODE_MS = 5_000L
         const val MAX_EVENTS = 25
+        const val MAX_PLACES = 5
+        const val NEAR_DEGREES = 3.0
         val HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
         /** "today 14:02", "yesterday 9:30" or "Mon 9 Nov 14:02", as the model reads a time. */
