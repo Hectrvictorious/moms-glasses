@@ -1051,10 +1051,14 @@ with sync_playwright() as p:
     def weather():
         told = tool("weather", during=topsham)
         assert told.startswith("ok: "), told
+
+    step("the weather where she is", weather)
+
+    def town_weather():
         told = tool("weather", town="Topsham, Maine")
         assert told.startswith("ok: ") and "Topsham" in told, told
 
-    step("the weather, here and in Topsham by name", weather)
+    step("the weather in Topsham, by name", town_weather)
 
     def calendar():
         cal = "'content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=test&account_type=LOCAL'"

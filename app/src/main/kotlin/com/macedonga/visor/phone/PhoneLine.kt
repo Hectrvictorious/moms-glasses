@@ -281,13 +281,13 @@ class PhoneLine @Inject constructor(
         return HandsetDone(if (place != null) "$place ($where)." else "No address is known for it ($where).")
     }
 
-    /** The phone's place, or null and why not, in words for the model. */
-    private suspend fun whereNow(): Pair<Location?, String> {
+    /** The phone's place, at most [staleMs] old, or null and why not, in words for the model. */
+    private suspend fun whereNow(staleMs: Long = STALE_MS): Pair<Location?, String> {
         if (!context.allows(Manifest.permission.ACCESS_FINE_LOCATION) && !context.allows(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             return null to notAllowed("use the phone's location", "Location")
         }
         if (!position.enabled()) return null to "Location is off on the phone; the wearer turns it on in the phone's quick settings."
-        val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { System.currentTimeMillis() - it.time < STALE_MS }
+        val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { System.currentTimeMillis() - it.time < staleMs }
             ?: return null to "The phone could not tell where it is just now." +
                 if (!context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
                     " Tell the wearer that $HELPER can set Location to Allow all the time, in Super Twila's Settings > Phone access."
@@ -300,7 +300,7 @@ class PhoneLine @Inject constructor(
         val longitude: Double
         val name: String?
         if (town.isEmpty()) {
-            val (fix, why) = whereNow()
+            val (fix, why) = whereNow(WEATHER_STALE_MS)
             if (fix == null) return HandsetDone("$why Or the wearer can name a town.", failed = true)
             latitude = fix.latitude
             longitude = fix.longitude
@@ -463,6 +463,7 @@ class PhoneLine @Inject constructor(
         val EMERGENCY_NUMBERS = setOf("911", "112", "999", "000", "111", "110", "119")
         const val FIX_MS = 8_000L
         const val STALE_MS = 15 * 60_000L
+        const val WEATHER_STALE_MS = 6 * 60 * 60_000L // a forecast covers miles, so an older place will do
         const val GEOCODE_MS = 5_000L
         const val MAX_EVENTS = 25
         const val MAX_PLACES = 5
