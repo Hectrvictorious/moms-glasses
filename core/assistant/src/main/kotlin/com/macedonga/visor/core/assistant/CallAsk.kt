@@ -181,13 +181,22 @@ object CallAsks {
             val n = phrase.trim().split(SPACES).size
             // As many words as it was written with, else heard as one word fewer or one more; something must be left.
             for (k in listOf(n, n - 1, n + 1).filter { it in 1 until heard.size }) {
-                if (distance(letters(heard.take(k).joinToString("")), target) <= maxOf(1, target.length / 4)) {
+                if (near(letters(heard.take(k).joinToString("")), target)) {
                     return heard.drop(k).joinToString(" ")
                 }
             }
         }
         return said
     }
+
+    /** [said] is one of the wearer's own wake [phrases] and nothing more, spelled near enough ("super twyla"). */
+    fun isWake(said: String, phrases: List<String>): Boolean {
+        val heard = letters(said)
+        return heard.isNotEmpty() && phrases.any { near(heard, letters(it)) }
+    }
+
+    private fun near(heard: String, phrase: String) =
+        phrase.length >= MIN_WAKE_LETTERS && distance(heard, phrase) <= maxOf(1, phrase.length / 4)
 
     /** The number in [who], said as digits or as words ("five five five, one two three four"), else null. */
     private fun digits(who: String): String? {
