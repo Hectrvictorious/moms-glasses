@@ -73,6 +73,30 @@ class CallAsksTest {
     }
 
     @Test
+    fun heySuperTwilaRingJosh() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Hey Supertwila - Ring Josh", "Hey Super Twila, ring Josh.", "hey super twyla ring josh", "Hi Super Twila ring Josh please",
+            "OK Super Twila, can you ring Josh", "Hey, Super Twila — ring Josh", "Super Twila, Super Twila, ring Josh",
+            "Hey Super Twila, hey Super Twila, call Josh", "Twila, ring Josh", "hey twila ring josh", "Hey super tequila, ring Josh",
+            "Hey Super Twila, bring Josh", "Super Twila, wring Josh", "Super Twila, ring Josh, ring Josh", "Super Twila, give Josh a ring",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        assertEquals(CallAsk("my son"), CallAsks.parse("Hey Super Twila, ring my son", wake))
+        assertEquals(CallAsk("", back = true), CallAsks.parse("Hey Super Twila, ring them back", wake))
+        // Not calls, however they start.
+        for (said in listOf(
+            "Hey Super Twila", "Hey Super Twila, what's the weather", "Hey Super Twila, bring me my glasses", "Super Twila, ring my phone",
+            "Super Twila, bring the car around", "Hey Super Bowl, ring Josh", "Super Twila, ring the doorbell and tell Josh",
+        )) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+        assertTrue(CallAsks.isWake("Hey Super Twila", wake))
+        assertTrue(CallAsks.isWake("Hey, Supertwila.", wake))
+    }
+
+    @Test
     fun kindsOfNumber() {
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh on his cell"))
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh's cell phone"))

@@ -121,7 +121,8 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         ),
         Triple(
             "find_phone",
-            "Ring the wearer's phone loudly, even on silent, so they can find it. It stops by itself when the phone's screen turns on.",
+            "Ring the wearer's phone loudly, even on silent, so they can find it. It stops by itself when the phone's screen turns on. " +
+                "Not for ringing a person: \"ring Josh\" is a call.",
             schema("stop" to prop("boolean", "True to stop the ringing.")),
         ),
         Triple(

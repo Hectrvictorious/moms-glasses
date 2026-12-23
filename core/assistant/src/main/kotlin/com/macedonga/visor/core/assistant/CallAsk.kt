@@ -130,9 +130,13 @@ object CallAsks {
         }
         GIVE.matchEntire(s)?.let { return person(it.groupValues[1], false) }
         MAKE.matchEntire(s)?.let { return person(it.groupValues[2], it.groupValues[1].startsWith("whatsapp")) }
-        VERB.matchEntire(s)?.let { return person(it.groupValues[1], false) }
+        VERB.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
+        MISHEARD_RING.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
         return null
     }
+
+    /** Whom to call when it was said twice, as one does when nothing seems to happen: "josh ring josh" is "josh". */
+    private fun once(who: String): String = AGAIN.matchEntire(who)?.groupValues?.get(1) ?: who
 
     /**
      * [said] as the answer to the "Which one?" after [dialed]: one of its names or kinds, by name, kind or place in the
@@ -168,31 +172,45 @@ object CallAsks {
         CANCEL.matches(plainWords(said)) || (wake.isNotEmpty() && CANCEL.matches(plainWords(said, wake)))
 
     /**
-     * [said], in plain words, without one of the wearer's own wake [phrases] at its start: "super twila call josh" is
-     * "call josh". The phone's recogniser writes a phrase its own way ("super twyla", "supertwila"), so a spelling one
-     * letter in four away still counts.
+     * [said], in plain words, without the wearer's own wake [phrases] at its start: "super twila call josh" and "hey
+     * super twila call josh" are "call josh". The phone's recogniser writes a phrase its own way ("super twyla",
+     * "supertwila", "super tequila"), may hear only its end ("twila call josh"), and she may say it twice.
      */
     fun withoutWake(said: String, phrases: List<String>): String {
-        val heard = said.split(' ')
-        if (heard.size < 2) return said
-        for (phrase in phrases) {
-            val target = letters(phrase)
-            if (target.length < MIN_WAKE_LETTERS) continue
-            val n = phrase.trim().split(SPACES).size
-            // As many words as it was written with, else heard as one word fewer or one more; something must be left.
-            for (k in listOf(n, n - 1, n + 1).filter { it in 1 until heard.size }) {
-                if (near(letters(heard.take(k).joinToString("")), target)) {
-                    return heard.drop(k).joinToString(" ")
-                }
-            }
+        var left = said
+        repeat(MAX_WAKES) {
+            val next = phrases.firstNotNullOfOrNull { withoutPhrase(left, it) }
+                ?: left.replaceFirst(GREETING, "").takeIf { it != left }
+                    ?.let { bare -> phrases.firstNotNullOfOrNull { withoutPhrase(bare, it) } }
+                ?: return left
+            left = next
         }
-        return said
+        return left
     }
 
-    /** [said] is one of the wearer's own wake [phrases] and nothing more, spelled near enough ("super twyla"). */
+    /** [said] after [phrase], or null when it doesn't start with it or nothing follows. */
+    private fun withoutPhrase(said: String, phrase: String): String? {
+        val heard = said.split(' ')
+        val spoken = phrase.trim().split(SPACES)
+        // The whole phrase, else its last words alone, when the start was cut off.
+        for (from in spoken.indices) {
+            val target = letters(spoken.drop(from).joinToString(""))
+            if (target.length < MIN_WAKE_LETTERS) continue
+            val n = spoken.size - from
+            val slack = if (from == 0) target.length * 3 / 10 else target.length / 4
+            // As many words as it was written with, else heard as one word fewer or one more; something must be left.
+            for (k in listOf(n, n - 1, n + 1).filter { it in 1 until heard.size }) {
+                if (distance(letters(heard.take(k).joinToString("")), target) <= maxOf(1, slack)) return heard.drop(k).joinToString(" ")
+            }
+        }
+        return null
+    }
+
+    /** [said] is one of the wearer's own wake [phrases] and nothing more, spelled near enough ("hey super twyla"). */
     fun isWake(said: String, phrases: List<String>): Boolean {
         val heard = letters(said)
-        return heard.isNotEmpty() && phrases.any { near(heard, letters(it)) }
+        val bare = letters(plain(said).replaceFirst(GREETING, ""))
+        return heard.isNotEmpty() && phrases.any { near(heard, letters(it)) || near(bare, letters(it)) }
     }
 
     private fun near(heard: String, phrase: String) =
@@ -251,7 +269,7 @@ object CallAsks {
     private fun plainWords(said: String, wake: List<String> = emptyList()): String {
         var s = Normalizer.normalize(said, Normalizer.Form.NFC).lowercase(Locale.ROOT)
             .replace('’', '\'').replace('‘', '\'')
-            .replace(PUNCTUATION, " ").replace(SPACES, " ").trim()
+            .replace(PUNCTUATION, " ").replace(DASH, " ").replace(SPACES, " ").trim()
             .replaceFirst(WAKE, "")
         if (wake.isNotEmpty()) s = withoutWake(s, wake)
         while (true) {
@@ -302,12 +320,17 @@ object CallAsks {
     // As short as a wake phrase enrolled on the glasses may be.
     private const val MIN_WAKE_LETTERS = 4
     private const val MAX_WORDS = 6
+    // How often a wake phrase may come before the words.
+    private const val MAX_WAKES = 3
     private const val KINDS = "mobile phone|mobile|cell phone|cellphone|cell|home phone|house phone|home|house|landline|work phone|work|office phone|office"
 
     private val SPACES = Regex("\\s+")
     private val MARKS = Regex("\\p{M}+")
     private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
     private val PUNCTUATION = Regex("[,;:!?\"“”«»()]|\\.(?=\\s|$)")
+    // A dash between words, not one in a number or a name.
+    private val DASH = Regex("[–—]|(?<=\\s)-+(?=\\s)")
+    private val GREETING = Regex("^(?:hey|hay|hi|hello|ok|okay)[\\s,.!]+")
     private val WAKE = Regex("^(?:(?:hey|hi|ok|okay|ehi|ei) )?(?:meta|mata|metta|matta|meda) ")
     private val POLITE = Regex(
         "^(?:please|can you|could you|would you|will you|can u|i want to|i wanna|i'd like to|i would like to|i need to|" +
@@ -315,6 +338,9 @@ object CallAsks {
     )
     private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
     private val VERB = Regex("^(?:call|phone|ring|dial|telephone)(?: up)? (.+)$")
+    // "Ring" is easily heard as one of these. Only a short name after it, so "bring the car around" isn't a call.
+    private val MISHEARD_RING = Regex("^(?:bring|wring|rings|ringing) (?!the |my phone|some )((?:my )?[\\p{L}'.]+(?: [\\p{L}'.]+)?)$")
+    private val AGAIN = Regex("^(.+?)(?: (?:call|phone|ring|dial) \\1)+$")
     private val GIVE = Regex("^(?:give|gimme) (.+?) a (?:call|ring|buzz|phone call)$")
     private val MAKE = Regex("^(?:make|place|start) an? (whatsapp |phone |voice )?call (?:to|with) (.+)$")
     private val BACK = listOf(

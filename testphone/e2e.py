@@ -933,6 +933,14 @@ with sync_playwright() as p:
     step('after her own wake word, "Super Twila, call my son" still calls Josh', wake_word)
     hang_up()
 
+    def ring_josh():
+        said = asked("Hey Supertwila - Ring Josh")
+        assert said.startswith("call calling: Calling Josh Greene."), said
+        assert going_out(), f"Android has no call going out: {call_report()}"
+
+    step('"Hey Supertwila - Ring Josh" calls him too', ring_josh)
+    hang_up()
+
     def emergency():
         said = asked("call 911")
         assert said == "call emergency: I can't call 911 from your glasses. Please dial 911 on your phone.", said
