@@ -143,17 +143,32 @@ adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
 contact("Josh", [("2075550101", 2)], True)
 contact("Ruth", [("2075550102", 1), ("2075550103", 2)], True)
 contact("Ellen", [("2075550104", 1)], True)
-time.sleep(5)
 tell("ONBOARDED")
-tell("MODEL", "--es", "url", "http://10.0.2.2:8003/v1")
 tell("START")
+tell("MODEL", "--es", "url", "http://10.0.2.2:8003/v1")
 tell("GLASSES", "--es", "link", "connected")
-adb("shell", "am", "start", "-W", "-n", f"{PKG}/com.macedonga.visor.MainActivity")
-time.sleep(8)
-if "Got it" in screen():
-    tap("Got it")
+# A model set up, Super Twila has Google's recogniser fetch its English, and on this phone Google asks first, over everything.
+if shows("Download English", seconds=15):
+    tap("Cancel", swipes=0)
 
-check("home: glasses connected, hearing help on, battery", shows("Glasses connected", "Hearing help is on", "Battery 80%"), texts())
+
+def home():
+    """Her home screen from a fresh start, the screen helper left alone long enough to be seen running: a UI dump stops it."""
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/com.macedonga.visor.MainActivity")
+    time.sleep(15)
+    if "Cancel" in screen():
+        tap("Cancel", swipes=0)
+        adb("shell", "am", "start", "-W", "-n", f"{PKG}/com.macedonga.visor.MainActivity")
+        time.sleep(15)
+    if "All set" in screen():
+        tap("OK")
+
+
+home()
+if not check("home: glasses connected, hearing help on, battery", shows("Glasses connected", "Hearing help is on", "Battery 80%"), texts()):
+    picture("00-stuck")
+    print(adb("logcat", "-d", "-s", "Visor:I", "AndroidRuntime:E", ok=False)[-6000:])
+    sys.exit(1)  # nothing after this can be read
 picture("01-home")
 swipe(True)
 check("home: the rest, and Josh's way to everything", shows("Get help from Josh", "All settings, for Josh"), texts())
