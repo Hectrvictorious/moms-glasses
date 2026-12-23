@@ -21,6 +21,9 @@ class Follower(val manuscript: Manuscript) {
     // Words of the sentences already finished, newest last.
     private val heard = ArrayDeque<String>()
 
+    // The newest guess at the sentence under way, to tell a revised guess from a new sentence.
+    private var guess: List<String> = emptyList()
+
     // Every word heard has a number, counted from the first: the finished sentences' words, then the one under way's.
     private var finished = 0
     private var underWay = 0
@@ -45,6 +48,9 @@ class Follower(val manuscript: Manuscript) {
     /** What the recognizer heard so far of the sentence under way, or all of it when [final]. The new place. */
     fun hear(text: String, final: Boolean): Int {
         val now = Words.normalAll(text)
+        // The recognizer started over without its last word on the sentence before: that guess has to do for it, or
+        // the new sentence's words would count as words already heard.
+        if (startsOver(now)) finish(guess)
         val recent = (heard + now).takeLast(SPOKEN)
         val place = follow(now, recent, finished + now.size - recent.size)
         if (place < position) {
@@ -53,16 +59,29 @@ class Follower(val manuscript: Manuscript) {
         }
         position = place
         if (final) {
-            heard.addAll(now)
-            while (heard.size > SPOKEN) heard.removeFirst()
-            finished += now.size
-            underWay = 0
-            // The last guess may have held more words than the sentence did: the next sentence's are all new.
-            spent = spent.coerceAtMost(finished)
+            finish(now)
         } else {
             underWay = now.size
+            guess = now
         }
         return position
+    }
+
+    private fun finish(sentence: List<String>) {
+        heard.addAll(sentence)
+        while (heard.size > SPOKEN) heard.removeFirst()
+        finished += sentence.size
+        underWay = 0
+        guess = emptyList()
+        // The last guess may have held more words than the sentence did: the next sentence's are all new.
+        spent = spent.coerceAtMost(finished)
+    }
+
+    /** Whether [now] is a new sentence rather than [guess] revised: much shorter, and with other words at its start. */
+    private fun startsOver(now: List<String>): Boolean {
+        if (now.isEmpty() || now.size > guess.size - RESTART_WORDS) return false
+        val same = now.indices.count { Words.match(now[it], guess[it]) != Words.NONE }
+        return same * 2 < now.size
     }
 
     /** The place after [now], the sentence under way, with [recent] the newest words heard, numbered from [first]. */
@@ -176,6 +195,10 @@ class Follower(val manuscript: Manuscript) {
                 var evidence = 0.0
                 var fresh = 0.0
                 var lowest = Int.MAX_VALUE
+                // The words heard and the manuscript's part ways where he skips; what is matched past a skip must
+                // carry it alone, and more so the longer it is: two stray words never move the page.
+                var lowestHeard = 0
+                var carried = true
                 var i = last
                 var k = j
                 while (i > 0 && k > 0 && step[i][k] != STOP) {
@@ -192,6 +215,11 @@ class Follower(val manuscript: Manuscript) {
                                     break
                                 }
                                 if (at >= floor && (isAhead || i > n - TAIL)) {
+                                    if (isAhead && lowest != Int.MAX_VALUE) {
+                                        val skipped = (lowest - at) - (lowestHeard - i)
+                                        if (evidence < enough(skipped)) carried = false
+                                    }
+                                    lowestHeard = i
                                     if (i >= newFrom) fresh += gain[i][k]
                                     if (!isAhead || i >= newFrom) evidence += gain[i][k]
                                     lowest = at
@@ -204,6 +232,11 @@ class Follower(val manuscript: Manuscript) {
                         else -> k--
                     }
                 }
+                if (isAhead && lowest != Int.MAX_VALUE) {
+                    val skipped = (lowest - position) - (lowestHeard - newFrom).coerceAtLeast(0)
+                    if (evidence < enough(skipped)) carried = false
+                }
+                if (!carried) continue
                 evidence -= left * GAP
                 fresh -= left * GAP
                 // Nearer the place is likelier: ahead costs a little, behind a little more.
@@ -226,6 +259,10 @@ class Follower(val manuscript: Manuscript) {
         }
         return Places(ahead, behind)
     }
+
+    /** The evidence that moves the place past [skipped] words he didn't say. */
+    private fun enough(skipped: Int): Double =
+        if (skipped <= SLIP) 0.0 else (NEAR_ENOUGH + SKIP_COST * (skipped - SLIP)).coerceAtMost(SKIP_ENOUGH)
 
     companion object {
         /** How many of the newest words heard are lined up. */
@@ -252,6 +289,14 @@ class Follower(val manuscript: Manuscript) {
         private const val FAR_ENOUGH = 13.0
         private const val BACK_ENOUGH = 9.0
         private const val WOBBLE = 3
+
+        // Skipping: a word or two unheard costs nothing, each one more asks for more evidence, up to a clear phrase.
+        private const val SLIP = 2
+        private const val SKIP_COST = 0.6
+        private const val SKIP_ENOUGH = 11.0
+
+        // A guess this much shorter than the one before may be a new sentence.
+        private const val RESTART_WORDS = 3
         private const val LOST_AFTER = 3
 
         // A place far off is taken once the words after it go this many words on from it, and no further.

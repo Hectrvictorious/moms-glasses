@@ -199,6 +199,32 @@ class FollowerTest {
     }
 
     @Test
+    fun aMisheardWordOrTwoNeverThrowsItAhead() {
+        // The newest words of a guess are often wrong for a moment, and small words are said everywhere on the page.
+        for (wrong in listOf("and they", "the sheep", "it promises", "will not", "and shepherd", "the way", "this week")) {
+            val f = Follower(sermon)
+            f.read(paragraph(0))
+            f.hear("The Lord is my shepherd I shall", final = false)
+            val there = f.position
+            f.hear("The Lord is my shepherd I shall $wrong", final = false)
+            assertTrue("\"$wrong\" moved it from $there to ${f.position}", f.position - there in 0..3)
+            f.hear("The Lord is my shepherd I shall not want He makes me lie down", final = true)
+            assertEquals(wordAt("in green pastures"), f.position)
+        }
+    }
+
+    @Test
+    fun goesOnWhenTheRecognizerStartsOver() {
+        val f = Follower(sermon)
+        f.read(paragraph(0))
+        // The guess had grown long when the recognizer dropped it, with no last word on it.
+        f.hear("The Lord is my shepherd I shall not want He makes me lie down in green pastures", final = false)
+        assertEquals(wordAt("He leads me"), f.position)
+        f.hear("He leads me beside", final = false)
+        assertEquals(wordAt("still waters"), f.position)
+    }
+
+    @Test
     fun aLongStoryOffThePageMovesNothing() {
         val f = Follower(sermon)
         f.read(paragraph(0))
