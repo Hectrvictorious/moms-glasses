@@ -106,4 +106,6 @@ dependencies {
 
     // Keep it on's rules, played out against made-up glasses.
     testImplementation(libs.junit)
+    // Android's own JSON is only a stub in these tests.
+    testImplementation(libs.org.json)
 }

@@ -35,7 +35,7 @@ data class KeepView(
     val soundAt: Long,
     /** When this phone last asked them to stop it: its Stop button, or "stop conversation focus". */
     val stoppedAt: Long,
-    /** When the touchpad was last tapped or held. */
+    /** When the touchpad was last tapped, or held where a hold is for focus. */
     val touchedAt: Long,
     val standing: Standing,
     val configRead: Boolean,
@@ -78,11 +78,15 @@ class FocusRules {
     private var onAt = 0L
     private var offAt = 0L
     private var endCause = HearingCause.NONE
+    // Whether the assistant was listening or answering when it ended, and when it last was.
+    private var endTalking = false
+    private var talkedAt = 0L
     private var refusal: HearingRefusal? = null
     private var refusalFor = 0L
 
     // Counts for this wearing: runs that ended soon after starting, refusals.
     private var bounces = 0
+    private var bouncesBefore = 0
     private var refusals = 0
 
     // Not before: the link or the wearer settling, the glasses' own reason for ending it, a start with no answer yet.
@@ -192,7 +196,7 @@ class FocusRules {
         }
 
         // A touch that reached the phone just after focus ended still counts as stopping it by hand.
-        if (offAt != 0L && endCause == HearingCause.NONE && v.touchedAt in (offAt - BY_HAND_MS)..(offAt + LATE_TOUCH_MS)) {
+        if (offAt != 0L && !endTalking && endCause == HearingCause.NONE && v.touchedAt in (offAt - BY_HAND_MS)..(offAt + LATE_TOUCH_MS)) {
             heldOff = true
             return wait(KeepNote.HELD_OFF)
         }
@@ -242,6 +246,15 @@ class FocusRules {
             // Stopped from the phone, by its button or by voice: off for as long as they stay on.
             if (wearing) heldOff = true
         }
+        if (v.talking) {
+            talkedAt = now
+            // The assistant's own state can come just after the end it caused.
+            if (offAt != 0L && !endTalking && now - offAt < TALK_MS) {
+                endTalking = true
+                bounces = bouncesBefore
+                holdUntil = offAt + afterEnd(endCause)
+            }
+        }
         if (v.heardAt <= heardAt) return
         heardAt = v.heardAt
         val on = v.run == HearingRun.ON && v.mode in FOCUS
@@ -259,13 +272,16 @@ class FocusRules {
         } else if (wasOn) {
             offAt = now
             endCause = v.cause
+            endTalking = talkedAt != 0L && now - talkedAt < TALK_MS
             // Ended with no reason of the glasses' own, just after a touch or a stop asked here: by hand.
             val byHand = v.run == HearingRun.PAUSED_BY_USER ||
-                (v.cause == HearingCause.NONE && (now - v.touchedAt < BY_HAND_MS || now - stoppedAt < BY_HAND_MS))
+                (v.cause == HearingCause.NONE && ((now - v.touchedAt < BY_HAND_MS && !endTalking) || now - stoppedAt < BY_HAND_MS))
             if (byHand && wearing) heldOff = true
             // Ending again soon after each start, for any reason of the glasses' own: wait longer each time, so it never loops.
-            if (!byHand) bounces = if (now - onAt < SHORT_RUN_MS) bounces + 1 else 0
-            val bounce = if (bounces > 0) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
+            bouncesBefore = bounces
+            // One the assistant ended to take a question is no bounce, or a few questions in a row would leave it off for minutes.
+            if (!byHand && !endTalking) bounces = if (now - onAt < SHORT_RUN_MS) bounces + 1 else 0
+            val bounce = if (bounces > 0 && !endTalking) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
             holdUntil = maxOf(holdUntil, now + maxOf(afterEnd(v.cause), bounce))
             sends = 0
             retryAt = 0L
@@ -279,6 +295,7 @@ class FocusRules {
         heldOff = false
         gaveUp = false
         bounces = 0
+        bouncesBefore = 0
         refusals = 0
         sends = 0
         retryAt = 0L
@@ -369,6 +386,7 @@ class FocusRules {
         const val MAX_BUSY_MS = 2 * 60 * 60_000L
         const val BY_HAND_MS = 10_000L
         const val LATE_TOUCH_MS = 5_000L
+        const val TALK_MS = 3_000L
         const val STOP_HOLD_MS = 30_000L
         const val SHORT_RUN_MS = 60_000L
         const val ALLOW_EVERY_MS = 10 * 60_000L

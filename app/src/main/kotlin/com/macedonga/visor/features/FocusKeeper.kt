@@ -152,14 +152,18 @@ class FocusKeeper @Inject constructor(
         else -> null
     }
 
-    /** Taps and holds on the touchpad, so focus ended just around one counts as stopped by hand. Swipes do not count. */
+    /**
+     * Taps and holds on the touchpad, so focus ended just around one counts as stopped by hand. Swipes do not count, nor
+     * does a hold that does something else, such as open the assistant for a question.
+     */
     private suspend fun watchTouches() {
         connection.serviceData
             .filter { it.serviceId == SVC_STATUS && isDeviceStateType(it.messageType) }
             .collect { push ->
                 val display = isDisplayBuild(connection.state.value.info?.build)
                 val inputs = runCatching { decodeInputs(push.messageType, push.payload, display) }.getOrDefault(emptyList())
-                if (inputs.any { it.source == TOUCHPAD && it.action in TAPS }) touchedAt = System.currentTimeMillis()
+                val stops = if (features.holdStartsFocus(settings.state.value)) TAPS + HOLDS else TAPS
+                if (inputs.any { it.source == TOUCHPAD && it.action in stops }) touchedAt = System.currentTimeMillis()
             }
     }
 
@@ -180,7 +184,8 @@ class FocusKeeper @Inject constructor(
         const val TICK_MS = 1_000L
         const val TOUCHPAD = "captouch"
         const val WEAR_KEY = "wear_detection_enabled"
-        val TAPS = setOf("SINGLE_TAP", "DOUBLE_TAP", "TRIPLE_TAP", "TAP_HOLD", "PALM_TAP", "PALM_HOLD")
+        val TAPS = setOf("SINGLE_TAP", "DOUBLE_TAP", "TRIPLE_TAP", "PALM_TAP", "PALM_HOLD")
+        val HOLDS = setOf("TAP_HOLD")
 
         // The assistant's states in which it is listening or answering, as the notification mirror reads them.
         val ATTENTIVE = setOf("WAKE", "LISTENING", "PROCESSING", "RESPONDING", "LONG_RUNNING_SESSION_ACTIVATED")

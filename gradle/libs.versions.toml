@@ -58,6 +58,7 @@ httpcomponents = "4.5.14"
 guava = "33.7.2-jre"
 # Super Twila: the unit tests of Keep it on.
 junit = "4.13.2"
+orgJson = "20250517"
 
 
 # minSdk 31: every Bluetooth path needs BLUETOOTH_CONNECT and BLUETOOTH_SCAN.
@@ -67,6 +68,7 @@ minSdk = "31"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }

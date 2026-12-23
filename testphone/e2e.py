@@ -265,6 +265,24 @@ def asked(words, seconds=40):
     raise TimeoutError(f"no word from her phone on \"{words}\" in {seconds}s")
 
 
+def tool(name, seconds=40, during=None, **given):
+    """One of the phone's tools, run as the AI runs it: "ok: ..." or "failed: ...", with what the AI would be told."""
+    mark = f"Test phone: tool {name} "
+    before = sum(1 for l in logcat().splitlines() if mark in l)
+    tell("TOOL", "--es", "name", name, "--es", "input", "'" + json.dumps(given) + "'")
+    end = time.time() + seconds
+    while time.time() < end:
+        lines = [l for l in logcat().splitlines() if mark in l]
+        if len(lines) > before:
+            told = lines[-1].split(mark, 1)[1]
+            print(f"    {name} {given or ''} -> {told[:600]}", flush=True)
+            return told
+        if during:
+            during()
+        time.sleep(1)
+    raise TimeoutError(f"no word from her phone on the tool {name} in {seconds}s")
+
+
 def wait_for(ok, seconds):
     end = time.time() + seconds
     while time.time() < end:
@@ -969,6 +987,90 @@ with sync_playwright() as p:
 
     step("calls not allowed: she hears who can fix it, and his page says what to turn on", not_allowed)
     adb("shell", "pm", "grant", PKG, "android.permission.CALL_PHONE", check_rc=False)
+
+    # --- what she asks for most, as the AI does it for her: texts, missed calls, finding the phone, where she is, the
+    # weather, her calendar. Which tool the AI picks, and what the camera sees, are not tried here.
+    adb("shell", "cmd", "notification", "allow_listener", f"{PKG}/com.macedonga.visor.notify.MirrorListener", check_rc=False)
+
+    def text_josh():
+        told = tool("send_text", to="my son", text="I am fine")
+        assert told.startswith('ok: Sent to Josh Greene, mobile: "I am fine".'), told
+
+    step("a text to my son goes to Josh's mobile", text_josh)
+
+    def his_text():
+        adb("emu", "sms", "send", "2075550101", "Dinner at six")
+        assert wait_for(lambda: "Dinner at six" in tool("messages"), 30), "the text never showed"
+        for who in ("Josh", "my son"):
+            told = tool("messages", **{"from": who})
+            assert told.startswith("ok: ") and "Dinner at six" in told and "Josh Greene" in told, told
+        assert re.search(r"\d:\d\d [AP]M", told), told
+        told = tool("messages", **{"from": "Ruth"})
+        assert told == "ok: No messages from Ruth found.", told
+
+    step("his text back is read out by his name, asked for as Josh or my son", his_text)
+
+    def missed():
+        adb("emu", "gsm", "call", "2075550121")
+        rang = wait_for(lambda: bool(calls_now()), 15)
+        adb("emu", "gsm", "cancel", "2075550121", check_rc=False)
+        if not wait_for(lambda: not calls_now(), 10):
+            hang_up()
+        assert rang, f"the pretend call never rang: {call_report()}"
+        time.sleep(3)
+        told = tool("recent_calls", missed=True)
+        assert told.startswith("ok: missed call from Mary Lane") and re.search(r"today \d+:\d\d [AP]M", told), told
+        assert_said(asked("call her back"), "call calling: Calling Mary Lane.")
+
+    step("who called: Mary Lane, by name, and \"call her back\" calls her", missed)
+    hang_up()
+    adb("shell", "input", "keyevent", "KEYCODE_HOME", check_rc=False)
+
+    def ring():
+        told = tool("find_phone")
+        assert told.startswith("ok: The phone rings for 30 seconds"), told
+        time.sleep(2)
+        told = tool("find_phone", stop=True)
+        assert told == "ok: The phone stopped ringing.", told
+
+    step("find my phone rings it, and stops when she says so", ring)
+
+    adb("shell", "cmd", "location", "set-location-enabled", "true", check_rc=False)
+    adb("shell", "pm", "grant", PKG, "android.permission.ACCESS_BACKGROUND_LOCATION", check_rc=False)
+
+    def topsham():
+        adb("emu", "geo", "fix", "-69.9759", "43.9276", check_rc=False)
+
+    def where():
+        topsham()
+        told = tool("location", during=topsham)
+        assert told.startswith("ok: ") and "43.92" in told, told
+
+    step("where am I: the phone's own place", where)
+
+    def weather():
+        told = tool("weather", during=topsham)
+        assert told.startswith("ok: "), told
+        told = tool("weather", town="Topsham, Maine")
+        assert told.startswith("ok: ") and "Topsham" in told, told
+
+    step("the weather, here and in Topsham by name", weather)
+
+    def calendar():
+        cal = "'content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=test&account_type=LOCAL'"
+        adb("shell", "content", "insert", "--uri", cal, "--bind", "account_name:s:test", "--bind", "account_type:s:LOCAL",
+            "--bind", "name:s:test", "--bind", "calendar_displayName:s:test", "--bind", "calendar_access_level:i:700",
+            "--bind", "ownerAccount:s:test", "--bind", "visible:i:1", "--bind", "sync_events:i:1")
+        out = adb("shell", "content", "query", "--uri", "content://com.android.calendar/calendars", "--projection", "_id")
+        which = max(int(i) for i in re.findall(r"_id=(\d+)", out))
+        start = (int(time.time()) // 86400 + 1) * 86400 + 18 * 3600  # tomorrow, 6 PM where the test phone is (UTC)
+        adb("shell", "content", "insert", "--uri", "content://com.android.calendar/events", "--bind", f"calendar_id:i:{which}",
+            "--bind", "title:s:Dentist", "--bind", f"dtstart:l:{start * 1000}", "--bind", f"dtend:l:{(start + 3600) * 1000}",
+            "--bind", "eventTimezone:s:UTC")
+        told = tool("calendar", **{"from": 0, "days": 3})
+        assert told.startswith("ok: ") and "Dentist" in told and re.search(r"[AP]M to \d+:\d\d [AP]M", told), told
+
+    step("her calendar: tomorrow's dentist, in hours as she reads them", calendar)
 
     # --- a new Claude key from the Mom tab: tried with Claude on her phone, kept only if it works -----------------
     def wrong_key():

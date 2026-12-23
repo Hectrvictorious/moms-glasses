@@ -292,6 +292,56 @@ class FocusRulesTest {
     }
 
     @Test
+    fun aQuestionThatEndsItWithNoReasonGivenBringsItBack() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        // The assistant takes the microphones, and the glasses give no reason for ending focus.
+        w.view = w.view.copy(talking = true)
+        w.run(1_000)
+        w.report(HearingRun.OFF)
+        w.run(20_000)
+        assertEquals("not while it talks", emptyList<KeepStep>(), w.sends())
+        w.view = w.view.copy(talking = false)
+        val took = w.untilSend(60_000, w.turnsOn)
+        assertTrue("back soon after the answer, took $took", took in 0..10_000L)
+    }
+
+    @Test
+    fun aTapToHushTheAssistantIsNotAStop() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        w.view = w.view.copy(talking = true)
+        w.report(HearingRun.OFF)
+        w.run(3_000)
+        w.view = w.view.copy(touchedAt = w.now)
+        w.run(2_000)
+        w.view = w.view.copy(talking = false)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.START), w.sends())
+    }
+
+    @Test
+    fun severalQuestionsInARowDoNotBackItOff() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        // Four questions, each soon after focus is back. The glasses say it ended a second before they say why.
+        repeat(4) { n ->
+            w.report(HearingRun.OFF)
+            w.run(1_000)
+            w.view = w.view.copy(talking = true)
+            w.run(10_000)
+            w.view = w.view.copy(talking = false)
+            val took = w.untilSend(60_000, w.turnsOn)
+            assertTrue("question ${n + 1}: back soon, took $took", took in 0..10_000L)
+            w.run(15_000)
+        }
+        assertEquals(KeepNote.ON, w.rules.note)
+    }
+
+    @Test
     fun aVideoRecordingIsWaitedOut() {
         val w = World()
         w.wornAndOn()

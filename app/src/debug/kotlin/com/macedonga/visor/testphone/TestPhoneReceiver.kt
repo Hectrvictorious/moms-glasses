@@ -4,8 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.CallAsks
+import com.macedonga.visor.core.assistant.HandsetTools
 import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
@@ -18,6 +20,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Debug only: the test phone, driven over adb. Only the shell can send it (DUMP). Each action ends its name:
@@ -28,6 +31,7 @@ import kotlinx.coroutines.launch
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
  *     ... -a test.CALL --es said "call Josh"
+ *     ... -a test.TOOL --es name messages --es input "{}"
  *     ... -a test.MODEL --es url http://10.0.2.2:8003/v1
  */
 @AndroidEntryPoint
@@ -41,6 +45,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
     @Inject lateinit var line: PhoneLine
 
     @Inject lateinit var assistant: AssistantConfigStore
+
+    @Inject lateinit var voice: dagger.Lazy<Assistant>
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action?.substringAfterLast('.')) {
@@ -75,6 +81,21 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s
                 log.add("Test phone: pretend glasses now $s")
+            }
+            // One of the phone's tools, run as the model runs it, and what the model would be told.
+            "TOOL" -> {
+                val name = intent.getStringExtra("name").orEmpty()
+                val done = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val result = HandsetTools(line) { voice.get().messaging }.run(name, JSONObject(intent.getStringExtra("input") ?: "{}"))?.first
+                        log.add("Test phone: tool $name ${if (result?.isError != false) "failed" else "ok"}: ${result?.text.orEmpty().replace("\n", " | ")}")
+                    } catch (e: Exception) {
+                        log.add("Test phone: tool $name failed: $e")
+                    } finally {
+                        done.finish()
+                    }
+                }
             }
             // Words as the glasses would hear them: a call placed with no model, as "Super Twila, call Josh" is, and how it went.
             "CALL" -> {

@@ -139,7 +139,11 @@ class MirrorListener : NotificationListenerService(), Messaging {
         // The Messages app's conversations are kept whether or not the glasses listen: the Display's list reads them.
         val sms = sbn.packageName == Telephony.Sms.getDefaultSmsPackage(this)
         if (sms) remember(sbn)
-        if (sms && !display) return
+        if (sms && !display) {
+            // Glasses without a display read a text out over Bluetooth by themselves; "reply" after it means this one.
+            chatOf(sbn)?.takeIf { it.lines.last().sender.isNotEmpty() }?.let { announced = if (it.canReply) it.conversation else null }
+            return
+        }
         // Glasses without a display read out chat messages only and drop the rest unpresented: another app's
         // chat goes to them as a WhatsApp message, anything else not at all.
         val chatProvider = PROVIDERS[sbn.packageName] ?: GlassesNotification.PROVIDER_WHATSAPP.takeIf { !display && chat(sbn.notification) }

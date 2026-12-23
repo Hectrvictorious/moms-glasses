@@ -9,6 +9,9 @@ data class ChatLine(val sender: String, val text: String, val time: Long)
 /** A conversation in the phone's notifications, by its name: its last messages, oldest first, and whether its app takes a reply. */
 data class PhoneChat(val conversation: Conversation, val group: Boolean, val lines: List<ChatLine>, val canReply: Boolean)
 
+/** A text as the phone's own store has it: [who] is the contact's name or the number, [mine] one the wearer sent. */
+data class StoredText(val who: String, val text: String, val time: Long, val mine: Boolean)
+
 /** The phone's side of replying by voice: the app that posted the message sends the answer. */
 interface Messaging {
     /** The conversation the glasses announced last, if it can still be answered. */

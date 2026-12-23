@@ -31,6 +31,12 @@ interface Handset {
     /** Texts [message] to [who], named as for [call]. */
     suspend fun text(who: String, kind: String, message: String): HandsetDone
 
+    /**
+     * The newest texts in the phone's store, newest first, those with [from] (a contact's name or a number) only when
+     * given; null when Super Twila may not read them.
+     */
+    suspend fun texts(from: String): List<StoredText>?
+
     /** The last [count] calls in the phone's call log, newest first; only missed ones when [missed]. */
     suspend fun recentCalls(count: Int, missed: Boolean): HandsetDone
 
@@ -57,10 +63,10 @@ interface Handset {
 data class HandsetDone(val text: String, val failed: Boolean = false, val subject: String = "", val asked: Boolean = false)
 
 /** [Handset] and the phone's notifications ([messaging]) as tools for the model. */
-internal class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
+class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
-        "text message with send_text. messages reads the chats in the phone's notifications and reply_message answers one. " +
+        "text message with send_text. messages reads the newest texts and chats and reply_message answers one. " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, weather " +
         "gives the forecast there or in a town (use it for the weather, not a web search), phone_status gives " +
         "the phone's battery and sound mode, calendar reads the wearer's events."
@@ -90,7 +96,8 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         ),
         Triple(
             "messages",
-            "Read the messages waiting in the phone's notifications (texts, WhatsApp, Telegram and other chats), newest first.",
+            "Read the wearer's messages: the new ones waiting in the phone's notifications (texts, WhatsApp, Messenger and other " +
+                "chats) and the latest texts, already seen or not, newest first. Say who each is from; say which are new.",
             schema("from" to text("A person, group or app to keep only their conversations; empty for all.")),
         ),
         Triple(
@@ -109,7 +116,7 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
             "The calls in the phone's call log, newest first: who called the wearer, whom they called, and the missed ones.",
             schema(
                 "count" to prop("integer", "How many, 1 to 20; 5 when the wearer did not say."),
-                "missed" to prop("boolean", "True for missed calls only."),
+                "missed" to prop("boolean", "True for missed calls only: who called while the wearer was away."),
             ),
         ),
         Triple(
@@ -187,17 +194,32 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         else -> null
     }
 
-    private fun messages(from: String): ToolResult {
-        val phone = messaging() ?: return ToolResult(NO_LISTENER, true)
-        val chats = phone.chats().filter { from.isEmpty() || matches(it, from) }
-        if (chats.isEmpty()) {
-            return ToolResult(if (from.isEmpty()) "No messages in the phone's notifications." else "No messages from $from in the phone's notifications.", false)
-        }
-        return ToolResult(chats.joinToString("\n") { chat ->
+    private suspend fun messages(from: String): ToolResult {
+        val phone = messaging()
+        val chats = phone?.chats().orEmpty().filter { from.isEmpty() || matches(it, from) }
+        val new = chats.joinToString("\n") { chat ->
             val c = chat.conversation
             "[${c.app}] ${c.sender}${if (chat.group) " (group)" else ""}${if (chat.canReply) "" else " (no reply from here)"}: " +
                 chat.lines.joinToString(" / ") { "${clock(it.time)} ${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
-        }, false)
+        }
+        // A text she has opened or swept away has no notification left, but she may still ask what it said.
+        val shown = chats.flatMap { c -> c.lines.map { it.text.trim() } }.toSet()
+        val stored = handset.texts(from)
+        val older = stored.orEmpty().filter { it.text.trim() !in shown }
+            .joinToString("\n") { "${clock(it.time)}, ${if (it.mine) "the wearer to ${it.who}" else it.who}: ${it.text}" }
+        val whose = if (from.isEmpty()) "" else " from $from"
+        val parts = listOfNotNull(
+            new.takeIf { it.isNotEmpty() }?.let { "New, in the phone's notifications:\n$it" },
+            older.takeIf { it.isNotEmpty() }?.let { "Texts without a notification, likely seen already (answer these with send_text):\n$it" },
+            NO_LISTENER.takeIf { phone == null },
+            NO_TEXTS.takeIf { stored == null },
+        )
+        if (new.isEmpty() && older.isEmpty()) {
+            // With neither to read, it failed; with one, there is none.
+            val none = "No messages$whose found."
+            return ToolResult((listOf(none) + parts).joinToString(" "), phone == null && stored == null)
+        }
+        return ToolResult(parts.joinToString("\n"), false)
     }
 
     private fun reply(to: String, app: String, message: String): Pair<ToolResult, ToolAction?> {
@@ -232,16 +254,18 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
     }
 
     private companion object {
-        const val NO_LISTENER = "Visor cannot see the phone's notifications. Tell the wearer to allow Notification access in Visor, " +
-            "Settings > Phone access."
+        const val NO_LISTENER = "Super Twila can't see new messages in the phone's notifications yet; $HELPER can turn on " +
+            "Notification access in Super Twila's Settings > Phone access."
+        const val NO_TEXTS = "Super Twila may not read the phone's texts yet; $HELPER can turn on Text messages in Super " +
+            "Twila's Settings > Phone access."
 
         fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
 
-        /** "14:02" today, else "Mon 9 Nov 14:02". */
+        /** "2:02 PM" today, else "Mon 9 Nov 2:02 PM". */
         fun clock(time: Long): String {
             val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
-            val pattern = if (at.toLocalDate() == LocalDate.now()) "HH:mm" else "EEE d MMM HH:mm"
-            return at.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
+            val pattern = if (at.toLocalDate() == LocalDate.now()) "h:mm a" else "EEE d MMM h:mm a"
+            return at.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
         }
 
         fun prop(type: String, help: String): JSONObject = JSONObject().put("type", type).put("description", help)

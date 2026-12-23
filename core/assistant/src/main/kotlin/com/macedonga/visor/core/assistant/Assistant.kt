@@ -211,7 +211,7 @@ class Assistant(
                     return@utterance
                 }
                 lastWord.set(System.currentTimeMillis())
-                if ((l.foreign || micInteraction !in l.answered) && !WAKE_WORD_ONLY.matches(text.trim())) words += text
+                if ((l.foreign || micInteraction !in l.answered) && !onlyWake(text)) words += text
                 scope.launch {
                     val interaction = l.partnerInteraction(micInteraction)
                     if (interaction !in l.partnerTurns) delay(OWN_RECOGNITION_GRACE_MS)
@@ -232,7 +232,7 @@ class Assistant(
                         // Nothing came from the glasses: the whole question was left to the server. Their own
                         // transcript comes only after their stream ends, so wait for that, and never answer the wake word.
                         else -> {
-                            if (WAKE_WORD_ONLY.matches(text.trim())) return@launch
+                            if (onlyWake(text)) return@launch
                             if (interaction !in l.partnerTurns) {
                                 withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() }
                                 settle(lastWord)
@@ -311,7 +311,7 @@ class Assistant(
     }
 
     private fun partnerUtterance(l: Link, session: PartnerSession, text: String, startMs: Long, endMs: Long) {
-        if (link !== l || WAKE_WORD_ONLY.matches(text.trim())) return
+        if (link !== l || onlyWake(text)) return
         val words = withoutWakeWord(text)
         if (words.isEmpty()) return
         // A turn still waiting for its last segments takes this one too.
@@ -353,6 +353,10 @@ class Assistant(
             }
         }
     }
+
+    /** [text] is a wake phrase and nothing after it: "Hey Meta", or the wearer's own ("Super Twila"). */
+    private fun onlyWake(text: String): Boolean = WAKE_WORD_ONLY.matches(text.trim()) ||
+        CallAsks.isWake(text, runCatching(wakePhrases).getOrDefault(emptyList()))
 
     /** [text] without a wake phrase at its start, such as "Hey Meta," or "Хей, мета". */
     private fun withoutWakeWord(text: String): String = text.trim().replace(WAKE_WORD_START, "").trim()
@@ -933,7 +937,7 @@ class Assistant(
             if (!l.verified(partner) || interaction !in l.partnerTurns) return
         }
         val words = f[2].asStruct()[3].asText().trim()
-        if (interaction in l.claimed || words.isEmpty() || WAKE_WORD_ONLY.matches(words)) return
+        if (interaction in l.claimed || words.isEmpty() || onlyWake(words)) return
         say("The glasses did \"$words\" themselves")
         val turn = claimTyped(l, interaction, words)
         if (turn != null) return update(turn) { it.copy(problem = ON_GLASSES) }
@@ -1090,7 +1094,7 @@ class Assistant(
                 withTimeoutOrNull(HEARD_WAIT_MS) { heard.await() }
                 val text = l.words[mic]?.joinToString(" ")?.trim().orEmpty()
                 val language = l.locale.getDisplayLanguage(Locale.ENGLISH)
-                if (text.isEmpty() || WAKE_WORD_ONLY.matches(text)) {
+                if (text.isEmpty() || onlyWake(text)) {
                     say("Heard nothing in $language myself for $interaction")
                     return@launch speakTurn(l, interaction, "", "Tell the wearer you did not catch the question.")
                 }

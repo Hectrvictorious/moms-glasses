@@ -29,6 +29,7 @@ import com.macedonga.visor.core.assistant.Dialed
 import com.macedonga.visor.core.assistant.HELPER
 import com.macedonga.visor.core.assistant.Handset
 import com.macedonga.visor.core.assistant.HandsetDone
+import com.macedonga.visor.core.assistant.StoredText
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.ui.allows
@@ -104,7 +105,9 @@ class PhoneLine @Inject constructor(
         if (inCall()) return Dialed(Dialed.Outcome.BUSY)
         val target = if (ask.back) {
             if (!context.allows(Manifest.permission.READ_CALL_LOG)) return Dialed(Dialed.Outcome.NO_CALL_LOG)
-            val last = lastCaller() ?: return Dialed(Dialed.Outcome.NO_CALLER)
+            // "Who called?" and then "call them back" means the one just read out, not one who rang since or was answered.
+            val last = told?.takeIf { System.currentTimeMillis() - it.at < TOLD_MS }?.caller ?: lastCaller()
+                ?: return Dialed(Dialed.Outcome.NO_CALLER)
             if (last.number.isEmpty()) return Dialed(Dialed.Outcome.HIDDEN_CALLER)
             last
         } else {
@@ -167,14 +170,14 @@ class PhoneLine @Inject constructor(
         context.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
             arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER_PRESENTATION),
-            "${CallLog.Calls.TYPE} IN (${CallLog.Calls.INCOMING_TYPE}, ${CallLog.Calls.MISSED_TYPE}, " +
-                "${CallLog.Calls.REJECTED_TYPE}, ${CallLog.Calls.VOICEMAIL_TYPE})",
+            "${CallLog.Calls.TYPE} IN (${INCOMING.joinToString()})",
             null, "${CallLog.Calls.DATE} DESC",
         )?.use { c ->
             if (!c.moveToFirst()) return@use null
             val number = c.getString(0).orEmpty()
             val shown = c.getInt(2) == CallLog.Calls.PRESENTATION_ALLOWED && isPhoneNumber(number)
-            ContactNumber(0, c.getString(1)?.takeIf { it.isNotBlank() }.orEmpty(), if (shown) number else "", "", false)
+            val name = c.getString(1)?.takeIf { it.isNotBlank() } ?: number.takeIf { shown }?.let(contacts::nameOf)
+            ContactNumber(0, name.orEmpty(), if (shown) number else "", "", false)
         }
     }.getOrNull()
 
@@ -185,7 +188,7 @@ class PhoneLine @Inject constructor(
     override suspend fun text(who: String, kind: String, message: String): HandsetDone = withContext(Dispatchers.IO) {
         if (!context.allows(Manifest.permission.SEND_SMS)) {
             return@withContext HandsetDone(
-                "Visor may not send texts. Tell the wearer to allow Text messages in Visor, Settings > Phone access.", failed = true,
+                notAllowed("send texts", "Text messages"), failed = true,
             )
         }
         val number = when (val pick = contacts.pick(who, kind)) {
@@ -198,22 +201,48 @@ class PhoneLine @Inject constructor(
         else HandsetDone("Sent to ${number.label}: \"$message\".", subject = number.name)
     }
 
+    override suspend fun texts(from: String): List<StoredText>? = withContext(Dispatchers.IO) {
+        if (!context.allows(Manifest.permission.READ_SMS)) return@withContext null
+        // "My son" is a contact by nickname: his numbers find his texts too.
+        val numbers = if (from.isEmpty()) emptyList() else when (val pick = contacts.pick(from, "")) {
+            is Pick.One -> contacts.numbersOf(pick.number)
+            is Pick.Not -> emptyList()
+        }
+        runCatching { messages.latest(from, numbers, MAX_TEXTS) }.getOrElse {
+            log.add("Phone: the texts could not be read: ${it.message}")
+            null
+        }
+    }
+
+    // Who the last call read out as coming in was from, for "call them back" said right after.
+    private class Told(val caller: ContactNumber, val at: Long)
+
+    @Volatile
+    private var told: Told? = null
+
     override suspend fun recentCalls(count: Int, missed: Boolean): HandsetDone = withContext(Dispatchers.IO) {
         if (!context.allows(Manifest.permission.READ_CALL_LOG)) {
             return@withContext HandsetDone(
-                "Visor may not read the call history. Tell the wearer to allow Call history in Visor, Settings > Phone access.", failed = true,
+                notAllowed("see the call history", "Call history"), failed = true,
             )
         }
+        var incoming: ContactNumber? = null
         val lines = runCatching {
             context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
-                arrayOf(CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION),
+                arrayOf(CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION,
+                    CallLog.Calls.NUMBER_PRESENTATION),
                 if (missed) "${CallLog.Calls.TYPE} = ${CallLog.Calls.MISSED_TYPE}" else null, null, "${CallLog.Calls.DATE} DESC",
             )?.use { c ->
                 buildList {
                     while (size < count && c.moveToNext()) {
-                        val name = c.getString(0)?.takeIf { it.isNotBlank() }
-                        val number = c.getString(1)?.takeIf { it.isNotBlank() } ?: "a hidden number"
+                        val dialable = c.getString(1)?.takeIf { it.isNotBlank() }
+                        val name = c.getString(0)?.takeIf { it.isNotBlank() } ?: dialable?.let(contacts::nameOf)
+                        val number = dialable ?: "a hidden number"
+                        if (incoming == null && c.getInt(2) in INCOMING) {
+                            val shown = c.getInt(5) == CallLog.Calls.PRESENTATION_ALLOWED && isPhoneNumber(number)
+                            incoming = ContactNumber(0, name.orEmpty(), if (shown) number else "", "", false)
+                        }
                         val who = if (name != null) "$name ($number)" else number
                         val what = when (c.getInt(2)) {
                             CallLog.Calls.MISSED_TYPE -> "missed call from $who"
@@ -229,6 +258,7 @@ class PhoneLine @Inject constructor(
                 }
             }.orEmpty()
         }.getOrElse { return@withContext HandsetDone("The call history could not be read: ${it.message}.", failed = true) }
+        told = incoming?.let { Told(it, System.currentTimeMillis()) }
         HandsetDone(lines.joinToString("\n").ifEmpty { if (missed) "No missed calls." else "The call history is empty." })
     }
 
@@ -254,13 +284,13 @@ class PhoneLine @Inject constructor(
     /** The phone's place, or null and why not, in words for the model. */
     private suspend fun whereNow(): Pair<Location?, String> {
         if (!context.allows(Manifest.permission.ACCESS_FINE_LOCATION) && !context.allows(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            return null to "Visor may not use the phone's location. Tell the wearer to allow Location in Visor, Settings > Phone access."
+            return null to notAllowed("use the phone's location", "Location")
         }
         if (!position.enabled()) return null to "Location is off on the phone; the wearer turns it on in the phone's quick settings."
         val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { System.currentTimeMillis() - it.time < STALE_MS }
             ?: return null to "The phone could not tell where it is just now." +
                 if (!context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-                    " With Visor in the background, Android needs Location set to Allow all the time, in Visor, Settings > Phone access."
+                    " Tell the wearer that $HELPER can set Location to Allow all the time, in Super Twila's Settings > Phone access."
                 } else ""
         return fix to ""
     }
@@ -362,7 +392,7 @@ class PhoneLine @Inject constructor(
 
     override suspend fun calendar(from: Int, days: Int): HandsetDone = withContext(Dispatchers.IO) {
         if (!context.allows(Manifest.permission.READ_CALENDAR)) {
-            return@withContext HandsetDone("Visor may not read the calendar. Tell the wearer to allow Calendar in Visor, Settings > Phone access.", failed = true)
+            return@withContext HandsetDone(notAllowed("read the calendar", "Calendar"), failed = true)
         }
         val zone = ZoneId.systemDefault()
         val first = LocalDate.now().plusDays(from.toLong())
@@ -385,7 +415,7 @@ class PhoneLine @Inject constructor(
                         val at = Instant.ofEpochMilli(c.getLong(1)).atZone(if (allDay) ZoneOffset.UTC else zone)
                         val until = Instant.ofEpochMilli(c.getLong(2)).atZone(zone)
                         val day = at.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH))
-                        val time = if (allDay) "all day" else at.format(HOUR) + "-" + until.format(HOUR)
+                        val time = if (allDay) "all day" else at.format(HOUR) + " to " + until.format(HOUR)
                         val place = c.getString(4)?.takeIf { it.isNotBlank() }?.let { " at $it" }.orEmpty()
                         add("$day, $time: $title$place")
                     }
@@ -437,18 +467,26 @@ class PhoneLine @Inject constructor(
         const val MAX_EVENTS = 25
         const val MAX_PLACES = 5
         const val NEAR_DEGREES = 3.0
-        val HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+        val HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        val INCOMING = setOf(
+            CallLog.Calls.INCOMING_TYPE, CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE, CallLog.Calls.VOICEMAIL_TYPE,
+        )
+        const val MAX_TEXTS = 6
+        const val TOLD_MS = 2 * 60_000L
 
-        /** "today 14:02", "yesterday 9:30" or "Mon 9 Nov 14:02", as the model reads a time. */
+        fun notAllowed(what: String, switch: String) =
+            "Super Twila may not $what yet. Tell the wearer that $HELPER can turn on $switch in Super Twila's Settings > Phone access."
+
+        /** "today 2:02 PM", "yesterday 9:30 AM" or "Mon 9 Nov 2:02 PM", as the model reads a time. */
         fun clock(time: Long): String {
             val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
             val day = at.toLocalDate()
             val today = LocalDate.now()
-            val hour = at.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH))
+            val hour = at.format(HOUR)
             return when (day) {
                 today -> "today $hour"
                 today.minusDays(1) -> "yesterday $hour"
-                else -> at.format(DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.ENGLISH))
+                else -> at.format(DateTimeFormatter.ofPattern("EEE d MMM h:mm a", Locale.US))
             }
         }
     }
