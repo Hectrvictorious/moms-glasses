@@ -297,6 +297,28 @@ private fun LinkLanding(glasses: Glasses, notice: (String) -> Unit) {
     }
 }
 
+@Composable
+private fun NudgeSwitch(glasses: Glasses) {
+    val on by glasses.nudging.collectAsStateWithLifecycle()
+    Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.toggleable(value = on, role = Role.Switch, onValueChange = { glasses.nudge(it) }).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Nudge me on the glasses", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "A Landing line comes up at its time, a calendar event 10 minutes before, and a boat you planned 45 minutes " +
+                        "before. Nothing comes while a sermon is on the glasses.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = on, onCheckedChange = null)
+        }
+    }
+}
+
 // --- Glasses: the connection to Visor ----------------------------------------------------------------------------------
 
 @Composable
@@ -374,6 +396,7 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
                 }
             }
         }
+        item { NudgeSwitch(glasses) }
         val open = link as? Link.Open
         if (open != null && (Scope.DISPLAY !in open.scopes || Scope.ASSISTANT !in open.scopes)) {
             item {

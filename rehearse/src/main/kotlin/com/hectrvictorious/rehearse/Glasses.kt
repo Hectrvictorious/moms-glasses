@@ -240,6 +240,27 @@ class Glasses(context: Context) {
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
     @Volatile var phoneClaude: (() -> String)? = null
 
+    private val _nudging = MutableStateFlow(prefs.getBoolean(NUDGE, false))
+
+    /** Whether timed lines and planned boats come up on the Display by themselves. Off until he turns it on. */
+    val nudging: StateFlow<Boolean> = _nudging.asStateFlow()
+
+    fun nudge(on: Boolean) {
+        prefs.edit().putBoolean(NUDGE, on).apply()
+        _nudging.value = on
+    }
+
+    private val nudger = Nudger(
+        on = { _nudging.value },
+        quiet = { teleprompter.showing.value },
+        today = { _book.value?.today() },
+        boat = { boat.day.value },
+        shown = { prefs.getStringSet(NUDGED, null).orEmpty().toSet() },
+        keep = { prefs.edit().putStringSet(NUDGED, it).apply() },
+        post = { id, title, text -> visor?.notify?.post(id, title, text) ?: throw IllegalStateException("the glasses aren't connected") },
+        say = ::say,
+    )
+
     private val served = GlassesLink(_book, tools, ::tick, ::say, debuggable)
 
     init {
@@ -396,6 +417,7 @@ class Glasses(context: Context) {
             if (v != null) {
                 wait = 2_000L
                 visor = v
+                val nudges = scope.launch { nudger.run() }
                 try {
                     served.serve(v) { _link.value = it }
                 } catch (x: CancellationException) {
@@ -403,6 +425,7 @@ class Glasses(context: Context) {
                 } catch (x: Exception) {
                     trouble(x.message ?: x.javaClass.simpleName)
                 } finally {
+                    nudges.cancel()
                     visor = null
                     v.close()
                 }
@@ -463,6 +486,8 @@ class Glasses(context: Context) {
                     say("sync failed: ${x.message}")
                 }
             }
+            // A planned boat's nudge needs the family's news; it looks only when the last look is old.
+            if (_nudging.value && boat.day.value.linked) runCatching { boat.refresh() }.onFailure { if (it is CancellationException) throw it }
             val now = System.currentTimeMillis()
             val wait = book?.retryAt()?.let { (it - now).coerceIn(5_000, SYNC_MS) } ?: SYNC_MS
             withTimeoutOrNull(wait) { nudge.receive() }
@@ -506,6 +531,8 @@ class Glasses(context: Context) {
     companion object {
         private const val TAG = "Glasses"
         private const val CONNECT = "connect"
+        private const val NUDGE = "nudge"
+        private const val NUDGED = "nudged"
         private const val SYNC_MS = 5 * 60_000L
         private const val TOOL_MS = 13_000L
     }
