@@ -130,6 +130,7 @@ object CallAsks {
         }
         GIVE.matchEntire(s)?.let { return person(it.groupValues[1], false) }
         MAKE.matchEntire(s)?.let { return person(it.groupValues[2], it.groupValues[1].startsWith("whatsapp")) }
+        TALK.matchEntire(s)?.let { return person(it.groupValues[1].ifEmpty { it.groupValues[2] }, false) }
         VERB.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
         MISHEARD_RING.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
         return null
@@ -265,6 +266,15 @@ object CallAsks {
         return BREAKS.none { " $who ".contains(it) }
     }
 
+    /**
+     * [said] means the wearer's phone is lost: "find my phone", "I seem to have lost my phone", "where did I put my
+     * phone?". Not someone else's, its charger, or a phone lost another day.
+     */
+    fun lostPhone(said: String, wake: List<String> = emptyList()): Boolean =
+        listOf(plainWords(said), plainWords(said, wake)).any { s ->
+            LOST_PHONE.any { it.containsMatchIn(s) } && !NOT_LOST_NOW.containsMatchIn(s)
+        }
+
     /** Lower case, the wake word ("Hey Meta", or one of [wake]), politeness and punctuation gone, one space between words. */
     private fun plainWords(said: String, wake: List<String> = emptyList()): String {
         var s = Normalizer.normalize(said, Normalizer.Form.NFC).lowercase(Locale.ROOT)
@@ -334,10 +344,33 @@ object CallAsks {
     private val WAKE = Regex("^(?:(?:hey|hi|ok|okay|ehi|ei) )?(?:meta|mata|metta|matta|meda) ")
     private val POLITE = Regex(
         "^(?:please|can you|could you|would you|will you|can u|i want to|i wanna|i'd like to|i would like to|i need to|" +
-            "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay) ",
+            "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay|well|oh|dear|maybe|can i|could i|may i|" +
+            "i think|i think i'd like to|i'd love to|i was hoping to|i was hoping you could|i was wondering if you could|" +
+            "i wonder if you could|i was wondering if i could|do you think you could|do you suppose you could|would you mind|" +
+            "be able to|are you able to|are you there|try to|try and|help me) ",
     )
     private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
     private val VERB = Regex("^(?:call|phone|ring|dial|telephone)(?: up)? (.+)$")
+    private val TALK = Regex(
+        "^(?:(?:talk|speak) (?:to|with)|get (?:a )?hold of|put me through to|get me through to) (.+)$|^get (.+) on the (?:phone|line)$",
+    )
+    private const val PHONE = "(?:my|the|that) (?:darn |silly |cell |mobile )?(?:phone|cellphone|cell)"
+    // What may follow "my phone" and still mean it is lost now.
+    private const val LOST_END = "(?: (?:again|somewhere|anywhere|around here|in (?:the|this|my) house|at the moment|right now|" +
+        "i can't find it|i don't know where it is|i've looked everywhere|(?:and )?(?:can|could|will|would) you (?:please )?" +
+        "(?:help|help me|help me find it|help me look for it|find it|ring it|call it|make it ring)))*$"
+    private val LOST_PHONE = listOf(
+        Regex("^(?:find|locate|ring|call|look for|make|where's|where is) $PHONE(?: ring| at| gone| got to| be)?$LOST_END"),
+        Regex("\\bwhere (?:did|have|could|would|can|might|has|on earth is|in the world is) (?:i (?:have )?(?:put|left|leave|set|lay|laid) )?$PHONE(?: down| be| gone| got to| have gone)?$LOST_END"),
+        Regex("\\b(?:lost|misplaced|mislaid|lost track of|lose|can't (?:seem to )?find|cannot (?:seem to )?find|couldn't find|" +
+            "can't locate|having trouble finding|trying to find|looking for|look for|find|seen|(?:know|remember|think) where) $PHONE(?: is| went| has gone)?$LOST_END"),
+        Regex("\\bwhere (?:i (?:put|left|set|laid) )$PHONE(?: down)?$LOST_END"),
+        Regex("\\b$PHONE (?:is|has|seems to be|seems to have|must be|went|appears to be)(?: gone)? ?(?:lost|missing|gone|disappeared|vanished|misplaced)$LOST_END"),
+    )
+    private val NOT_LOST_NOW = Regex(
+        "\\b(?:if i|if you|what happens|what should|what do i do|how (?:do|did|can|to|many|often)|yesterday|last (?:week|month|year|night)|" +
+            "never|almost|nearly|don't want|didn't|haven't lost|not lost|used to|found|settings?|call my phone (?:company|carrier))\\b",
+    )
     // "Ring" is easily heard as one of these. Only a short name after it, so "bring the car around" isn't a call.
     private val MISHEARD_RING = Regex("^(?:bring|wring|rings|ringing) (?!the |my phone|some )((?:my )?[\\p{L}'.]+(?: [\\p{L}'.]+)?)$")
     private val AGAIN = Regex("^(.+?)(?: (?:call|phone|ring|dial) \\1)+$")

@@ -1341,7 +1341,7 @@ class Assistant(
         callsFirst: Boolean = true,
     ) {
         if (!awaitPartnerWake(l, interaction)) return
-        if (callsFirst && callAsked(l, interaction, transcript, visual, glasses, turn)) return
+        if (callsFirst && (callAsked(l, interaction, transcript, visual, glasses, turn) || phoneLost(l, interaction, transcript, turn))) return
         val started = System.currentTimeMillis()
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (interaction in l.partnerTurns) {
@@ -1489,6 +1489,20 @@ class Assistant(
         else update(turn) { it.copy(actions = acted) }
         if (dialed.asks) awaitingCall = AwaitingCall(ask, dialed, System.currentTimeMillis() + REPLY_WAIT_MS)
         speakFixed(l, interaction, transcript, turn, callWords(dialed, ask), listen = dialed.asks)
+        return true
+    }
+
+    /** The wearer's phone is lost: rung at once, without the model. False when [transcript] says something else. */
+    private suspend fun phoneLost(l: Link, interaction: String, transcript: String, turn: String): Boolean {
+        val line = handset ?: return false
+        if (interaction in l.partnerTurns || spoken(l).language != "en") return false
+        if (!CallAsks.lostPhone(transcript, runCatching(wakePhrases).getOrDefault(emptyList()))) return false
+        val done = line.findPhone(stop = false)
+        say("The phone was lost: ${done.text}")
+        val acted = listOf(ToolAction("", "Ring the phone", !done.failed, kind = "find_phone"))
+        if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript, actions = acted))
+        else update(turn) { it.copy(actions = acted) }
+        speakFixed(l, interaction, transcript, turn, LOST_PHONE_WORDS, listen = false)
         return true
     }
 
@@ -1997,6 +2011,7 @@ class Assistant(
         // a question after any other answer.
         val FOLLOW_UP_INVOCATIONS = setOf(3L, 5L)
         const val FRESH_WINDOW_MS = 2 * 60_000L
+        const val LOST_PHONE_WORDS = "I'm ringing your phone now. Listen for it."
         val WAKE_WORD_ONLY = Regex(
             "^((hey|hi|ehi|ei|ok|okay)?[ ,]*(meta|mata|metta|matta|meda)|(хей|хэй|хай|эй)([ ,]+(мета|мэта|метта|мэтта|это|вета))?|мета|мэта|метта|мэтта|вета|всем[ ,]+это)[.!?]*$",
             RegexOption.IGNORE_CASE,

@@ -69,7 +69,15 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         "text message with send_text. messages reads the newest texts and chats and reply_message answers one. " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, weather " +
         "gives the forecast there or in a town (use it for the weather, not a web search), phone_status gives " +
-        "the phone's battery and sound mode, calendar reads the wearer's events."
+        "the phone's battery and sound mode, calendar reads the wearer's events." +
+        " \"Ring Josh\" means call him. The wearer may hint at what they want instead of asking for it. Work out what they " +
+        "need and use the tool: \"I seem to have lost my phone\" is find_phone, \"has anyone been trying to get hold of me\" " +
+        "is recent_calls and messages, \"I wonder if I need a coat\" is weather, \"do I have to be anywhere\" is calendar, " +
+        "\"I'm all turned around\" is location. Look things up or ring their own phone right away, without asking. A call " +
+        "or a message they only hinted at, such as \"I haven't heard from Josh in a while\", offer in one short yes or no " +
+        "question, and do it when they say yes. When you can't tell what they mean, ask one short question with your best " +
+        "guess in it, never only that you can't help. If they may be hurt, ill or in danger, first tell them to dial 911 on " +
+        "their phone, then offer to call $HELPER."
 
     val tools: List<Triple<String, String, JSONObject>> = listOf(
         Triple(

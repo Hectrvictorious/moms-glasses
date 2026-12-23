@@ -97,6 +97,50 @@ class CallAsksTest {
     }
 
     @Test
+    fun herPhoneIsLost() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Hey Supertwila, I seem to have lost my phone", "Hey Supertwila find my phone", "Find my phone.", "Where's my phone?",
+            "Super Twila, I can't find my phone", "I can't seem to find my phone anywhere", "Oh dear, I've misplaced my phone again",
+            "Where did I put my phone?", "I don't know where my phone is", "I don't remember where I put my phone",
+            "Have you seen my phone?", "My phone is missing", "My phone seems to have disappeared", "I think I lost my phone",
+            "Could you help me find my phone?", "I'm looking for my phone", "I've lost my cell phone, can you help me find it?",
+            "Ring my phone", "Call my phone", "Can you make my phone ring", "Where could my phone be", "Where on earth is that phone",
+            "I seem to have lost my phone. I can't find it.", "Do you know where my phone is?",
+        )) {
+            assertTrue(said, CallAsks.lostPhone(said, wake))
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+        for (said in listOf(
+            "", "Super Twila", "I lost my phone charger", "Josh lost his phone", "I found my phone", "What do I do if I lose my phone?",
+            "I lost my phone yesterday but Josh found it", "How do I find my phone number?", "What's my phone's battery",
+            "Call my phone company", "Is my phone on silent", "I've lost my glasses", "Where is Josh?", "Call Josh",
+            "Read me what's on my phone", "I don't want to lose my phone",
+        )) {
+            assertFalse(said, CallAsks.lostPhone(said, wake))
+        }
+    }
+
+    @Test
+    fun askedForLessDirectly() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Super Twila, I'd like to talk to Josh", "Hey Super Twila, could I speak with Josh please", "I want to talk to Josh",
+            "I was wondering if you could call Josh", "Do you think you could ring Josh for me?", "Can you get Josh on the phone",
+            "I need to get hold of Josh", "Would you be able to call Josh", "Well, I think I'd like to call Josh now",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        // Only hints, or not a call: the model asks.
+        for (said in listOf(
+            "I haven't heard from Josh in a while", "I should call Josh", "I talked to Josh",
+            "I want to talk about the weather", "I'd like to speak to someone",
+        )) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+    }
+
+    @Test
     fun kindsOfNumber() {
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh on his cell"))
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh's cell phone"))
