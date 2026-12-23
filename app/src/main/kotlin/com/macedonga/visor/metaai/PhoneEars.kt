@@ -10,7 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
 
-/** The phone's speech recogniser while the mic is held, on the phone when it has the language. Main thread only. */
+/** The phone's speech recogniser, while the mic is held or, after one tap, until the talking stops; on the phone when it has the language. Main thread only. */
 class PhoneEars(private val context: Context, private val listener: Listener) {
 
     interface Listener {
@@ -24,14 +24,17 @@ class PhoneEars(private val context: Context, private val listener: Listener) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var stopping = false
+    private var held = true
     private var last = ""
     // The words of the sessions a pause ended while the mic was still held.
     private var kept = ""
     private var resumed = false
     private val giveUp = Runnable { finish(last.ifBlank { null }) }
 
-    fun start(locale: Locale) {
+    /** [held]: a pause is not the end, only [stop] is. Otherwise the words end when she stops talking. */
+    fun start(locale: Locale, held: Boolean = true) {
         cancel()
+        this.held = held
         listen(locale.toLanguageTag(), SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
     }
 
@@ -93,7 +96,7 @@ class PhoneEars(private val context: Context, private val listener: Listener) {
             override fun onResults(results: Bundle?) {
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
                 val words = text?.let { join(kept, it) } ?: last
-                if (!stopping) return resume(r, tag, onDevice, words)
+                if (!stopping && held) return resume(r, tag, onDevice, words)
                 finish(words.ifBlank { null })
             }
 
@@ -104,7 +107,7 @@ class PhoneEars(private val context: Context, private val listener: Listener) {
                     if (recognizer === r) listen(tag, onDevice = false)
                     return
                 }
-                if (!stopping && error in PAUSED) return resume(r, tag, onDevice, last)
+                if (!stopping && held && error in PAUSED) return resume(r, tag, onDevice, last)
                 finish(last.ifBlank { null })
             }
         })
@@ -115,8 +118,9 @@ class PhoneEars(private val context: Context, private val listener: Listener) {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 // Held down, a pause is not the end.
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, HELD_SILENCE_MS)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, HELD_SILENCE_MS)
+                val silence = if (held) HELD_SILENCE_MS else TAPPED_SILENCE_MS
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silence)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silence)
             },
         )
     }
@@ -124,6 +128,8 @@ class PhoneEars(private val context: Context, private val listener: Listener) {
     private companion object {
         const val GIVE_UP_MS = 3_000L
         const val HELD_SILENCE_MS = 10_000L
+        // Room for a slow talker to find the next word.
+        const val TAPPED_SILENCE_MS = 2_500L
         val LANGUAGE_MISSING = setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
         val PAUSED = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
 

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Super Twila's simple screens (mom/). Plain words, for one reader, in English only. -->
+<resources>
+    <string name="mom_connected" translatable="false">Glasses connected</string>
+    <string name="mom_good" translatable="false">Hearing help is on</string>
+    <string name="mom_battery" translatable="false">Battery %1$d%%</string>
+    <string name="mom_battery_low" translatable="false">Battery %1$d%%. Time to charge.</string>
+    <string name="mom_put_on" translatable="false">Glasses connected</string>
+    <string name="mom_put_on_body" translatable="false">Put them on. Hearing help turns on by itself.</string>
+    <string name="mom_starting" translatable="false">Hearing help is turning on</string>
+    <string name="mom_starting_body" translatable="false">Give it a few seconds.</string>
+    <string name="mom_break" translatable="false">Hearing help is taking a break</string>
+    <string name="mom_break_sound" translatable="false">It comes back by itself when the call or sound ends.</string>
+    <string name="mom_break_warm" translatable="false">Your glasses got warm. It comes back by itself in a few minutes.</string>
+    <string name="mom_break_short" translatable="false">It comes back by itself in a minute or so.</string>
+    <string name="mom_hearing_off" translatable="false">Hearing help is off</string>
+    <string name="mom_hearing_off_body" translatable="false">Tap the button to turn it back on.</string>
+    <string name="mom_looking" translatable="false">Looking for your glasses</string>
+    <string name="mom_looking_body" translatable="false">Put them on and keep this phone close.</string>
+    <string name="mom_away" translatable="false">Glasses not connected</string>
+    <string name="mom_away_body" translatable="false">If they are in their case, that\'s fine. To use them, put them on and tap Try again.</string>
+    <string name="mom_bluetooth" translatable="false">Bluetooth is off</string>
+    <string name="mom_bluetooth_body" translatable="false">Your glasses need it to reach this phone.</string>
+    <string name="mom_not_allowed" translatable="false">Your phone is blocking the glasses</string>
+    <string name="mom_not_allowed_body" translatable="false">Tap Allow, and when your phone asks, tap Allow again.</string>
+    <string name="mom_not_set_up" translatable="false">No glasses on this phone yet</string>
+    <string name="mom_not_set_up_body" translatable="false">Josh can set them up for you.</string>
+    <string name="mom_fix_allow" translatable="false">Allow</string>
+    <string name="mom_fix_bluetooth" translatable="false">Turn on Bluetooth</string>
+    <string name="mom_fix_again" translatable="false">Try again</string>
+    <string name="mom_fix_hearing" translatable="false">Turn it on</string>
+
+    <string name="mom_back" translatable="false">Back</string>
+    <string name="mom_ask" translatable="false">Ask a question</string>
+    <string name="mom_people" translatable="false">Call or text</string>
+    <string name="mom_help" translatable="false">Get help from Josh</string>
+    <string name="mom_everything" translatable="false">All settings, for Josh</string>
+
+    <string name="mom_listening" translatable="false">I\'m listening</string>
+    <string name="mom_listening_body" translatable="false">Go ahead and talk.</string>
+    <string name="mom_done_talking" translatable="false">I\'m done talking</string>
+    <string name="mom_talk" translatable="false">Tap and talk</string>
+    <string name="mom_type" translatable="false">Type it instead</string>
+    <string name="mom_type_hint" translatable="false">Type your question here</string>
+    <string name="mom_type_ask" translatable="false">Ask</string>
+    <string name="mom_ask_examples" translatable="false">You can say: \"What day is Easter?\" or \"Call Josh.\"</string>
+    <string name="mom_not_heard" translatable="false">I didn\'t catch that. Tap and talk to try again.</string>
+    <string name="mom_mic" translatable="false">I can\'t hear you until your phone allows the microphone. Tap and talk, then tap Allow.</string>
+    <string name="mom_you_asked" translatable="false">You asked: %1$s</string>
+    <string name="mom_thinking" translatable="false">Finding your answer</string>
+    <string name="mom_ask_again" translatable="false">Ask something else</string>
+    <string name="mom_read" translatable="false">Read it to me</string>
+    <string name="mom_read_stop" translatable="false">Stop reading</string>
+    <string name="mom_ask_retry" translatable="false">Try again</string>
+    <string name="mom_ask_offline" translatable="false">Your phone isn\'t on the internet, so I can\'t look that up. Check that Wi-Fi is on, then try again.</string>
+    <string name="mom_ask_failed" translatable="false">I couldn\'t get an answer just now. Try again in a minute. If it keeps happening, Josh can help.</string>
+    <string name="mom_ask_no_model" translatable="false">I can\'t answer questions yet. Josh can set that up. You can still say \"Call Josh.\"</string>
+
+    <string name="mom_call" translatable="false">Call %1$s</string>
+    <string name="mom_text" translatable="false">Text %1$s</string>
+    <string name="mom_dialer" translatable="false">Call someone else</string>
+    <string name="mom_no_people" translatable="false">No one is here yet. Josh can add people for you.</string>
+    <string name="mom_people_note" translatable="false">For Josh: star someone in Contacts to add them here.</string>
+    <string name="mom_contacts" translatable="false">I can\'t see your contacts yet. Tap Allow, and when your phone asks, tap Allow again.</string>
+    <string name="mom_call_josh" translatable="false">Call Josh</string>
+    <string name="mom_text_josh" translatable="false">Text Josh</string>
+    <string name="mom_no_josh" translatable="false">I can\'t find Josh\'s number in your contacts. You can call him from your phone\'s own dialer.</string>
+    <string name="mom_help_words" translatable="false">My glasses need some help. Can you take a look?</string>
+    <string name="mom_tell_him" translatable="false">If Josh asks, read him this:</string>
+    <string name="mom_version" translatable="false">Super Twila %1$s</string>
+
+    <string name="mom_say_text" translatable="false">Say your message</string>
+    <string name="mom_or_pick" translatable="false">Or pick one:</string>
+    <string name="mom_words_call" translatable="false">Please call me when you can.</string>
+    <string name="mom_words_ok" translatable="false">I\'m okay.</string>
+    <string name="mom_words_love" translatable="false">I love you!</string>
+    <string name="mom_send" translatable="false">Send it</string>
+    <string name="mom_change" translatable="false">Change it</string>
+    <string name="mom_sending" translatable="false">Sending</string>
+    <string name="mom_sent" translatable="false">Sent to %1$s</string>
+    <string name="mom_not_sent" translatable="false">It didn\'t send. Try again, or call instead.</string>
+    <string name="mom_done" translatable="false">Done</string>
+</resources>

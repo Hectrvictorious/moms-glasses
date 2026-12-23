@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.CallAsks
+import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
@@ -26,6 +28,7 @@ import kotlinx.coroutines.launch
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
  *     ... -a test.CALL --es said "call Josh"
+ *     ... -a test.MODEL --es url http://10.0.2.2:8003/v1
  */
 @AndroidEntryPoint
 class TestPhoneReceiver : BroadcastReceiver() {
@@ -37,6 +40,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
 
     @Inject lateinit var line: PhoneLine
 
+    @Inject lateinit var assistant: AssistantConfigStore
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action?.substringAfterLast('.')) {
             "KEY" -> intent.getStringExtra("key")?.let {
@@ -46,6 +51,11 @@ class TestPhoneReceiver : BroadcastReceiver() {
             "RELEASES" -> intent.getStringExtra("url")?.let {
                 updates.useTestReleases(it)
                 log.add("Test phone: releases from $it")
+            }
+            // A pretend model, so her questions get an answer with no key.
+            "MODEL" -> intent.getStringExtra("url")?.let { url ->
+                assistant.update { it.copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = url, model = "pretend") }
+                log.add("Test phone: questions go to $url")
             }
             "START" -> context.startForegroundService(Intent(context, TestPhoneService::class.java))
             // As on her phone, set up long ago: the app opens on its home screen.

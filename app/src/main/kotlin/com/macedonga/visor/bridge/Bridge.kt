@@ -531,7 +531,20 @@ class Bridge @Inject constructor(
     internal fun useGlasses(port: GlassesPort) {
         check(BuildConfig.DEBUG)
         glasses = port
+        pretending = true
     }
+
+    /** Debug builds: the glasses are pretend ones. */
+    @Volatile
+    var pretending = false
+        private set
+
+    // Her home screen reads the glasses and asks things of them as Josh's buttons do.
+    fun glassesNow(): GlassesNow = glasses.now()
+
+    fun startFocus() = glasses.startFocus()
+
+    fun reconnect() = glasses.reconnect()
 
     private fun remember(id: String) {
         seen += id
