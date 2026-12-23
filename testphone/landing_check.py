@@ -6,7 +6,8 @@ Three real programs, each as it ships, on one made-up day with a throwaway key:
   - The Landing's real phone app (site/index.html, app.js, page.js) in a real browser;
   - The Landing's real morning-pass tools (tools/landing_sync.py), which collect the phone's taps, check each one
     against what a tap may change, and publish the next edition.
-They talk through a pretend relay and a pretend editions branch on this computer: nothing reaches ntfy.sh or GitHub.
+They talk through a pretend relay, a pretend editions branch and a pretend GitHub that takes the page's taps into the
+site's sealed copy, all on this computer: nothing reaches ntfy.sh or GitHub.
 
 It checks that the glasses read the day as the page does, that a tap on either side shows on the other, that the
 morning pass takes every tap the glasses make (none refused), that the next edition settles them, that a refusing
@@ -40,6 +41,7 @@ class World:
         self.lock = threading.Lock()
         self.topics = {}        # topic -> [(id, time, body)]
         self.edition = None     # the editions branch's edition.json
+        self.copy = []          # the site's sealed copy (data/sync.json): the taps the page handed to GitHub
         self.refuse = 0         # how many posts to answer 429, as ntfy.sh does past its limit
 
 
@@ -63,7 +65,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         W = self.server.world; u = urlparse(self.path)
         if u.path == '/edition.json': return self.reply(200, W.edition) if W.edition else self.reply(404)
-        if u.path == '/site/data/sync.json': return self.reply(404)
+        if u.path == '/site/data/sync.json':
+            with W.lock: events = list(W.copy)
+            return self.reply(200, json.dumps({'events': events}).encode()) if events else self.reply(404)
         m = re.match(r'^/relay/([A-Za-z0-9_-]+)/json$', u.path)
         if m:
             with W.lock: msgs = list(W.topics.get(m.group(1), []))
@@ -248,7 +252,7 @@ def main():
 
     def agent(cmd, out_dir, *extra):
         r = subprocess.run([sys.executable, os.path.join(landing, 'tools', 'landing_sync.py'), cmd, '--export', export,
-                            '--key-file', keyf, '--out', out_dir, '--relay', relay, '--site', base + 'site/'] + list(extra),
+                            '--key-file', keyf, '--out', out_dir, '--relay', relay, '--site', base + 'site/', '--taps', base + 'taps.json'] + list(extra),
                            capture_output=True, text=True, timeout=600)
         lines = r.stdout.strip().splitlines()
         if not lines: raise SystemExit('the morning pass printed nothing (%s): %s' % (cmd, r.stderr.strip()[-800:]))
@@ -278,6 +282,17 @@ def main():
         ctx = browser.new_context(viewport={'width': 412, 'height': 915})
         ctx.add_init_script('window.__LANDING_TEST__ = { noSW: true, relay: %s, archive: %s, edition: %s };' % (
             json.dumps(relay), json.dumps(base + 'site/data/sync.json'), json.dumps(edition)))
+        # The page hands its taps to GitHub, which puts them in the site's sealed copy a few minutes later; here, at once.
+        ctx.add_init_script("localStorage.setItem('tl.gh', JSON.stringify({ key: 'github_pat_' + 'T'.repeat(60) }));")
+
+        def handover(route):
+            cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, Authorization'}
+            if route.request.method == 'POST':
+                envs = json.loads(json.loads(route.request.post_data)['inputs']['taps'])
+                with world.lock: world.copy += [dict(e, rt=int(time.time())) for e in envs]
+            route.fulfill(status=204, headers=cors)
+
+        ctx.route('https://api.github.com/**', handover)
         page = ctx.new_page(); errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(base + 'site/index.html#join=' + key)
@@ -371,7 +386,8 @@ def main():
         # 6. Josh taps on the page; the glasses see it.
         page.click('button[data-act="tick"][data-id="t5"]')
         page.click('button[data-act="remtick"][data-id="R2"]')
-        page.wait_for_function('() => window.LandingApp.status().waiting === 0', timeout=20000)
+        page.wait_for_function('() => window.LandingApp.status().waiting === 0', timeout=60000)      # it gathers taps for 15 s
+        check(len(world.copy) > 0, "the page's taps go out through GitHub")
         t = desk('sync')['today']
         check(next(i for i in t['items'] if i['key'] == 'i/t5')['done'], 'a tap on the page reaches the glasses (Keyboard practice)')
         check(next(r for r in t['reminders'] if r['title'] == 'Take out the recycling')['done'], 'a reminder done on the page is done on the glasses')
