@@ -32,6 +32,9 @@ jobs:
           path: the-landing
           persist-credentials: false
 
+      - name: Trap Stack's rules, played at a desk
+        run: node --test testphone/traps_game.test.mjs
+
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
