@@ -220,6 +220,18 @@ def main():
     check(first(calls, "boat_close") is not None, "\"take the boat off\" closes it", str(calls))
     check(not (ddir / "boat.txt").exists(), "and the window is gone")
 
+    words = ddir / "text.txt"
+    said, calls = ask("Spell out To: My Love in Spanish on my screen.")
+    check(first(calls, "text_show") is not None, "\"spell out ... on my screen\" puts the words on the Display", str(calls))
+    check(words.exists() and re.search(r"mi amor", words.read_text(), re.I), "and the Display has them in Spanish", words.read_text() if words.exists() else "")
+    check(speakable(said) and not re.search(r"can't|cannot|unable", said, re.I), "and Claude doesn't say it can't", said)
+
+    said, calls = ask("How do you spell necessary?")
+    check(first(calls, "text_show") is not None, "\"how do you spell\" shows the word", str(calls))
+
+    said, calls = ask("Clear those words off my display.")
+    check(first(calls, "text_close") is not None and not words.exists(), "\"clear those words\" takes them off", str(calls))
+
     said, calls = ask("What's the capital of Maine?")
     check(not any(n in app_tools for n, _ in calls) and re.search(r"augusta", said, re.I), "an ordinary question leaves The Landing alone", str(calls))
 

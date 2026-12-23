@@ -473,8 +473,8 @@ def main():
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
     # Thirteen inside the glasses app: the Claude app on the phone, and the phone's own screen on the Display.
-    check("Claude has the thirteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
-                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close",
+    check("Claude has the fifteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close", "text_show", "text_close",
                                                             "phone_claude", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
@@ -695,6 +695,21 @@ def main():
     check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
     a = call("boat_close")
     check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    # Claude's own words: a few large, more of them in pages he swipes through; another window makes way for them.
+    a = call("boat_show")
+    window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
+    a = call("text_show", text="Para: Mi Amor", title="To: My Love, in Spanish")
+    lines = window(lambda w: "Para: Mi Amor" in boat_lines(w), 10)
+    check("Claude puts words on the Display, in place of the boat", a.get("answered") and not a.get("error") and
+          boat_lines(lines) == ["To: My Love, in Spanish", "Para: Mi Amor"], f"{a.get('text')} {lines}")
+    a = call("text_show", text="\n".join(f"Step {i}: stir the pot" for i in range(1, 21)))
+    lines = window(lambda w: "1 of 3 · swipe for more" in boat_lines(w), 10)
+    check("more of them come in pages", "3 pages" in (a.get("text") or "") and "Step 1: stir the pot" in boat_lines(lines), f"{a.get('text')} {lines}")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: "2 of 3 · swipe for more" in boat_lines(w), 10)
+    check("a swipe on the band turns the page", "Step 10: stir the pot" in boat_lines(lines), str(lines))
+    a = call("text_close")
+    check("Claude takes them off", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
     # The phone screen switch is off on the test phone: Claude says how to turn it on, and nothing goes on the Display.
     a = call("phone_screen_show")
     check("with the phone screen switch off, Claude says how to turn it on", a.get("answered") and a.get("error") and

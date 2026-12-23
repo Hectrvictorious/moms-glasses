@@ -14,6 +14,8 @@ import com.hectrvictorious.rehearse.glasses.ListWindow
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
+import com.hectrvictorious.rehearse.glasses.TextScreen
+import com.hectrvictorious.rehearse.glasses.TextWindow
 import com.hectrvictorious.rehearse.glasses.TodayCard
 import com.hectrvictorious.rehearse.landing.Ends
 import com.hectrvictorious.rehearse.landing.HttpNet
@@ -91,6 +93,7 @@ fun main(args: Array<String>) = runBlocking {
     val boat = BoatBook(FileShelf(File(dir, "boat")), HttpNet("desk"), { boatEnds }, now)
     opts["boat-key-file"]?.let { boat.use(FamilyKey.from(File(it).readText()) ?: fail("no family link in the boat key file")) }
     val boated = File(dir, "boat.txt")
+    val written = File(dir, "text.txt")
     val tools = GlassesTools(
         book = { book },
         shelf = DirShelf(opts["sermons"]?.let(::File)),
@@ -100,6 +103,7 @@ fun main(args: Array<String>) = runBlocking {
         window = { FileList(listed, book) },
         boat = { boat },
         boatWindow = { FileBoat(boated, boat, now) },
+        words = { FileText(written) },
     )
     val out: JsonElement = when (rest.firstOrNull()) {
         "sync" -> { book.sync(); obj("status" to status(book), "today" to today(book.today())) }
@@ -225,6 +229,19 @@ private class FileBoat(private val file: File, private val boat: BoatBook, priva
         val at = java.time.Instant.ofEpochMilli(now()).atZone(BoatNow.ET)
         fun texts(n: LayoutNode): List<String> = (if (n.type == LayoutType.TEXT) listOfNotNull(n.text) else emptyList()) + n.children.flatMap(::texts)
         file.writeText(texts(BoatWindow.layout(at, boat.day.value, 0).root).joinToString("\n"))
+    }
+
+    override suspend fun close() {
+        file.delete()
+    }
+}
+
+/** Claude's words as a file: what the Display shows, page after page, or nothing once closed. */
+private class FileText(private val file: File) : TextScreen {
+    override suspend fun show(title: String, text: String): Int {
+        val pages = TextWindow.pages(title, text)
+        file.writeText((listOf(title) + pages.flatMap { it.lines }).joinToString("\n"))
+        return pages.size
     }
 
     override suspend fun close() {

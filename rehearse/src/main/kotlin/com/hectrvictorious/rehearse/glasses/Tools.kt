@@ -28,7 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 
 // What Claude can do for Josh through his glasses, offered to Visor's assistant as tools: read The Landing's list for
 // today, check a line off (or put it back), send it something new, open the list in its own window on the Display,
-// put a sermon on the Display's teleprompter, and tell of the Swan's Island boat or show it on the Display.
+// put a sermon on the Display's teleprompter, put words of its own there for him to read, and tell of the Swan's Island boat or show it on the Display.
 // Visor waits 15 seconds for an answer, so the network gets a few seconds and the rest waits for the next sync.
 
 /** A manuscript on Rehearse's shelf. */
@@ -88,6 +88,8 @@ class GlassesTools(
     private val phoneWindow: () -> PhoneScreenWindow? = { null },
     /** Whether this app can show the phone's screen at all (offered only then). */
     private val phoneOffered: () -> Boolean = { false },
+    /** Words of Claude's own on the Display; null when the glasses have no display or the app may not use it. */
+    private val words: () -> TextScreen? = { null },
 ) {
     /** The tools offered now: the phone's Claude and the phone's screen only inside the glasses app. */
     val specs: List<ToolSpec>
@@ -175,6 +177,22 @@ class GlassesTools(
             name = BOAT_CLOSE
             description = "Closes the boat's window on the Display."
         },
+        ToolSpec {
+            name = TEXT_SHOW
+            description = "Puts words you write on the screen in Josh's glasses, for him to read: you can show him text, not " +
+                "only speak. Use it whenever he asks to see, show, write, spell out or put something on the screen, the " +
+                "display or his glasses, and when he asks how a word or phrase is spelled or written, in any language. " +
+                "It stays until he closes it. Then say a few words aloud; don't read it all out or spell it letter by letter."
+            schema = schema(
+                "text" to prop("string", "Exactly what he should read, plain text with its accents, no markdown. A new line for each line or step."),
+                "title" to prop("string", "A few words shown small above it, such as To: My Love, in Spanish. Leave out when it needs none."),
+                required = listOf("text"),
+            )
+        },
+        ToolSpec {
+            name = TEXT_CLOSE
+            description = "Takes the words you put on Josh's Display with $TEXT_SHOW off it."
+        },
     )
 
     suspend fun answer(tool: String, arguments: JsonElement): ToolReply {
@@ -191,6 +209,8 @@ class GlassesTools(
                 BOAT_TIMES -> boatTimes(args.text("day"))
                 BOAT_SHOW -> boatShow()
                 BOAT_CLOSE -> boatWindow()?.let { it.close(); ToolReply("The boat is off the Display.") } ?: NO_DISPLAY
+                TEXT_SHOW -> textShow(args.text("title"), args.text("text"))
+                TEXT_CLOSE -> words()?.let { it.close(); ToolReply("The words are off the Display.") } ?: NO_DISPLAY
                 PHONE_SCREEN_SHOW -> phoneWindow()?.let {
                     it.show()
                     ToolReply("His phone's screen is on the Display. He swipes on the band to move the box, pinches to tap; back on the glasses closes it.")
@@ -322,6 +342,17 @@ class GlassesTools(
         return ToolReply("The boat is on the Display now: the next boat each way. He swipes on the band for later boats; back on the glasses closes it.")
     }
 
+    private suspend fun textShow(title: String, text: String): ToolReply {
+        if (text.isBlank()) return ToolReply("Give the words to show.", error = true)
+        if (text.length > TextWindow.MOST) return ToolReply("That's too long for the Display: at most ${TextWindow.MOST} characters.", error = true)
+        val screen = words() ?: return NO_DISPLAY
+        val pages = screen.show(title, text)
+        return ToolReply(
+            "The words are on the Display now" + (if (pages > 1) ", $pages pages; he swipes on the band to turn them" else "") +
+                ". Back on the glasses closes it.",
+        )
+    }
+
     /** A sync first when the phone's copy is more than a couple of minutes old, given a few seconds. */
     private suspend fun fresh(book: LandingBook) {
         if (clock() - book.status.value.lastOk < FRESH_MS) return
@@ -373,6 +404,8 @@ class GlassesTools(
         const val BOAT_TIMES = "boat_times"
         const val BOAT_SHOW = "boat_show"
         const val BOAT_CLOSE = "boat_close"
+        const val TEXT_SHOW = "text_show"
+        const val TEXT_CLOSE = "text_close"
         const val PHONE_SCREEN_SHOW = "phone_screen_show"
         const val PHONE_SCREEN_CLOSE = "phone_screen_close"
 
