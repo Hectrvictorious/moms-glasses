@@ -28,7 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 
 // What Claude can do for Josh through his glasses, offered to Visor's assistant as tools: read The Landing's list for
 // today, check a line off (or put it back), send it something new, open the list in its own window on the Display,
-// put a sermon on the Display's teleprompter, put words of its own there for him to read, and tell of the Swan's Island boat or show it on the Display.
+// put a sermon on the Display's teleprompter, put words of its own or pictures from the web there, and tell of the Swan's Island boat or show it on the Display.
 // Visor waits 15 seconds for an answer, so the network gets a few seconds and the rest waits for the next sync.
 
 /** A manuscript on Rehearse's shelf. */
@@ -88,8 +88,10 @@ class GlassesTools(
     private val phoneWindow: () -> PhoneScreenWindow? = { null },
     /** Whether this app can show the phone's screen at all (offered only then). */
     private val phoneOffered: () -> Boolean = { false },
-    /** Words of Claude's own on the Display; null when the glasses have no display or the app may not use it. */
-    private val words: () -> TextScreen? = { null },
+    /** Claude's own words and pictures on the Display; null when the glasses have no display or the app may not use it. */
+    private val screen: () -> ClaudeScreen? = { null },
+    /** Finds pictures on the web. */
+    private val pictures: Pictures? = null,
 ) {
     /** The tools offered now: the phone's Claude and the phone's screen only inside the glasses app. */
     val specs: List<ToolSpec>
@@ -190,8 +192,21 @@ class GlassesTools(
             )
         },
         ToolSpec {
-            name = TEXT_CLOSE
-            description = "Takes the words you put on Josh's Display with $TEXT_SHOW off it."
+            name = PICTURE_SHOW
+            description = "Finds pictures on the internet and shows them on the screen in Josh's glasses, a swipe from one to the " +
+                "next: you can show him pictures. Use it whenever he asks to see something or what it looks like, or for a " +
+                "picture, photo or image of it. Give search words; for news, a product, a recipe or anything a web search " +
+                "found, also give that page's address and its own picture comes first. The answer says what each picture " +
+                "is: if none is what he asked for, say so or try other words."
+            schema = schema(
+                "search" to prop("string", "What the picture is of, in a few plain words, such as Atlantic puffin or Bass Harbor Head Light."),
+                "page" to prop("string", "The https address of a web page about it, or of a picture, exactly as a web search gave it. Leave out without one."),
+                required = listOf("search"),
+            )
+        },
+        ToolSpec {
+            name = SCREEN_CLEAR
+            description = "Takes the words or pictures you put on Josh's Display with $TEXT_SHOW or $PICTURE_SHOW off it."
         },
     )
 
@@ -210,7 +225,8 @@ class GlassesTools(
                 BOAT_SHOW -> boatShow()
                 BOAT_CLOSE -> boatWindow()?.let { it.close(); ToolReply("The boat is off the Display.") } ?: NO_DISPLAY
                 TEXT_SHOW -> textShow(args.text("title"), args.text("text"))
-                TEXT_CLOSE -> words()?.let { it.close(); ToolReply("The words are off the Display.") } ?: NO_DISPLAY
+                PICTURE_SHOW -> pictureShow(args.text("search"), args.text("page"))
+                SCREEN_CLEAR -> screen()?.let { it.close(); ToolReply("The Display is clear.") } ?: NO_DISPLAY
                 PHONE_SCREEN_SHOW -> phoneWindow()?.let {
                     it.show()
                     ToolReply("His phone's screen is on the Display. He swipes on the band to move the box, pinches to tap; back on the glasses closes it.")
@@ -345,11 +361,25 @@ class GlassesTools(
     private suspend fun textShow(title: String, text: String): ToolReply {
         if (text.isBlank()) return ToolReply("Give the words to show.", error = true)
         if (text.length > TextWindow.MOST) return ToolReply("That's too long for the Display: at most ${TextWindow.MOST} characters.", error = true)
-        val screen = words() ?: return NO_DISPLAY
-        val pages = screen.show(title, text)
+        val screen = screen() ?: return NO_DISPLAY
+        val pages = screen.words(title, text)
         return ToolReply(
             "The words are on the Display now" + (if (pages > 1) ", $pages pages; he swipes on the band to turn them" else "") +
                 ". Back on the glasses closes it.",
+        )
+    }
+
+    private suspend fun pictureShow(search: String, page: String): ToolReply {
+        if (search.isBlank() && page.isBlank()) return ToolReply("Say what the picture is of.", error = true)
+        val screen = screen() ?: return NO_DISPLAY
+        val found = pictures?.find(search, page).orEmpty()
+        if (found.isEmpty()) return ToolReply("No pictures came back for \"$search\". Try other words, or the phone may have no connection.", error = true)
+        val shown = screen.pictures(found)
+        fun named(p: Picture) = "\"${p.title.ifBlank { "untitled" }.take(120)}\" from ${p.source}"
+        return ToolReply(
+            "On the Display now: ${named(shown[0])}." +
+                (if (shown.size > 1) " A swipe on the band brings the next: " + shown.drop(1).joinToString("; ", postfix = ".", transform = ::named) else "") +
+                " Back on the glasses closes it.",
         )
     }
 
@@ -405,7 +435,8 @@ class GlassesTools(
         const val BOAT_SHOW = "boat_show"
         const val BOAT_CLOSE = "boat_close"
         const val TEXT_SHOW = "text_show"
-        const val TEXT_CLOSE = "text_close"
+        const val PICTURE_SHOW = "picture_show"
+        const val SCREEN_CLEAR = "screen_clear"
         const val PHONE_SCREEN_SHOW = "phone_screen_show"
         const val PHONE_SCREEN_CLOSE = "phone_screen_close"
 

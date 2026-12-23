@@ -7,15 +7,19 @@ import com.hectrvictorious.rehearse.boat.BoatBook
 import com.hectrvictorious.rehearse.boat.BoatEnds
 import com.hectrvictorious.rehearse.boat.FamilyKey
 import com.hectrvictorious.rehearse.glasses.BoatScreen
+import com.hectrvictorious.rehearse.glasses.ClaudeScreen
 import com.hectrvictorious.rehearse.glasses.GlassesTools
 import com.hectrvictorious.rehearse.glasses.LandingScreen
 import com.hectrvictorious.rehearse.glasses.ListDay
 import com.hectrvictorious.rehearse.glasses.PhoneScreen
 import com.hectrvictorious.rehearse.glasses.PhoneScreenWindow
+import com.hectrvictorious.rehearse.glasses.Picture
+import com.hectrvictorious.rehearse.glasses.PictureEnds
+import com.hectrvictorious.rehearse.glasses.Pictures
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
-import com.hectrvictorious.rehearse.glasses.TextScreen
+import com.hectrvictorious.rehearse.glasses.WebPictures
 import com.hectrvictorious.rehearse.landing.Ends
 import com.hectrvictorious.rehearse.landing.FileShelf
 import com.hectrvictorious.rehearse.landing.HttpNet
@@ -44,6 +48,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -170,17 +175,34 @@ class Glasses(context: Context) {
     /** Whether the phone's screen is on the Display now, as far as the phone knows. */
     val phoneShowing: StateFlow<Boolean> get() = phoneWindow.showing
 
-    // Words Claude writes for him, in their own window on the Display.
-    private val textWindow = TextOnDisplay({ visor }, scope, ::say)
+    // Pictures from the web for Claude to show; the test phone's pretend sites are on the computer beside it.
+    private val pictures = Pictures(WebPictures { at -> testPictures() != null || WebPictures.onTheInternet(at) }, scope) {
+        testPictures()?.let { PictureEnds(it + "wikipedia.json", it + "commons.json", it + "openverse.json") } ?: PictureEnds.LIVE
+    }
 
-    // One window of ours on the Display at a time: the sermon, the list, the boat, the phone and Claude's words each make
+    private fun testPictures(): String? = if (debuggable) prefs.getString("test.pictures", null) else null
+
+    /** Debug builds only: where pictures are looked for on the test phone. */
+    fun testPictures(site: String) {
+        if (debuggable) prefs.edit().putString("test.pictures", site).apply()
+    }
+
+    // Words Claude writes for him and pictures it finds, in their own window on the Display.
+    private val claudeWindow = ClaudeOnDisplay(
+        { visor },
+        { picture -> withContext(Dispatchers.Default) { pictures.bytes(picture)?.let(PictureFit::uri) } },
+        scope,
+        ::say,
+    )
+
+    // One window of ours on the Display at a time: the sermon, the list, the boat, the phone and what Claude shows each make
     // way for the others.
     private val sermonScreen = object : Teleprompter {
         override suspend fun show(title: String, text: String) {
             landingWindow.close()
             boatWindow.close()
             phoneWindow.close()
-            textWindow.close()
+            claudeWindow.close()
             teleprompter.show(title, text)
         }
 
@@ -191,7 +213,7 @@ class Glasses(context: Context) {
             teleprompter.leave()
             boatWindow.close()
             phoneWindow.close()
-            textWindow.close()
+            claudeWindow.close()
             landingWindow.show()
         }
 
@@ -204,7 +226,7 @@ class Glasses(context: Context) {
             teleprompter.leave()
             landingWindow.close()
             phoneWindow.close()
-            textWindow.close()
+            claudeWindow.close()
             boatWindow.show()
         }
 
@@ -215,23 +237,32 @@ class Glasses(context: Context) {
             teleprompter.leave()
             landingWindow.close()
             boatWindow.close()
-            textWindow.close()
+            claudeWindow.close()
             phoneWindow.show()
         }
 
         override suspend fun close() = phoneWindow.close()
     }
 
-    private val textScreen = object : TextScreen {
-        override suspend fun show(title: String, text: String): Int {
+    private val claudeScreen = object : ClaudeScreen {
+        override suspend fun words(title: String, text: String): Int {
+            makeWay()
+            return claudeWindow.words(title, text)
+        }
+
+        override suspend fun pictures(found: List<Picture>): List<Picture> {
+            makeWay()
+            return claudeWindow.pictures(found)
+        }
+
+        override suspend fun close() = claudeWindow.close()
+
+        private suspend fun makeWay() {
             teleprompter.leave()
             landingWindow.close()
             boatWindow.close()
             phoneWindow.close()
-            return textWindow.show(title, text)
         }
-
-        override suspend fun close() = textWindow.close()
     }
 
     private val display: Boolean get() = (_link.value as? Link.Open)?.display == true
@@ -256,7 +287,8 @@ class Glasses(context: Context) {
         boatWindow = { if (display) boatScreen else null },
         phoneWindow = { if (display && phoneScreen != null) phoneScreenWindow else null },
         phoneOffered = { phoneScreen != null },
-        words = { if (display) textScreen else null },
+        screen = { if (display) claudeScreen else null },
+        pictures = pictures,
     )
 
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */

@@ -20,6 +20,10 @@ import android.util.Log
  *
  *     ... -a test.BOAT_ENDS --es site http://10.0.2.2:8000/boat/ --es relay http://10.0.2.2:8000/boat-relay
  *     ... -a test.BOAT_LINK --es b64 <the boat app's family link>
+ *
+ * And the pretend sites pictures are looked for on.
+ *
+ *     ... -a test.PICTURES --es site http://10.0.2.2:8000/sim/pictures/
  */
 class TestGlassesReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -39,6 +43,7 @@ class TestGlassesReceiver : BroadcastReceiver() {
                 val text = intent.getStringExtra("b64")?.let { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }.orEmpty()
                 Log.i("Glasses", if (glasses.linkBoat(text)) "test: boat linked" else "test: no boat key in that")
             }
+            "PICTURES" -> glasses.testPictures(intent.getStringExtra("site").orEmpty())
             "CONNECT" -> glasses.connect(intent.getBooleanExtra("on", true))
             "SYNC" -> glasses.syncNow()
         }

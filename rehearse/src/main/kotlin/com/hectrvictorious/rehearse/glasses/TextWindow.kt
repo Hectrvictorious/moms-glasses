@@ -6,10 +6,13 @@ import com.macedonga.visor.kit.protocol.LayoutStyle
 // Words Claude puts on the Display for Josh to read: a spelling, a translation, an address, a recipe. A few words are
 // large; more are smaller, a page at a time, the next page a swipe away.
 
-/** Words on the Display, in a window of their own. */
-interface TextScreen {
+/** What Claude puts on the Display, words or pictures, in a window of its own. */
+interface ClaudeScreen {
     /** Puts [text] on the Display, [title] small above it; how many pages it took. Throws with the reason when it can't. */
-    suspend fun show(title: String, text: String): Int
+    suspend fun words(title: String, text: String): Int
+
+    /** Puts the first of [found] that loads on the Display, the rest a swipe away; gives those it shows. Throws when none loads. */
+    suspend fun pictures(found: List<Picture>): List<Picture>
 
     suspend fun close()
 }

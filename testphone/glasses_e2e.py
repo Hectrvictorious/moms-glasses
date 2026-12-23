@@ -14,8 +14,8 @@ itself: once from the notice's Install, and once while the glasses are away.
 
 Real glasses are still the test of what the Display itself draws and of Visor's own handling.
 """
-import base64, datetime, functools, hashlib, html, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile
-import threading, time
+import base64, datetime, functools, hashlib, html, http.server, json, os, re, shutil, socketserver, struct, subprocess, sys, tempfile
+import threading, time, zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -473,8 +473,8 @@ def main():
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
     # Thirteen inside the glasses app: the Claude app on the phone, and the phone's own screen on the Display.
-    check("Claude has the fifteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
-                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close", "text_show", "text_close",
+    check("Claude has the sixteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close", "text_show", "picture_show", "screen_clear",
                                                             "phone_claude", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
@@ -708,7 +708,29 @@ def main():
     broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
     lines = window(lambda w: "2 of 3 · swipe for more" in boat_lines(w), 10)
     check("a swipe on the band turns the page", "Step 10: stir the pot" in boat_lines(lines), str(lines))
-    a = call("text_close")
+    # Pictures, from pretend sites beside the phone: Wikipedia's first, one that isn't a picture skipped, a swipe to the next.
+    shots = sim / "pictures"
+    shots.mkdir()
+    row = b"\0" + b"\x20\x60\xa0" * 900
+    png = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    (shots / "puffin.png").write_bytes(b"\x89PNG\r\n\x1a\n" + png(b"IHDR", struct.pack(">IIBBBBB", 900, 700, 8, 2, 0, 0, 0)) +
+                                       png(b"IDAT", zlib.compress(row * 700)) + png(b"IEND", b""))
+    (shots / "broken.png").write_text("not a picture")
+    at_ = phone + "sim/pictures/"
+    (shots / "wikipedia.json").write_text(json.dumps({"query": {"pages": [
+        {"index": 2, "title": "Atlantic puffin", "thumbnail": {"source": at_ + "puffin.png?1"}},
+        {"index": 1, "title": "Broken", "thumbnail": {"source": at_ + "broken.png"}}]}}))
+    (shots / "commons.json").write_text(json.dumps({"query": {"pages": [
+        {"index": 1, "title": "File:Puffins at Seal Island.jpg", "imageinfo": [{"thumburl": at_ + "puffin.png?2"}]}]}}))
+    broadcast(SETUP, "test.PICTURES", "--es", "site", at_)
+    a = call("picture_show", search="Atlantic puffin")
+    lines = window(lambda w: "Atlantic puffin" in boat_lines(w), 10)
+    check("Claude shows a picture from the web, passing over one that won't load", a.get("answered") and not a.get("error") and
+          boat_lines(lines) == ["Atlantic puffin", "Wikipedia · 1 of 2 · swipe for more"], f"{a.get('text')} {lines}")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_right")
+    lines = window(lambda w: "Puffins at Seal Island" in boat_lines(w), 10)
+    check("a swipe on the band brings the next picture", boat_lines(lines) == ["Puffins at Seal Island", "Wikimedia Commons · 2 of 2 · swipe for more"], str(lines))
+    a = call("screen_clear")
     check("Claude takes them off", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
     # The phone screen switch is off on the test phone: Claude says how to turn it on, and nothing goes on the Display.
     a = call("phone_screen_show")
