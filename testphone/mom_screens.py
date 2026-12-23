@@ -49,6 +49,13 @@ def shows(*words, seconds=20):
     end = time.time() + seconds
     while True:
         xml = screen()
+        # A slow emulator can stall Android's own home screen, whose notice then covers everything. Only that one is put away.
+        wait = "Pixel Launcher isn't responding" in xml and re.search(r' text="Wait" resource-id.*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+        if wait and time.time() < end:
+            x1, y1, x2, y2 = map(int, wait.groups())
+            adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+            time.sleep(2)
+            continue
         if all(w in xml for w in words):
             return True
         if time.time() > end:
