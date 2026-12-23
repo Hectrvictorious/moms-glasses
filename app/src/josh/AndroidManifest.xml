@@ -3,6 +3,8 @@
     <!-- Josh's Glasses: Talk to Claude opens the Claude app, listening when it is the phone's assistant. -->
     <queries>
         <package android:name="com.anthropic.claude" />
+        <!-- Claude Duet, an app of its own. -->
+        <package android:name="com.anthropic.aibo" />
         <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
         </intent>

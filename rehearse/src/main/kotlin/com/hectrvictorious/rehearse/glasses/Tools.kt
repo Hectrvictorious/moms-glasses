@@ -78,6 +78,8 @@ class GlassesTools(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Opens the Claude app on Josh's phone and says how it went; null where this app can't (offered only then). */
     private val phone: () -> (() -> String)? = { null },
+    /** The same for the Claude Duet app, which is an app of its own. */
+    private val duet: () -> (() -> String)? = { null },
     /** The list's own window on the Display; null when the glasses have no display or the app may not use it. */
     private val window: () -> LandingScreen? = { null },
     /** The boat app as this phone holds it: the timetable needs nothing more, the weather and the cars need it. */
@@ -91,7 +93,7 @@ class GlassesTools(
 ) {
     /** The tools offered now: the phone's Claude and the phone's screen only inside the glasses app. */
     val specs: List<ToolSpec>
-        get() = base + listOfNotNull(phoneSpec.takeIf { phone() != null }) + if (phoneOffered()) screenSpecs else emptyList()
+        get() = base + listOfNotNull(phoneSpec.takeIf { phone() != null }, duetSpec.takeIf { duet() != null }) + if (phoneOffered()) screenSpecs else emptyList()
 
     private val screenSpecs = listOf(
         ToolSpec {
@@ -110,7 +112,14 @@ class GlassesTools(
     private val phoneSpec = ToolSpec {
         name = PHONE_CLAUDE
         description = "Opens the Claude app on Josh's phone, listening where it can, so he can talk to Claude there on " +
-            "his own Claude plan. Use it when he asks to talk to Claude on his phone, open Claude, or continue there."
+            "his own Claude plan. Use it when he asks to talk to Claude on his phone, open Claude, or continue there. For Duet, use phone_duet."
+    }
+
+    private val duetSpec = ToolSpec {
+        name = PHONE_DUET
+        description = "Opens the Claude Duet app on Josh's phone, so he can talk to Duet there through his glasses, on his " +
+            "own Claude plan. Use it when he asks to talk to Duet, open Duet, or ask Duet something. You can't pass a " +
+            "message to Duet or read its answers: tell him what this tool says to do next."
     }
 
     private val base: List<ToolSpec> = listOf(
@@ -197,6 +206,7 @@ class GlassesTools(
                 } ?: NO_DISPLAY
                 PHONE_SCREEN_CLOSE -> phoneWindow()?.let { it.close(); ToolReply("The phone's screen is off the Display.") } ?: NO_DISPLAY
                 PHONE_CLAUDE -> phone()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Claude on the phone.", error = true)
+                PHONE_DUET -> duet()?.let { ToolReply(it()) } ?: ToolReply("This app can't open Duet on the phone.", error = true)
                 else -> ToolReply("No tool called $tool here.", error = true)
             }
         } catch (x: kotlinx.coroutines.CancellationException) {
@@ -370,6 +380,7 @@ class GlassesTools(
         const val SERMON_SHOW = "sermon_show"
         const val SERMON_CLOSE = "sermon_close"
         const val PHONE_CLAUDE = "phone_claude"
+        const val PHONE_DUET = "phone_duet"
         const val BOAT_TIMES = "boat_times"
         const val BOAT_SHOW = "boat_show"
         const val BOAT_CLOSE = "boat_close"
