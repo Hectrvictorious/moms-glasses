@@ -194,33 +194,7 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         else -> null
     }
 
-    private suspend fun messages(from: String): ToolResult {
-        val phone = messaging()
-        val chats = phone?.chats().orEmpty().filter { from.isEmpty() || matches(it, from) }
-        val new = chats.joinToString("\n") { chat ->
-            val c = chat.conversation
-            "[${c.app}] ${c.sender}${if (chat.group) " (group)" else ""}${if (chat.canReply) "" else " (no reply from here)"}: " +
-                chat.lines.joinToString(" / ") { "${clock(it.time)} ${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
-        }
-        // A text she has opened or swept away has no notification left, but she may still ask what it said.
-        val shown = chats.flatMap { c -> c.lines.map { it.text.trim() } }.toSet()
-        val stored = handset.texts(from)
-        val older = stored.orEmpty().filter { it.text.trim() !in shown }
-            .joinToString("\n") { "${clock(it.time)}, ${if (it.mine) "the wearer to ${it.who}" else it.who}: ${it.text}" }
-        val whose = if (from.isEmpty()) "" else " from $from"
-        val parts = listOfNotNull(
-            new.takeIf { it.isNotEmpty() }?.let { "New, in the phone's notifications:\n$it" },
-            older.takeIf { it.isNotEmpty() }?.let { "Texts without a notification, likely seen already (answer these with send_text):\n$it" },
-            NO_LISTENER.takeIf { phone == null },
-            NO_TEXTS.takeIf { stored == null },
-        )
-        if (new.isEmpty() && older.isEmpty()) {
-            // With neither to read, it failed; with one, there is none.
-            val none = "No messages$whose found."
-            return ToolResult((listOf(none) + parts).joinToString(" "), phone == null && stored == null)
-        }
-        return ToolResult(parts.joinToString("\n"), false)
-    }
+    private suspend fun messages(from: String): ToolResult = messagesRead(messaging()?.chats(), handset.texts(from), from)
 
     private fun reply(to: String, app: String, message: String): Pair<ToolResult, ToolAction?> {
         val phone = messaging() ?: return ToolResult(NO_LISTENER, true) to null
@@ -239,13 +213,6 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
             ToolAction("", "Reply · ${c.sender}", ok, kind = "reply_message", subject = c.sender)
     }
 
-    /** A conversation named [what]: by its name, a sender in it, or its app. */
-    private fun matches(chat: PhoneChat, what: String): Boolean {
-        val w = plain(what)
-        return plain(chat.conversation.sender).contains(w) || plain(chat.conversation.app).contains(w) ||
-            chat.lines.any { plain(it.sender).contains(w) }
-    }
-
     /** The result, and the diary's line "[what] · whom" for an action that went or failed; none when the wearer has to choose. */
     private fun acted(done: HandsetDone, what: String, kind: String, asked: String): Pair<ToolResult, ToolAction?> {
         if (done.asked) return ToolResult(done.text, false) to null
@@ -254,20 +221,6 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
     }
 
     private companion object {
-        const val NO_LISTENER = "Super Twila can't see new messages in the phone's notifications yet; $HELPER can turn on " +
-            "Notification access in Super Twila's Settings > Phone access."
-        const val NO_TEXTS = "Super Twila may not read the phone's texts yet; $HELPER can turn on Text messages in Super " +
-            "Twila's Settings > Phone access."
-
-        fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
-
-        /** "2:02 PM" today, else "Mon 9 Nov 2:02 PM". */
-        fun clock(time: Long): String {
-            val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
-            val pattern = if (at.toLocalDate() == LocalDate.now()) "h:mm a" else "EEE d MMM h:mm a"
-            return at.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
-        }
-
         fun prop(type: String, help: String): JSONObject = JSONObject().put("type", type).put("description", help)
 
         fun text(help: String, vararg options: String): JSONObject = JSONObject().put("type", "string").put("description", help)
@@ -277,4 +230,54 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
             .put("properties", JSONObject().apply { fields.forEach { (k, v) -> put(k, v) } })
             .put("required", JSONArray(required))
     }
+}
+
+/**
+ * What the model reads for "read my messages": the [chats] in the phone's notifications (null when they can't be seen)
+ * and the [stored] texts (null when they may not be read), those of [from] only when given.
+ */
+fun messagesRead(chats: List<PhoneChat>?, stored: List<StoredText>?, from: String): ToolResult {
+    val theirs = chats.orEmpty().filter { from.isEmpty() || matches(it, from) }
+    val new = theirs.joinToString("\n") { chat ->
+        val c = chat.conversation
+        "[${c.app}] ${c.sender}${if (chat.group) " (group)" else ""}${if (chat.canReply) "" else " (no reply from here)"}: " +
+            chat.lines.joinToString(" / ") { "${clock(it.time)} ${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
+    }
+    // A text she has opened or swept away has no notification left, but she may still ask what it said.
+    val shown = theirs.flatMap { c -> c.lines.map { it.text.trim() } }.toSet()
+    val older = stored.orEmpty().filter { it.text.trim() !in shown }
+        .joinToString("\n") { "${clock(it.time)}, ${if (it.mine) "the wearer to ${it.who}" else it.who}: ${it.text}" }
+    val parts = listOfNotNull(
+        new.takeIf { it.isNotEmpty() }?.let { "New, in the phone's notifications:\n$it" },
+        older.takeIf { it.isNotEmpty() }?.let { "Texts without a notification, likely seen already (answer these with send_text):\n$it" },
+        NO_LISTENER.takeIf { chats == null },
+        NO_TEXTS.takeIf { stored == null },
+    )
+    if (new.isEmpty() && older.isEmpty()) {
+        // With neither to read, it failed; with one, there is none.
+        val none = "No messages${if (from.isEmpty()) "" else " from $from"} found."
+        return ToolResult((listOf(none) + parts).joinToString(" "), chats == null && stored == null)
+    }
+    return ToolResult(parts.joinToString("\n"), false)
+}
+
+/** A conversation named [what]: by its name, a sender in it, or its app. */
+private fun matches(chat: PhoneChat, what: String): Boolean {
+    val w = plain(what)
+    return plain(chat.conversation.sender).contains(w) || plain(chat.conversation.app).contains(w) ||
+        chat.lines.any { plain(it.sender).contains(w) }
+}
+
+private const val NO_LISTENER = "Super Twila can't see new messages in the phone's notifications yet; $HELPER can turn on " +
+    "Notification access in Super Twila's Settings > Phone access."
+private const val NO_TEXTS = "Super Twila may not read the phone's texts yet; $HELPER can turn on Text messages in Super " +
+    "Twila's Settings > Phone access."
+
+private fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+
+/** "2:02 PM" today, else "Mon 9 Nov 2:02 PM". */
+private fun clock(time: Long): String {
+    val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    val pattern = if (at.toLocalDate() == LocalDate.now()) "h:mm a" else "EEE d MMM h:mm a"
+    return at.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
 }
