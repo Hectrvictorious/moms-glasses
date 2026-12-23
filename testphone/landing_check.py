@@ -456,7 +456,7 @@ def main():
         specs = desk('specs')
         names = [s['name'] for s in specs]
         check(names == ['landing_today', 'landing_check_off', 'landing_add', 'landing_show', 'landing_close', 'sermon_show', 'sermon_close',
-                        'boat_times', 'boat_show', 'boat_close'] and
+                        'boat_times', 'boat_show', 'boat_close', 'text_show', 'picture_show', 'screen_clear'] and
               all(re.match(r'^[A-Za-z][A-Za-z0-9_-]{0,39}$', n) for n in names), 'the tools have names Visor takes: %s' % names)
         check(not errors, 'the page ran with no errors%s' % (': ' + '; '.join(errors[:3]) if errors else ''))
         browser.close()
