@@ -24,6 +24,7 @@ import com.macedonga.visor.core.assistant.ChatLine
 import com.macedonga.visor.core.assistant.Conversation
 import com.macedonga.visor.core.assistant.LiveAiPhase
 import com.macedonga.visor.core.assistant.Messaging
+import com.macedonga.visor.core.assistant.Notice
 import com.macedonga.visor.core.assistant.PhoneChat
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.isDisplayBuild
@@ -369,6 +370,32 @@ class MirrorListener : NotificationListenerService(), Messaging {
             .mapNotNull(::chatOf)
             .take(MAX_CHATS)
     }
+
+    override fun notices(): List<Notice> {
+        val all = active().filter { it.packageName != packageName && it.packageName !in SYSTEM }
+        val summary = { sbn: StatusBarNotification -> sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+        val grouped = all.filterNot(summary).map { it.groupKey }.toSet()
+        val ranking = runCatching { currentRanking }.getOrNull()
+        return all
+            // Nothing under way (music, a download, navigation); a summary only when its group shows nothing else.
+            .filter { it.notification.flags and Notification.FLAG_ONGOING_EVENT == 0 && !(summary(it) && it.groupKey in grouped) }
+            .sortedByDescending { it.postTime }
+            .mapNotNull { sbn ->
+                val extras = sbn.notification.extras
+                val chat = if (chat(sbn.notification)) chatOf(sbn) else null
+                val title = chat?.conversation?.sender ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val text = chat?.lines?.joinToString(" / ") { "${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
+                    ?: (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.takeIf { it.isNotBlank() }
+                    ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString(" / ").orEmpty()
+                if (title.isBlank() && text.isBlank()) return@mapNotNull null
+                val r = Ranking()
+                val silent = ranking?.getRanking(sbn.key, r) == true && r.importance < NotificationManager.IMPORTANCE_DEFAULT
+                Notice(appName(sbn), title, text, sbn.postTime, quiet = silent || sbn.packageName in apps.muted.value)
+            }
+    }
+
+    private fun appName(sbn: StatusBarNotification): String =
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault(sbn.packageName)
 
     private fun active(): List<StatusBarNotification> = runCatching { activeNotifications }.getOrNull().orEmpty().toList()
 

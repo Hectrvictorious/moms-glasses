@@ -1366,7 +1366,7 @@ class Assistant(
         val live = if (store.config.value.vision) runCatching { liveFrame() }.getOrNull()?.let { toModelJpeg(it) } else null
         if (live != null) say("Answering with the Live view's picture")
         val partner = interaction in l.partnerTurns
-        val visualQuestion = live != null || (store.config.value.vision &&
+        val visualQuestion = live != null || (store.config.value.vision && !asksNotifications(transcript) &&
             (visual.glassesCaptured || visual.glassesWantImage || (!partner && soundsVisual(transcript))))
         val image = live ?: if (visualQuestion) photo(l, interaction, visual) else null
         if (image != null) keepPhoto(turn, image)
