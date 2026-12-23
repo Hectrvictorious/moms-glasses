@@ -88,6 +88,12 @@ class ContactFinder @Inject constructor(@ApplicationContext private val context:
         return named.ifEmpty { byNickname(name).groupBy { it.contact }.values.toList() }
     }
 
+    /** Every number of the contacts starred in the phone's Contacts app. */
+    fun starred(): List<ContactNumber> {
+        if (!context.allows(Manifest.permission.READ_CONTACTS)) return emptyList()
+        return runCatching { numbers(Phone.CONTENT_URI, "${Phone.STARRED} = 1", null) }.getOrDefault(emptyList())
+    }
+
     private fun byName(who: String): List<ContactNumber> =
         numbers(Uri.withAppendedPath(Phone.CONTENT_FILTER_URI, Uri.encode(who)), null, null)
 

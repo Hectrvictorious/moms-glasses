@@ -47,6 +47,11 @@ import com.macedonga.visor.media.MirrorScreen
 import com.macedonga.visor.metaai.LiveSessionScreen
 import com.macedonga.visor.metaai.MemoriesScreen
 import com.macedonga.visor.metaai.MetaAiScreen
+import com.macedonga.visor.mom.MomAskScreen
+import com.macedonga.visor.mom.MomHelpScreen
+import com.macedonga.visor.mom.MomHomeScreen
+import com.macedonga.visor.mom.MomPeopleScreen
+import com.macedonga.visor.mom.MomTextScreen
 import com.macedonga.visor.settings.AboutScreen
 import com.macedonga.visor.settings.AccountsScreen
 import com.macedonga.visor.settings.AdvancedScreen
@@ -76,6 +81,23 @@ import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
+/** Her home screen: the root, under everything else. */
+@Serializable
+data object MomKey : NavKey
+
+@Serializable
+data object MomAskKey : NavKey
+
+@Serializable
+data object MomPeopleKey : NavKey
+
+@Serializable
+data object MomHelpKey : NavKey
+
+@Serializable
+data class MomTextKey(val name: String, val number: String, val draft: String = "") : NavKey
+
+/** Visor's own home, with everything in it: for Josh, one row down from hers. */
 @Serializable
 data object HomeKey : NavKey
 
@@ -192,7 +214,7 @@ data object AccountsKey : NavKey
 @Composable
 fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
     val context = LocalContext.current
-    val backStack = rememberNavBackStack(*remember { if (firstRun(context)) arrayOf(HomeKey, OnboardingKey(welcome = true)) else arrayOf(HomeKey) })
+    val backStack = rememberNavBackStack(*remember { if (firstRun(context)) arrayOf(MomKey, OnboardingKey(welcome = true)) else arrayOf(MomKey) })
     val stage = rememberStageHolder(markAtLaunch)
     val homeReturn = remember { HomeReturn() }
     val haptics = rememberHaptics()
@@ -238,6 +260,18 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                         .apply { targetContentZIndex = -1f }
                 },
                 entryProvider = entryProvider {
+                    entry<MomKey> {
+                        MomHomeScreen(
+                            onAsk = { backStack.add(MomAskKey) },
+                            onPeople = { backStack.add(MomPeopleKey) },
+                            onHelp = { backStack.add(MomHelpKey) },
+                            onEverything = { backStack.add(HomeKey) },
+                        )
+                    }
+                    entry<MomAskKey> { MomAskScreen(onHelp = { backStack.add(MomHelpKey) }) }
+                    entry<MomPeopleKey> { MomPeopleScreen(onText = { p -> p.text?.let { backStack.add(MomTextKey(p.name, it)) } }) }
+                    entry<MomHelpKey> { MomHelpScreen(onText = { p, words -> p.text?.let { backStack.add(MomTextKey(p.name, it, words)) } }) }
+                    entry<MomTextKey> { key -> MomTextScreen(key.name, key.number, key.draft) }
                     entry<HomeKey> {
                         HomeScreen(
                             returning = homeReturn,
@@ -275,7 +309,7 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                             onLeave = {
                                 onboarded(context)
                                 backStack.removeLastOrNull()
-                                if (backStack.isEmpty()) backStack.add(HomeKey)
+                                if (backStack.isEmpty()) backStack.add(MomKey)
                             },
                         )
                     }
@@ -363,7 +397,7 @@ private const val DONE = "done"
 
 /** Back home with nothing above it, connecting to the glasses just set up. */
 private fun finishSetUp(context: Context, backStack: NavBackStack<NavKey>, target: GlassesTarget) {
-    backStack.retainAll { it == HomeKey }
-    if (backStack.isEmpty()) backStack.add(HomeKey)
+    backStack.retainAll { it == MomKey }
+    if (backStack.isEmpty()) backStack.add(MomKey)
     GlassesService.start(context, target)
 }

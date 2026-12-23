@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -133,7 +134,7 @@ class JoshHelpModel @Inject constructor(
  * When the last step is done it says so until she taps OK, and then it is gone.
  */
 @Composable
-fun JoshHelpCard(modifier: Modifier = Modifier, model: JoshHelpModel = hiltViewModel()) {
+fun JoshHelpCard(modifier: Modifier = Modifier, edge: Dp = 16.dp, model: JoshHelpModel = hiltViewModel()) {
     val step by model.step.collectAsStateWithLifecycle()
     val getting by model.getting.collectAsStateWithLifecycle()
     val answer by model.answer.collectAsStateWithLifecycle()
@@ -156,7 +157,7 @@ fun JoshHelpCard(modifier: Modifier = Modifier, model: JoshHelpModel = hiltViewM
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
         modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = edge)
             .fillMaxWidth()
             .clip(shape)
             .background(Visor.colors.raised)

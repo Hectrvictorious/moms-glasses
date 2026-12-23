@@ -1808,12 +1808,12 @@ class Assistant(
 
     /**
      * A question typed or dictated in the app, answered there as text. It continues [conversation] if given, else
-     * the open one. The id of its turn.
+     * the open one. The id of its turn. [audience]: GLASSES for an answer as short as the glasses say it.
      */
-    fun askFromPhone(question: String, conversation: String? = null): String {
+    fun askFromPhone(question: String, conversation: String? = null, audience: Audience = Audience.PHONE): String {
         val id = UUID.randomUUID().toString()
         record(TurnRecord(id, System.currentTimeMillis(), question.trim(), source = TurnSource.PHONE, conversation = conversation.orEmpty()))
-        scope.launch { answerHere(id) }
+        scope.launch { answerHere(id, audience) }
         return id
     }
 
@@ -1853,7 +1853,7 @@ class Assistant(
     /** The conversation a question asked now from the app would continue, or null when it would start a new one. */
     fun openConversation(): String? = diary.openConversation(System.currentTimeMillis(), windowMs())
 
-    private suspend fun answerHere(id: String) {
+    private suspend fun answerHere(id: String, audience: Audience = Audience.PHONE) {
         val turn = diary.turn(id) ?: return
         val started = System.currentTimeMillis()
         val image = turn.image.takeIf { it.isNotEmpty() }?.let { runCatching { File(it).readBytes() }.getOrNull() }
@@ -1862,7 +1862,7 @@ class Assistant(
             val reply = withTimeout(PHONE_BUDGET_MS) {
                 brain.answer(
                     turn.question, if (phone) phoneLocale() else locale, pastOf(id), image,
-                    if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) Audience.PHONE else Audience.GLASSES,
+                    if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) audience else Audience.GLASSES,
                 )
             }
             diary.update(id) { it.copy(answer = reply.text, problem = "", remembered = reply.remembered, actions = reply.actions, modelMs = System.currentTimeMillis() - started) }
