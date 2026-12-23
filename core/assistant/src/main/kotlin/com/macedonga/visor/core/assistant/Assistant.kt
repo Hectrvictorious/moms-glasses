@@ -814,6 +814,15 @@ class Assistant(
                 liveAi.end("the glasses completed the interaction")
             }
             EV_FRAME_KEEP_ALIVE_RESPONSE, EV_KEEP_MWA_ALIVE -> Unit
+            // Visor has no such voice to send, and the glasses speak only once they give up on it. After an answer it
+            // means every answer waits; for anything else they say, nothing here can change it.
+            EV_TTS_REQUEST -> {
+                say("The glasses asked for a server's voice: ${describe(event.body)}")
+                val answered = System.currentTimeMillis() - ownVoiceAt < TTS_REQUEST_MS
+                if (answered && String(event.body, Charsets.ISO_8859_1).contains("hatch_async") && store.voiceWaits()) {
+                    say("Answers wait for a voice that never comes: the phone's voice speaks them from now on (Settings, Meta AI, Voice)")
+                }
+            }
             // The answer's display action, passed on to the phone; the glasses wait for the phone to take it.
             EV_ACTION_FULFILLMENT_REQUEST -> {
                 val id = runCatching { Thrift.loads(event.body)[1].asStruct()[1].asText() }.getOrDefault("")
@@ -1605,6 +1614,9 @@ class Assistant(
         }
     }
 
+    // When an answer last went out for the glasses' own voice to speak.
+    @Volatile private var ownVoiceAt = 0L
+
     /** Hand [bytes] to the question waiting for a photo; true once it has one. */
     private fun offerImage(bytes: ByteArray, from: String): Boolean {
         val waiting = pending ?: return false
@@ -1695,6 +1707,7 @@ class Assistant(
         check(!partner || (link === l && l.partnerCanAnswer(interaction))) { "The glasses closed this 3p turn before the answer" }
         if (!partner) preamble(l, interaction, transcript, text)
         setPhase(l, AssistantPhase.SPEAKING)
+        if (text.isNotEmpty()) ownVoiceAt = System.currentTimeMillis()
         val voiceId = glassesVoice()
         val card = if (display() && text.isNotEmpty()) answerCard(text) else null
         val answer = netEvent(EV_VOICE_ACTION_RESPONSE, varm(interaction, transcript, text, onGlasses = true, voiceId = voiceId, card = card != null))
@@ -2004,6 +2017,8 @@ class Assistant(
         )
         const val MIN_MODEL_MS = 6_000L
         const val PHOTO_WAIT_MS = 8_000L
+        // How soon after an answer the glasses' request for a voice is that answer's.
+        const val TTS_REQUEST_MS = 10_000L
         // Then the phone's engine speaks instead.
         const val CLOUD_SPEECH_WAIT_MS = 20_000L
         const val PHOTO_MAX_BYTES = 20_000_000L

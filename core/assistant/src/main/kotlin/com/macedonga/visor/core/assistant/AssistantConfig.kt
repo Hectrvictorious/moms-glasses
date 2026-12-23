@@ -89,6 +89,17 @@ class AssistantConfigStore(context: Context) {
         prefs.edit().putStringSet(SESSION_VOICES, _sessionVoices.value).apply()
     }
 
+    /**
+     * The glasses wait about 15 seconds for a server's voice before they speak an answer themselves: the phone's voice
+     * from now on. Only once, so the glasses' own voice chosen again afterwards stays. True when it changed.
+     */
+    fun voiceWaits(): Boolean {
+        if (_config.value.tts != TtsPath.GLASSES || prefs.getBoolean(VOICE_WAITS, false)) return false
+        prefs.edit().putBoolean(VOICE_WAITS, true).apply()
+        update { it.copy(tts = TtsPath.PHONE) }
+        return true
+    }
+
     /** The [Fields] found for an address and model, kept until either changes. */
     fun fields(key: String): Fields? = runCatching {
         JSONObject(prefs.getString(FIELDS, null) ?: return null).optJSONObject(key)
@@ -205,6 +216,7 @@ class AssistantConfigStore(context: Context) {
         const val SESSION_VOICES = "session_voices"
         const val NO_SEARCH = "no_search"
         const val SLOTS = "provider_slots"
+        const val VOICE_WAITS = "voice_waits"
 
         fun searchKey(c: AssistantConfig) = "${c.provider.name} ${c.answerModel}"
     }
