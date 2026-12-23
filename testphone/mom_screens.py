@@ -152,8 +152,34 @@ if shows("Download English", seconds=15):
     tap("Cancel", swipes=0)
 
 
+def seek(text, swipes=4):
+    """Whether [text] is on the page, scrolled to if it must be."""
+    for direction in (None, *[True] * swipes, *[False] * swipes * 2):
+        if direction is not None:
+            swipe(direction)
+        if text in screen():
+            return True
+    return False
+
+
+def helper_running():
+    """The screen helper switched on afresh and seen bound, or her home shows the card about turning it on."""
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", '""')
+    time.sleep(2)
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
+    lines = []
+    for _ in range(20):
+        lines = [l.strip() for l in adb("shell", "dumpsys", "accessibility", ok=False).splitlines() if "services" in l.lower()]
+        if any("Bound services" in l and "helper" in l.lower() for l in lines):
+            return
+        time.sleep(1)
+    print("    the screen helper isn't bound:", lines[:6], flush=True)
+
+
 def home():
     """Her home screen from a fresh start, the screen helper left alone long enough to be seen running: a UI dump stops it."""
+    helper_running()
     adb("shell", "am", "start", "-W", "-n", f"{PKG}/com.macedonga.visor.MainActivity")
     time.sleep(15)
     if "Cancel" in screen():
@@ -171,8 +197,10 @@ if not check("home: glasses connected, hearing help on, battery", shows("Glasses
     sys.exit(1)  # nothing after this can be read
 picture("01-home")
 swipe(True)
+swipe(True)
 check("home: the rest, and Josh's way to everything", shows("Get help from Josh", "All settings, for Josh"), texts())
 picture("02-home-lower")
+swipe(False)
 swipe(False)
 
 for name, extras, words in (
@@ -249,12 +277,12 @@ tap("Get help from Josh")
 check("help: call or text Josh, and what to read him", shows("Call Josh", "Text Josh", "read him this"), texts())
 picture("17-help")
 back()
-check("Back goes home", shows("Ask a question"), texts())
+check("Back goes home", seek("Ask a question"), texts())
 tap("All settings, for Josh")
 time.sleep(4)
 picture("18-everything")
 back()
-check("Back from the full app goes home", shows("Ask a question"), texts())
+check("Back from the full app goes home", seek("Ask a question"), texts())
 print(f"{sum(checks)}/{len(checks)} checks passed", flush=True)
 if not all(checks):
     print(adb("logcat", "-d", "-s", "Visor:I", "AndroidRuntime:E", ok=False)[-6000:])

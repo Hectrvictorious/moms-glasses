@@ -74,6 +74,7 @@ fun MomHomeScreen(onAsk: () -> Unit, onPeople: () -> Unit, onHelp: () -> Unit, o
 private fun KeepLooking(model: MomModel) {
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(Unit) {
+        model.readPairs()
         val job = scope.launch {
             launch {
                 while (true) {

@@ -69,6 +69,9 @@ class MomModel @Inject constructor(
     private var lookingSince = 0L
     private var focusAsked = 0L
 
+    /** The pairs set up on this phone, read again: her screen in front may be the first thing to need them. */
+    fun readPairs() = pairs.refresh()
+
     /** Looks at the glasses again, and starts reaching for them when nothing does yet, as the full home does. */
     fun look() {
         val stored = pairs.stored.value ?: return

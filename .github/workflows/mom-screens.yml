@@ -61,6 +61,7 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
+          profile: pixel_6  # wm size grows a screen at most threefold, and the plain one is 320 wide
           disable-animations: true
           emulator-options: -no-window -gpu software -noaudio -no-boot-anim -camera-back none -no-snapshot-save
           script: APK=out/app.apk HELPER=out/helper.apk OUT=screens .venv/bin/python testphone/mom_screens.py
