@@ -7,14 +7,19 @@ import com.hectrvictorious.rehearse.boat.FamilyKey
 import com.hectrvictorious.rehearse.glasses.BoatScreen
 import com.hectrvictorious.rehearse.glasses.BoatWindow
 import com.hectrvictorious.rehearse.glasses.CardView
+import com.hectrvictorious.rehearse.glasses.ClaudeScreen
 import com.hectrvictorious.rehearse.glasses.GlassesTools
 import com.hectrvictorious.rehearse.glasses.LandingScreen
 import com.hectrvictorious.rehearse.glasses.ListDay
 import com.hectrvictorious.rehearse.glasses.ListWindow
+import com.hectrvictorious.rehearse.glasses.Picture
+import com.hectrvictorious.rehearse.glasses.Pictures
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
 import com.hectrvictorious.rehearse.glasses.Teleprompter
+import com.hectrvictorious.rehearse.glasses.TextWindow
 import com.hectrvictorious.rehearse.glasses.TodayCard
+import com.hectrvictorious.rehearse.glasses.WebPictures
 import com.hectrvictorious.rehearse.landing.Ends
 import com.hectrvictorious.rehearse.landing.HttpNet
 import com.hectrvictorious.rehearse.landing.Item
@@ -91,6 +96,8 @@ fun main(args: Array<String>) = runBlocking {
     val boat = BoatBook(FileShelf(File(dir, "boat")), HttpNet("desk"), { boatEnds }, now)
     opts["boat-key-file"]?.let { boat.use(FamilyKey.from(File(it).readText()) ?: fail("no family link in the boat key file")) }
     val boated = File(dir, "boat.txt")
+    val written = File(dir, "screen.txt")
+    val pictures = Pictures(WebPictures(), CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val tools = GlassesTools(
         book = { book },
         shelf = DirShelf(opts["sermons"]?.let(::File)),
@@ -100,6 +107,8 @@ fun main(args: Array<String>) = runBlocking {
         window = { FileList(listed, book) },
         boat = { boat },
         boatWindow = { FileBoat(boated, boat, now) },
+        screen = { FileScreen(written, pictures) },
+        pictures = pictures,
     )
     val out: JsonElement = when (rest.firstOrNull()) {
         "sync" -> { book.sync(); obj("status" to status(book), "today" to today(book.today())) }
@@ -225,6 +234,26 @@ private class FileBoat(private val file: File, private val boat: BoatBook, priva
         val at = java.time.Instant.ofEpochMilli(now()).atZone(BoatNow.ET)
         fun texts(n: LayoutNode): List<String> = (if (n.type == LayoutType.TEXT) listOfNotNull(n.text) else emptyList()) + n.children.flatMap(::texts)
         file.writeText(texts(BoatWindow.layout(at, boat.day.value, 0).root).joinToString("\n"))
+    }
+
+    override suspend fun close() {
+        file.delete()
+    }
+}
+
+/** What Claude shows as a file: its words, page after page, or its pictures, one a line; nothing once closed. */
+private class FileScreen(private val file: File, private val web: Pictures) : ClaudeScreen {
+    override suspend fun words(title: String, text: String): Int {
+        val pages = TextWindow.pages(title, text)
+        file.writeText((listOf(title) + pages.flatMap { it.lines }).joinToString("\n"))
+        return pages.size
+    }
+
+    override suspend fun pictures(found: List<Picture>): List<Picture> {
+        val left = found.dropWhile { web.bytes(it) == null }
+        check(left.isNotEmpty()) { "none of the pictures loaded" }
+        file.writeText(left.joinToString("\n") { "${it.source}\t${it.title}\t${it.url}" })
+        return left
     }
 
     override suspend fun close() {

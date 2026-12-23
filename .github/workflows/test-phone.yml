@@ -80,6 +80,18 @@ jobs:
           ./gradlew -p testphone/desk installDist
           .venv/bin/python testphone/landing_check.py --landing the-landing --desk testphone/desk/build/install/desk/bin/desk --out testphone-out/landing-check
 
+      # The real Wikipedia, Commons and a real web page, as Claude's pictures come from them. Their bad day isn't ours:
+      # this one says how it went and never fails the run.
+      - name: Pictures from the real web, at a desk
+        continue-on-error: true
+        run: |
+          python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('='))" > "$RUNNER_TEMP/desk.key"
+          for ask in '{"search":"Atlantic puffin"}' '{"search":"Bass Harbor Head Light"}' '{"search":"lobster boat","page":"https://www.nps.gov/acad/index.htm"}'; do
+            echo "== $ask"
+            time testphone/desk/build/install/desk/bin/desk --dir "$RUNNER_TEMP/desk" --key-file "$RUNNER_TEMP/desk.key" tool picture_show "$ask"
+            cat "$RUNNER_TEMP/desk/screen.txt"; echo
+          done
+
       # Claude itself, asked as Visor asks it, with the app's five tools run at the desk (testphone/claude_check.py).
       # Needs the ANTHROPIC_API_KEY secret; without it this step says so and passes.
       - name: Claude with the glasses' tools
