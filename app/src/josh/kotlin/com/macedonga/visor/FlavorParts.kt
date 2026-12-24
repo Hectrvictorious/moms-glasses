@@ -44,6 +44,7 @@ import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.GlassesLink
+import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.josh.ClaudeStatus
 import com.macedonga.visor.josh.FinishSetup
@@ -70,6 +71,8 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** What Josh's own parts need from the app. */
@@ -127,6 +130,9 @@ fun startFlavor(app: Application, kit: KitHost) {
     }
     val glasses = JoshParts.glasses(app)
     glasses.log = entry.log()::add
+    CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+        entry.connection().state.map { it.link == LinkState.READY }.distinctUntilChanged().collect { if (it) glasses.glassesBack() }
+    }
     glasses.phoneClaude = { PhoneClaude.open(app) }
     glasses.phoneDuet = { PhoneClaude.openDuet(app) }
     // Before the first connection, which offers Claude the tools: his phone's screen on the Display.

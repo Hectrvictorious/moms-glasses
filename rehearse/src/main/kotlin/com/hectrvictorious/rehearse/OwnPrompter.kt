@@ -136,6 +136,11 @@ class OwnPrompter(
         reader?.phoneHeard(text, final)
     }
 
+    /** The glasses came back, perhaps after a restart: they may let us hear him now. */
+    fun askAgain() {
+        denied = null
+    }
+
     override suspend fun close() = turns.withLock {
         stop()
         // Closed on purpose: the next time is from the top.

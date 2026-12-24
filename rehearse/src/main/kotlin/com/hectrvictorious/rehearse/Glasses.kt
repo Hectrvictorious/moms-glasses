@@ -143,6 +143,9 @@ class Glasses(context: Context) {
     /** Why the Display can't hear him read, or null while it can. */
     val sermonTrouble: StateFlow<String?> get() = teleprompter.trouble
 
+    /** The glasses connected afresh. */
+    fun glassesBack() = teleprompter.askAgain()
+
     /** What the phone heard him say moves the sermon on the Display too. */
     fun sermonHeard(text: String, final: Boolean) = teleprompter.hear(text, final)
 
