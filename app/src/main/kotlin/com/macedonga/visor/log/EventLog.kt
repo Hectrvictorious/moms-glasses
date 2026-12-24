@@ -1,5 +1,6 @@
 package com.macedonga.visor.log
 
+import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import com.macedonga.visor.BuildConfig
@@ -26,8 +27,10 @@ import com.macedonga.visor.core.transport.LeKeeper
 import com.macedonga.visor.phone.PhoneActions
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,26 +45,49 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What happened, in order, for as long as the process lives. */
+/** What happened, in order. It outlives the process: what ended it is often the question. */
 @Singleton
 class EventLog @Inject constructor(@ApplicationContext context: Context) {
 
-    private val _lines = MutableStateFlow<List<String>>(emptyList())
+    private val kept = File(context.filesDir, "log.txt")
+    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private var written = 0
+
+    private val _lines = MutableStateFlow(runCatching { kept.readLines().takeLast(LIMIT) }.getOrDefault(emptyList()))
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
     // Debug builds keep the log in a file too: the logcat buffer is gone in minutes.
     private val file = if (BuildConfig.DEBUG) File(context.filesDir, "events.log") else null
+
+    init {
+        add("Started on ${LocalDate.now()}" + lastExit(context))
+    }
+
+    /** Why Android ended the app the last time, when it says. */
+    private fun lastExit(context: Context): String = runCatching {
+        val exit = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull()
+            ?: return@runCatching ""
+        val at = Instant.ofEpochMilli(exit.timestamp).atZone(ZoneId.systemDefault()).toLocalDateTime().withNano(0)
+        "; last ended $at, reason ${exit.reason}${exit.description?.let { " ($it)" }.orEmpty()}"
+    }.getOrDefault("")
 
     fun add(text: String) {
         // Debug builds mirror the log to logcat, so a run can be followed over adb.
         if (BuildConfig.DEBUG) Log.i("Visor", text)
         val line = LocalTime.now().format(TIME) + "  " + text
         _lines.update { (it + line).takeLast(LIMIT) }
+        writer.launch {
+            runCatching {
+                // Appended line by line, and cut back to what the log holds every so often.
+                if (written++ % LIMIT == 0) kept.writeText(_lines.value.joinToString("\n", postfix = "\n")) else kept.appendText(line + "\n")
+            }
+        }
         file?.let { synchronized(it) { runCatching { it.appendText("${LocalDate.now()} $line\n") } } }
     }
 
     fun clear() {
         _lines.value = emptyList()
+        writer.launch { runCatching { kept.delete() } }
     }
 
     fun text(): String = _lines.value.joinToString("\n")
@@ -69,6 +95,32 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
     private companion object {
         const val LIMIT = 1000
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    }
+}
+
+/**
+ * The log's lines for the glasses' messages, one a second per service and type with how many came since the last: a
+ * stream (the glasses' audio, 50 a second) would push everything else out of the log.
+ */
+class MessageLines(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val heard = HashMap<Pair<Int, Int>, LongArray>()
+
+    /** The line for a message, or null while one like it was written less than a second ago. */
+    fun line(service: Int, type: Int, bytes: Int): String? {
+        val now = clock()
+        val seen = heard.getOrPut(service to type) { longArrayOf(now - EVERY_MS, 0) }
+        if (now - seen[0] < EVERY_MS) {
+            seen[1]++
+            return null
+        }
+        val since = if (seen[1] > 0) " (${seen[1]} more since)" else ""
+        seen[0] = now
+        seen[1] = 0
+        return "Message from service $service, type $type, $bytes bytes$since"
+    }
+
+    private companion object {
+        const val EVERY_MS = 1_000L
     }
 }
 
@@ -107,10 +159,11 @@ class LogFeed @Inject constructor(
             }
         }
         scope.launch {
+            val lines = MessageLines()
             connection.serviceData.collect { data ->
                 // svc15 logs itself; the tunnel, the fetcher and screencast chunks are too many to list.
                 if (data.serviceId in QUIET) return@collect
-                add("Message from service ${data.serviceId}, type ${data.messageType}, ${data.payload.size} bytes")
+                lines.line(data.serviceId, data.messageType, data.payload.size)?.let(::add)
                 // Debug builds also print the bytes, so a service Visor does not answer can be read over adb.
                 if (BuildConfig.DEBUG) {
                     Log.i("VisorSvc", "svc ${data.serviceId} type ${data.messageType} " + data.payload.toHexString(0, minOf(400, data.payload.size)))
