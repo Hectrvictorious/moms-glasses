@@ -52,6 +52,7 @@ class Mom(context: Context) {
     @Synchronized
     fun unpair() {
         close()
+        MomWatch.stop(app)
         keys.delete()
         Log.i(TAG, "unpaired")
     }
@@ -105,6 +106,7 @@ class Mom(context: Context) {
 
     private fun open(code: MomCode): MomLink {
         close()
+        MomWatch.start(app)
         val job = SupervisorJob()
         linkJob = job
         return MomLink(code, NtfyRelay(NTFY, "JoshsGlasses"), CoroutineScope(Dispatchers.IO + job)).also { _link.value = it }

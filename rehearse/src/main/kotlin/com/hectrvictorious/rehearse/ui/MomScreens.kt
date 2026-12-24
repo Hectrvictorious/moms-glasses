@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ import com.hectrvictorious.rehearse.Mom
 import com.hectrvictorious.rehearse.mom.APP_NAMES
 import com.hectrvictorious.rehearse.mom.Act
 import com.hectrvictorious.rehearse.mom.Answer
+import com.hectrvictorious.rehearse.mom.Fix
 import com.hectrvictorious.rehearse.mom.Look
 import com.hectrvictorious.rehearse.mom.MomLink
 import com.hectrvictorious.rehearse.mom.MomState
@@ -64,6 +67,7 @@ import com.hectrvictorious.rehearse.mom.Tone
 import com.hectrvictorious.rehearse.mom.ago
 import com.hectrvictorious.rehearse.mom.claudeKey
 import com.hectrvictorious.rehearse.mom.rows
+import com.hectrvictorious.rehearse.mom.verdict
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.hypot
@@ -142,6 +146,8 @@ private fun MomPhone(mom: Mom, link: MomLink) {
     }
     var unpairing by remember { mutableStateOf(false) }
     var keying by remember { mutableStateOf(false) }
+    var everything by rememberSaveable { mutableStateOf(false) }
+    val answers = state.answers.filter { it.act !in Act.QUIET || it.ok == false }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -150,29 +156,52 @@ private fun MomPhone(mom: Mom, link: MomLink) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Mom's phone", style = MaterialTheme.typography.headlineSmall)
+            Text("Mom's glasses", style = MaterialTheme.typography.headlineSmall)
             Text(heard(state, now), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.trouble.isNotEmpty()) {
                 Text(state.trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
         }
         item {
-            val r = state.report
+            val v = verdict(state.report, now)
             MomCard {
-                if (r == null) {
-                    Text(
-                        "Waiting for her phone's first report. It sends one soon after it hears from this app, while " +
-                            "it is on and online.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                } else {
-                    rows(r, now).forEach { StatusLine(it) }
+                Text(v.words, style = MaterialTheme.typography.headlineMedium, color = toneColor(v.tone))
+                if (v.note.isNotEmpty()) Text(v.note, style = MaterialTheme.typography.bodyLarge)
+                v.fix?.let { fix ->
+                    Button(
+                        onClick = {
+                            when (fix) {
+                                is Fix.Ask -> mom.act { ask(fix.act) }
+                                is Fix.Look -> mom.act { startLook(fix.page) }
+                                is Fix.NewKey -> keying = true
+                            }
+                        },
+                        enabled = fix !is Fix.Look || state.look == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(fix.label) }
                 }
             }
         }
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { mom.act { startLook() } }, enabled = state.look == null, modifier = Modifier.weight(1f)) {
+                    Text("See her screen", textAlign = TextAlign.Center)
+                }
+                OutlinedButton(onClick = { mom.act { ask(Act.CHECK) } }, modifier = Modifier.weight(1f)) { Text("Check now", textAlign = TextAlign.Center) }
+            }
+            // What came of the last button, right by it.
+            answers.firstOrNull()?.let {
+                Spacer(Modifier.height(8.dp))
+                AnswerLine(it, now)
+            }
+        }
+        state.look?.let { look -> item(key = "look") { LookCard(mom, look) } }
+        item {
+            TextButton(onClick = { everything = !everything }) { Text(if (everything) "Show less" else "Everything else") }
+        }
+        if (!everything) return@LazyColumn
+        item {
             MomCard {
-                Text("Ask her phone", style = MaterialTheme.typography.titleMedium)
                 ASKS.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { (act, name) ->
@@ -183,21 +212,15 @@ private fun MomPhone(mom: Mom, link: MomLink) {
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-                Button(
-                    onClick = { mom.act { startLook() } },
-                    enabled = state.look == null,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("See her screen") }
                 OutlinedButton(onClick = { keying = true }, modifier = Modifier.fillMaxWidth()) { Text("New AI key") }
             }
         }
-        state.look?.let { look -> item(key = "look") { LookCard(mom, look) } }
+        state.report?.let { r -> item { MomCard { rows(r, now).forEach { StatusLine(it) } } } }
         item { MomHeading("What happened") }
-        val shown = state.answers.filter { it.act !in Act.QUIET || it.ok == false }.take(8)
-        if (shown.isEmpty()) {
+        if (answers.isEmpty()) {
             item { Text("Nothing asked yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        items(shown, key = { it.id }) { AnswerLine(it, now) }
+        items(answers.take(8), key = { it.id }) { AnswerLine(it, now) }
         item { MomHeading("Glasses log") }
         item {
             val lines = state.log ?: state.report?.lines.orEmpty()
@@ -252,7 +275,7 @@ private fun NewKeyDialog(mom: Mom, close: () -> Unit) {
                 Text(
                     "Make a key at platform.claude.com (API keys > Create key), copy it, then tap Paste key. Her phone " +
                         "tries it with Claude and keeps it only if it works; her old key stays otherwise. The answer " +
-                        "shows under What happened.",
+                        "shows under the buttons.",
                 )
                 val k = key
                 if (k != null) Text("Ready to send: sk-ant-…${k.takeLast(4)}", style = MaterialTheme.typography.titleSmall)
@@ -453,13 +476,13 @@ private fun heard(state: MomState, now: Long): String =
 
 // The page's buttons, in the page's words.
 private val ASKS = listOf(
-    Act.CHECK to "Check now",
     Act.FOCUS_ON to "Turn hearing help on",
     Act.BOOST_DOWN to "Voice boost −",
     Act.BOOST_UP to "Voice boost +",
     Act.RECONNECT to "Reconnect the glasses",
     Act.SEND_LOG to "Get her log",
     Act.UPDATE to "Install the latest update",
+    Act.GET_READY to "Get her phone ready",
 )
 
 // Her phone's buttons, and a scroll as a swipe in the middle of her screen: up shows what is above. They don't depend
@@ -477,5 +500,5 @@ private fun herKey(name: String): suspend MomLink.() -> Unit = { hand(Act.SCREEN
 
 private fun herScroll(y: Double, y2: Double): suspend MomLink.() -> Unit = { hand(Act.SCREEN_SWIPE, 0.5, y, 0.5, y2, anchored = false) }
 
-/** Where a look sits in the Mom tab's list: after the heading, her status and the buttons. */
+/** Where a look sits in the Mom tab's list: after the heading, the verdict and the two buttons. */
 private const val LOOK_ITEM = 3

@@ -43,6 +43,14 @@ data class MomReport(
     val callTroubleAt: Long? = null,
     val ai: String? = null,
     val background: String? = null,
+    /** Her voice questions over the last day, in numbers. */
+    val voice: VoiceDay? = null,
+    /** The wake phrases her glasses listen for. */
+    val wake: String? = null,
+    /** Her settings that aren't as she needs them ("voice,search"), empty when all are; null from an older Super Twila. */
+    val settings: String? = null,
+    /** What Android doesn't allow Super Twila yet ("mic,sms"), empty when all is; null from an older Super Twila. */
+    val needs: String? = null,
     val lines: List<String> = emptyList(),
     /** The ask a log part or an answer is for; for a look's note or end, the look. */
     val ask: String? = null,
@@ -65,10 +73,30 @@ data class MomReport(
                 charging = o.bool("charging"), phone = o.int("phone"), newer = o.text("newer"), installs = o.bool("installs"),
                 install = o.text("install"), calls = o.text("calls"), sound = o.text("sound"), callTrouble = o.text("callTrouble"),
                 callTroubleAt = o.long("callTroubleAt"), ai = o.text("ai"), background = o.text("background"),
+                voice = runCatching { o["voice"]?.jsonObject }.getOrNull()?.let(VoiceDay::read), wake = o.text("wake"),
+                settings = o.text("settings"), needs = o.text("needs"),
                 lines = runCatching { o["lines"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } }.getOrNull().orEmpty(),
                 ask = o.text("ask"), ok = o.bool("ok"), words = o.text("words"), part = o.int("part"), parts = o.int("parts"),
             )
         }
+    }
+}
+
+/** Her questions in a day, as her phone counts them; [trouble] is why the last one failed, null once one worked. */
+data class VoiceDay(
+    val woke: Int = 0,
+    /** Of [woke], how often no question followed. */
+    val silent: Int = 0,
+    val answered: Int = 0,
+    val failed: Int = 0,
+    val seconds: Int? = null,
+    val trouble: String? = null,
+    val troubleAt: Long? = null,
+) {
+    companion object {
+        fun read(o: JsonObject) = VoiceDay(
+            o.int("woke") ?: 0, o.int("silent") ?: 0, o.int("answered") ?: 0, o.int("failed") ?: 0, o.int("seconds"), o.text("trouble"), o.long("troubleAt"),
+        )
     }
 }
 
@@ -174,6 +202,12 @@ object Act {
     /** A new Claude API key for her assistant, in the ask's text. Her phone keeps it only if Claude takes it. */
     const val AI_KEY = "ai_key"
 
+    /** Every setting of Super Twila as she needs it. */
+    const val GET_READY = "get_ready"
+
+    /** During a look, opens a page on her screen, named in the ask's text. */
+    const val SCREEN_OPEN = "screen_open"
+
     /** Answered only when they fail: hands on her screen, and "still looking". */
     val QUIET = setOf(SCREEN_TAP, SCREEN_SWIPE, SCREEN_KEY, SCREEN_TYPE, SCREEN_STILL)
 
@@ -193,6 +227,8 @@ object Act {
         SCREEN_KEY to "Button on her screen",
         SCREEN_TYPE to "Typing on her screen",
         AI_KEY to "New AI key",
+        GET_READY to "Get her phone ready",
+        SCREEN_OPEN to "Open a page on her phone",
         "screen_end" to "Her screen",
     )
 }

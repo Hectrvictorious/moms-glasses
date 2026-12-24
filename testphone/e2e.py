@@ -1020,6 +1020,7 @@ with sync_playwright() as p:
     def app_button():
         said = "Pretend glasses said: Josh turned up the voice boost."
         before = logcat().count(said)
+        assert seek("Everything else", 8) and tap_text("Everything else"), texts()
         assert seek("Voice boost +", 8), texts()
         assert tap_text("Voice boost +"), texts()
         assert wait_for(lambda: logcat().count(said) > before, 60), "her glasses never said it"

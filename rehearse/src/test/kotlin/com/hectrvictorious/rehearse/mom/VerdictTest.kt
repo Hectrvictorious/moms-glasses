@@ -1,0 +1,64 @@
+package com.hectrvictorious.rehearse.mom
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VerdictTest {
+    private val now = 1_797_400_000_000L
+    private val fine = MomReport(
+        kind = "status", t = now, link = "connected", worn = true, focus = "on", keep = "on", installs = true, calls = "ready", sound = "glasses",
+        ai = "ready", background = "free", settings = "", needs = "", voice = VoiceDay(woke = 5, answered = 5),
+    )
+
+    @Test
+    fun nothingWrongIsAllSetWithNoButton() {
+        val v = verdict(fine, now)
+        assertEquals("All set", v.words)
+        assertNull(v.fix)
+        assertEquals("All set", verdict(fine.copy(link = "off", sound = "phone", worn = null, focus = null, keep = "no_link"), now).words)
+    }
+
+    @Test
+    fun theWorstTroubleComesFirstWithItsOneButton() {
+        val all = fine.copy(voice = VoiceDay(failed = 1, trouble = "key"), keep = "gave_up", settings = "voice", needs = "sms")
+        assertTrue(verdict(all, now).fix is Fix.NewKey)
+        assertEquals(Fix.Ask("Turn hearing help on", Act.FOCUS_ON), verdict(all.copy(voice = null), now).fix)
+        assertEquals(Fix.Ask("Get her phone ready", Act.GET_READY), verdict(all.copy(voice = null, keep = "on"), now).fix)
+        assertEquals(Fix.Look("Open it on her phone", "access"), verdict(fine.copy(needs = "sms"), now).fix)
+        assertEquals(Act.UPDATE, (verdict(fine.copy(newer = "9.9.9"), now).fix as Fix.Ask).act)
+        // Quiet for hours: what it last said no longer counts.
+        assertEquals("Her phone has gone quiet", verdict(all, now + 4 * 3_600_000).words)
+    }
+
+    @Test
+    fun anOlderSuperTwilaIsNotAskedForWhatItDoesntKnow() {
+        val old = fine.copy(settings = null, needs = null, voice = null)
+        assertEquals("All set", verdict(old, now).words)
+        assertEquals(Fix.Look("Open it on her phone", null), verdict(old.copy(calls = "contacts"), now).fix)
+    }
+
+    @Test
+    fun onlySeriousTroubleRingsOut() {
+        assertNull(alarm(fine, now, now))
+        assertNull(alarm(fine.copy(needs = "sms", settings = "voice", link = "off"), now, now))
+        assertEquals("key", alarm(fine.copy(voice = VoiceDay(trouble = "key")), now, now)?.key)
+        // A refusal it is still retrying says nothing yet.
+        assertNull(alarm(fine.copy(keep = "refused"), now, now))
+        assertEquals("hearing", alarm(fine.copy(keep = "refused"), now, now + 11 * 60_000)?.key)
+        assertEquals("quiet", alarm(null, now, now + 25 * 3_600_000)?.key)
+        // Never heard from: nothing to miss.
+        assertNull(alarm(null, 0, now))
+    }
+
+    @Test
+    fun readsHerDayFromTheReport() {
+        val r = MomReport.read("""{"kind":"status","t":5,"voice":{"woke":9,"silent":2,"answered":6,"failed":1,"seconds":5,"trouble":"busy","troubleAt":4},"wake":"Hey SuperTwyla","settings":"","needs":"mic"}""")!!
+        assertEquals(VoiceDay(9, 2, 6, 1, 5, "busy", 4), r.voice)
+        val rows = rows(r, 5)
+        assertEquals("6 of 7 answered", rows.single { it.name == "Questions in the last day" }.value)
+        assertTrue(rows.single { it.name == "Allowed on her phone" }.note.contains("Microphone"))
+        assertTrue(rows.none { it.name == "Settings" })
+    }
+}
