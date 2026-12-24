@@ -273,6 +273,7 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     // On the glasses now, from here or from Claude, until it's closed there or here.
     val onDisplay by glasses.sermonShowing.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val deaf by glasses.sermonTrouble.collectAsStateWithLifecycle()
     val on = ears is Ears.Listening || (ears as? Ears.Trouble)?.stopped == false
     val context = LocalContext.current
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -288,6 +289,11 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
 
     BackHandler { model.close() }
     KeepScreenOn()
+    // While the phone listens here, it moves the sermon on the glasses too.
+    DisposableEffect(model) {
+        model.alsoHeard = glasses::sermonHeard
+        onDispose { model.alsoHeard = null }
+    }
     LaunchedEffect(on) {
         while (true) {
             delay(1_000)
@@ -329,6 +335,14 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (ears is Ears.Trouble) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                deaf?.let {
+                    Text(
+                        "The glasses can't hear you ($it). " +
+                            if (on) "This phone moves the words for them." else "Press Listen and this phone moves the words for them.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = toggle, modifier = Modifier.height(56.dp).widthIn(min = 128.dp)) {

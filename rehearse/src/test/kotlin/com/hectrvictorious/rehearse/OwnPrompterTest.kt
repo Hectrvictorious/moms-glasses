@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -117,6 +118,43 @@ class OwnPrompterTest {
         assertEquals(SAID, lines.first { it.text == "A made-up manuscript for the" }.color?.id)
         assertEquals("primary", lines.last().color?.id)
         until("past \"phone\", the 13th word") { prompter.word.value == 13 }
+    }
+
+    @Test
+    fun thePhoneCanHearHimForTheDisplay() = runBlocking {
+        connect()
+        prompter.show(TITLE, SERMON)
+        until("the title in amber") { amber() == "The Neighbor on the Road" }
+        prompter.hear("The Neighbor on", false)
+        prompter.hear("The Neighbor on the Road", true)
+        until("on the second line") { amber() == "A made-up manuscript for the" }
+        // What the Display hears of the same words doesn't count twice, nor move it while the phone hears.
+        until("the Display listens") { fake.voice.listening.value > 0 }
+        fake.voice.say("A made-up manuscript for the test phone.", partial = false, confidence = null)
+        delay(300)
+        assertEquals("A made-up manuscript for the", amber())
+        // The phone went quiet: the Display's hearing moves it again.
+        now += 11_000
+        fake.voice.say("A made-up manuscript for the test phone.", partial = false, confidence = null)
+        until("on the third line") { amber() == "test phone. A lawyer asked who" }
+        prompter.close()
+        prompter.hear("A lawyer asked who his neighbor was", true)
+        assertEquals(null, prompter.word.value)
+    }
+
+    @Test
+    fun whenTheDisplayCannotHearThePhoneTakesOver() = runBlocking {
+        connect()
+        val deaf = OwnPrompter({ visor }, scope, { said += it }, clock = { now }, ears = { flow { throw IllegalStateException("no ears") } })
+        deaf.show(TITLE, SERMON)
+        until("it says so", 20_000) { shown().any { it.text.orEmpty().startsWith("Not hearing you") } }
+        assertEquals("no ears", deaf.trouble.value)
+        deaf.hear("The Neighbor on the Road", true)
+        until("on the second line, the notice gone") {
+            amber() == "A made-up manuscript for the" && shown().none { it.text.orEmpty().startsWith("Not hearing you") }
+        }
+        deaf.close()
+        assertEquals(null, deaf.trouble.value)
     }
 
     @Test

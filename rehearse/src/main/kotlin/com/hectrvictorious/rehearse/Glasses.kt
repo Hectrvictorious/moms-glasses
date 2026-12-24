@@ -142,6 +142,12 @@ class Glasses(context: Context) {
     /** Whether a sermon is on the Display now, as far as the phone knows. */
     val sermonShowing: StateFlow<Boolean> get() = teleprompter.showing
 
+    /** Why the Display can't hear him read, or null while it can. */
+    val sermonTrouble: StateFlow<String?> get() = teleprompter.trouble
+
+    /** What the phone heard him say moves the sermon on the Display too. */
+    fun sermonHeard(text: String, final: Boolean) = teleprompter.hear(text, final)
+
     // The Landing as the list's window takes it: today's page and the taps still to send, again at each change.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val listDays: Flow<ListDay?> = _book.flatMapLatest { b ->

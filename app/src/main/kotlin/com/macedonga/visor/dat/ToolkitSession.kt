@@ -167,7 +167,10 @@ class ToolkitSession @Inject constructor(
             launch { speeches.filter { it.first === session }.collect { send(SpeechHeard.Event(it.second)) } }
             // One recognition serves every app that listens: the first starts it, the last stops it.
             val first = opening.withLock { session.listeners++ == 0 }
-            if (first) session.locale = Dat.speechLocale(session.request(Dat.SPEECH, Dat.speechStart()).payload)
+            if (first) {
+                session.locale = runCatching { Dat.speechLocale(session.request(Dat.SPEECH, Dat.speechStart()).payload) }
+                    .onFailure { session.speechFailed = true }.getOrThrow()
+            }
             send(SpeechHeard.Language(session.locale))
             log.add("Toolkit: $label hears the Display's speech${session.locale?.let { " in $it" }.orEmpty()}")
             val why = session.ended.await()
@@ -177,6 +180,8 @@ class ToolkitSession @Inject constructor(
                 val last = opening.withLock { session.listeners > 0 && --session.listeners == 0 }
                 if (!session.ended.isCompleted) {
                     if (last) runCatching { session.request(Dat.SPEECH, Dat.speechStop()) }
+                    // After an error the next listener takes the capability anew, not the one that failed.
+                    if (last && session.speechFailed) runCatching { session.remove(Dat.SPEECH) }.onSuccess { session.speechFailed = false }
                     if (listening && last && owner.value == null) runCatching { session.request(Dat.DISPLAY, Dat.displayClear()) }
                 }
                 release(session)
@@ -353,6 +358,9 @@ class ToolkitSession @Inject constructor(
 
         @Volatile
         var locale: String? = null
+
+        @Volatile
+        var speechFailed = false
         val ended = CompletableDeferred<String>()
         private val started = CompletableDeferred<Dat.SessionStarted>()
         private val answers = ConcurrentHashMap<String, CompletableDeferred<Dat.Response>>()
@@ -449,6 +457,12 @@ class ToolkitSession @Inject constructor(
             }
         }
 
+        private fun speechError(why: String) {
+            log.add("Toolkit: the Display's speech recognition failed: $why")
+            speechFailed = true
+            speeches.tryEmit(this to Dat.Speech(null, final = false, confidence = 0f, error = why, done = false))
+        }
+
         private fun event(e: Dat.Event) {
             val payload = e.payload ?: return
             when (e.capability) {
@@ -458,9 +472,15 @@ class ToolkitSession @Inject constructor(
                     if (heard.done && listeners > 0) {
                         scope.launch {
                             delay(SPEECH_RESTART_MS)
-                            if (listeners > 0 && !ended.isCompleted) runCatching { request(Dat.SPEECH, Dat.speechStart()) }
+                            if (listeners > 0 && !ended.isCompleted) {
+                                // Said to the listeners, who ask again: else they would wait on a deaf Display.
+                                runCatching { request(Dat.SPEECH, Dat.speechStart()) }.onFailure {
+                                    if (!ended.isCompleted) speechError("no next start: ${it.message}")
+                                }
+                            }
                         }
                     }
+                    heard.error?.let { return speechError(it) }
                     speeches.tryEmit(this to heard)
                 }
                 Dat.DISPLAY -> {

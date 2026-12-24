@@ -14,6 +14,7 @@ import com.macedonga.visor.kit.protocol.LayoutStyle
 import com.macedonga.visor.kit.protocol.Methods
 import com.macedonga.visor.kit.protocol.Scope
 import com.macedonga.visor.kit.protocol.Topics
+import com.macedonga.visor.kit.protocol.Transcript
 import com.macedonga.visor.kit.protocol.TranscriptRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +40,8 @@ import kotlinx.coroutines.sync.withLock
  * window shows short lines: the one he is on in amber, the one before dimmed, and five more after it, so he reads on
  * while the glasses catch up. It moves a line at a time; a swipe on the touchpad or the band moves it a line too.
  * Shown again within the hour, the same sermon goes on from where it was, unless it was closed on purpose. Where the
- * Display can't draw the window or hear for us, [fallback] (Meta's own teleprompter) takes the sermon.
+ * Display stops hearing him, his phone can hear for it ([hear]). Where it can't draw the window or never hears for
+ * apps, [fallback] (Meta's own teleprompter) takes the sermon.
  */
 class OwnPrompter(
     private val visor: () -> Visor?,
@@ -46,6 +49,7 @@ class OwnPrompter(
     private val say: (String) -> Unit,
     private val fallback: Teleprompter = VisorPrompter(visor, say),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val ears: (Visor) -> Flow<Transcript> = { it.voice.transcripts(TranscriptRequest { partials = true }) },
 ) : Teleprompter {
     private val turns = Mutex()
     private var reading: Job? = null
@@ -75,9 +79,9 @@ class OwnPrompter(
         if (lines.size == 0) throw IllegalStateException("There are no words in it.")
         refusal(v)?.let { why -> return@withLock onMeta(title, text, why) }
         val from = resumeAt(text, manuscript.words.size)
-        val reader = Reader(v, text, manuscript, lines, from)
+        val next = Reader(v, text, manuscript, lines, from)
         try {
-            reader.draw()
+            next.draw()
         } catch (x: CancellationException) {
             throw x
         } catch (x: Exception) {
@@ -86,8 +90,21 @@ class OwnPrompter(
         ours = v
         _word.value = from
         _showing.value = true
-        reading = scope.launch { reader.run() }
+        reader = next
+        reading = scope.launch { next.run() }
         say("prompter shows $title in our window, from word $from of ${manuscript.words.size}")
+    }
+
+    @Volatile private var reader: Reader? = null
+
+    private val _trouble = MutableStateFlow<String?>(null)
+
+    /** Why the Display can't hear him now, or null while it can, for the phone to show. */
+    val trouble: StateFlow<String?> = _trouble.asStateFlow()
+
+    /** What the phone's own microphone heard him say; it moves the window in place of what the Display hears. */
+    fun hear(text: String, final: Boolean) {
+        reader?.phoneHeard(text, final)
     }
 
     override suspend fun close() = turns.withLock {
@@ -113,6 +130,8 @@ class OwnPrompter(
     private suspend fun stop() {
         reading?.cancelAndJoin()
         reading = null
+        reader = null
+        _trouble.value = null
         ours?.let { v -> runCatching { v.display.layout.close() } }
         ours = null
         if (onFallback) runCatching { fallback.close() }
@@ -161,6 +180,7 @@ class OwnPrompter(
         @Volatile private var drawn: View? = null
         @Volatile private var gone = false
         @Volatile private var at = from
+        @Volatile private var phoneAt: Long? = null
 
         suspend fun draw() = draw(view.value)
 
@@ -203,6 +223,7 @@ class OwnPrompter(
                 place = Place(text, at, clock())
                 _word.value = null
                 _showing.value = false
+                _trouble.value = null
             }
         }
 
@@ -210,10 +231,11 @@ class OwnPrompter(
             var failures = 0
             while (!gone) {
                 try {
-                    v.voice.transcripts(TranscriptRequest { partials = true }).collect { heard ->
+                    ears(v).collect { heard ->
                         failures = 0
-                        if (view.value.deaf) view.update { it.copy(deaf = false) }
-                        heard(heard.text, final = !heard.partial)
+                        hearing()
+                        // One of the two at a time, or the same words would count twice.
+                        if (!phoneHears()) heard(heard.text, final = !heard.partial)
                     }
                     if (gone) return
                     say("prompter: the Display stopped hearing; listening again")
@@ -223,10 +245,28 @@ class OwnPrompter(
                     if (gone) return
                     failures++
                     say("prompter: hearing failed (${x.message})")
-                    if (failures >= MAX_FAILURES) view.update { it.copy(deaf = true) }
+                    if (failures >= MAX_FAILURES) {
+                        _trouble.value = x.message ?: x.javaClass.simpleName
+                        if (!phoneHears()) view.update { it.copy(deaf = true) }
+                    }
                 }
                 delay(RETRY_MS * failures.coerceIn(1, MAX_FAILURES))
             }
+        }
+
+        private fun hearing() {
+            _trouble.value = null
+            if (view.value.deaf) view.update { it.copy(deaf = false) }
+        }
+
+        /** Whether the phone heard him a moment ago. */
+        private fun phoneHears() = phoneAt?.let { clock() - it < PHONE_MS } == true
+
+        fun phoneHeard(text: String, final: Boolean) {
+            if (gone) return
+            phoneAt = clock()
+            if (view.value.deaf) view.update { it.copy(deaf = false) }
+            heard(text, final)
         }
 
         private fun heard(text: String, final: Boolean) {
@@ -286,7 +326,7 @@ class OwnPrompter(
                     }
                 }
             }
-            if (it.deaf) text("Not hearing you. Swipe to move.") { style = LayoutStyle.META }
+            if (it.deaf) text("Not hearing you. Swipe, or press Listen on your phone.") { style = LayoutStyle.META }
         }
     }
 
@@ -301,6 +341,9 @@ class OwnPrompter(
         const val LEAD_WORDS = 2
         const val MAX_FAILURES = 5
         const val RETRY_MS = 1_000L
+
+        /** How long after the phone last heard him the Display's own hearing counts again. */
+        const val PHONE_MS = 10_000L
         const val RESUME_MS = 60 * 60_000L
 
         /** Read to within this many words of the end: the next time is from the top. */

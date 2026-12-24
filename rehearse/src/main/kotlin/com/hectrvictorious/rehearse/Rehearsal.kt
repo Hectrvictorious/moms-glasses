@@ -257,7 +257,11 @@ class Rehearsal(app: Application) : AndroidViewModel(app) {
         wordsPerMinute = pace.wordsPerMinute(now)
     }
 
+    /** Who else follows what the phone hears: the sermon on the Display. */
+    var alsoHeard: ((String, Boolean) -> Unit)? = null
+
     private fun heard(text: String, final: Boolean) {
+        alsoHeard?.invoke(text, final)
         val f = follower ?: return
         val before = f.position
         f.hear(text, final)
