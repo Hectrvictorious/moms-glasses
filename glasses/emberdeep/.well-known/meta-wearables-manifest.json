@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Emberdeep",
+  "description": "A small first-person dungeon crawler.",
+  "appearance": {
+    "theme_color": "#FFF1D6",
+    "icon": { "src": "../icon.png", "type": "monochrome" },
+    "icon_background": {
+      "colors": ["#8A4FC2", "#5A2E8C", "#2E1650"],
+      "stops": [0.0, 0.55, 1.0],
+      "inner_glow_color": "#FF9A4D"
+    }
+  }
+}

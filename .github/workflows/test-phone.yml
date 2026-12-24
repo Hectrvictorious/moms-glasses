@@ -76,6 +76,9 @@ jobs:
           node --test bridge/test/crypto.test.mjs
           .venv/bin/python bridge/test/page_test.py
 
+      - name: Emberdeep, played through as the Display plays it
+        run: .venv/bin/python testphone/emberdeep_check.py
+
       # No phone needed: Josh's Glasses' own code at a desk, with The Landing's real page in a browser and its real
       # morning-pass tools, on a made-up day with a throwaway key (testphone/landing_check.py).
       - name: Josh's Glasses with The Landing, at a desk
