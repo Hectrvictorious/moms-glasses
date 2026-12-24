@@ -43,8 +43,10 @@ import com.macedonga.visor.core.assistant.AssistantConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.connection.GlassesLink
 import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.josh.ClaudeStatus
+import com.macedonga.visor.josh.FinishSetup
 import com.macedonga.visor.josh.Launchers
 import com.macedonga.visor.josh.PhoneClaude
 import com.macedonga.visor.josh.PhoneScreenHelper
@@ -155,6 +157,7 @@ fun FlavorHomeCard(modifier: Modifier) {
     val entry = remember { EntryPointAccessors.fromApplication(context.applicationContext, JoshEntry::class.java) }
     val connection = remember { entry.connection() }
     val pair by connection.pair.collectAsStateWithLifecycle()
+    val state by connection.state.collectAsStateWithLifecycle()
     val phrase = wakePhrase(context, pair)
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val scope = rememberCoroutineScope()
@@ -185,6 +188,7 @@ fun FlavorHomeCard(modifier: Modifier) {
                 color = Visor.colors.textPrimary,
             )
         }
+        FinishSetup((state.target?.link as? GlassesLink.Bluetooth)?.address)
         // Until the glasses know his phrase: the glasses learn it from three takes of his own voice, once.
         if (phrase == null) {
             WidePill("Wake Claude with “${WakeWordModel.JOSH_PHRASE}”", { openWakeWord(context) }, Modifier.fillMaxWidth())
