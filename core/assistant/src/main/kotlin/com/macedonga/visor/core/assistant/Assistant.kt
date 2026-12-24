@@ -1130,9 +1130,9 @@ class Assistant(
         when (intent) {
             // The glasses fulfil this one themselves, by switching the session to Live AI; an answer would talk over it.
             "IN:START_LIVE_AI" -> say("Live AI asked for; the glasses start it themselves")
-            // "Hey Meta" and nothing after it: the glasses close the turn at once.
-            // More than the wake phrase is a question, whatever the glasses made of it.
-            "IN:WAKE_WORD" -> if (transcript.isNotBlank() && !onlyWake(transcript)) return false
+            // "Hey Meta" and nothing after it: the glasses close the turn at once. With words after it, whatever the
+            // glasses made of them, it is a question; a phrase of two or three words can be the wake word misheard.
+            "IN:WAKE_WORD" -> if (!onlyWake(transcript) && transcript.trim().split(Regex("\\s+")).size > 3) return false
             // Meta's server answers these with an action Visor cannot write; the phone starts and stops it itself.
             "IN:START_CONVERSATION_FOCUS", "IN:STOP_CONVERSATION_FOCUS", "IN:PAUSE_CONVERSATION_FOCUS", "IN:RESUME_CONVERSATION_FOCUS" -> {
                 say("Conversation focus: $intent")
