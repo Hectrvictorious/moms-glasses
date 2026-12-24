@@ -26,6 +26,8 @@ data class ToolkitPair(
     /** The device keys the installed manifest lists, hex, to notice a band added since. */
     val devices: Set<String>,
     val granted: Boolean,
+    /** The permissions the glasses were given for Visor, by name: one added to Visor since is given to them too. */
+    val grants: Set<String> = emptySet(),
     /** How the manifest was built: one built before [MANIFEST_FORMAT] is built again. */
     val format: Int = MANIFEST_FORMAT,
     /** The signed manifest itself, sent again to a device that holds another. */
@@ -72,6 +74,7 @@ class ToolkitStore @Inject constructor(@ApplicationContext context: Context) {
             groupId = o.getString("group").hexToByteArray(),
             devices = o.optString("devices").split(',').filter { it.isNotEmpty() }.toSet(),
             granted = o.optBoolean("granted"),
+            grants = o.optString("grants").split(',').filter { it.isNotEmpty() }.toSet(),
             format = o.optInt("format", 1),
             manifest = o.optString("manifest").takeIf { it.isNotEmpty() }?.let { Base64.decode(it, Base64.NO_WRAP) },
         )
@@ -91,6 +94,7 @@ class ToolkitStore @Inject constructor(@ApplicationContext context: Context) {
                 .put("group", pair.groupId.toHexString())
                 .put("devices", pair.devices.joinToString(","))
                 .put("granted", pair.granted)
+                .put("grants", pair.grants.joinToString(","))
                 .put("format", pair.format)
                 .put("manifest", pair.manifest?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""),
         )

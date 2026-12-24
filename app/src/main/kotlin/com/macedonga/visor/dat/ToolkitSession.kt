@@ -168,7 +168,7 @@ class ToolkitSession @Inject constructor(
             // One recognition serves every app that listens: the first starts it, the last stops it.
             val first = opening.withLock { session.listeners++ == 0 }
             if (first) {
-                session.locale = runCatching { Dat.speechLocale(session.request(Dat.SPEECH, Dat.speechStart()).payload) }
+                runCatching { session.startSpeech(session.speechStartedAt); session.watchSpeech() }
                     .onFailure { session.speechFailed = true }.getOrThrow()
             }
             send(SpeechHeard.Language(session.locale))
@@ -361,6 +361,14 @@ class ToolkitSession @Inject constructor(
 
         @Volatile
         var speechFailed = false
+
+        // When recognition last started, and when it last said anything.
+        @Volatile
+        var speechStartedAt = 0L
+
+        @Volatile
+        private var speechHeardAt = 0L
+        private val starting = Mutex()
         val ended = CompletableDeferred<String>()
         private val started = CompletableDeferred<Dat.SessionStarted>()
         private val answers = ConcurrentHashMap<String, CompletableDeferred<Dat.Response>>()
@@ -457,6 +465,43 @@ class ToolkitSession @Inject constructor(
             }
         }
 
+        /** Starts recognition, unless it started again since [after]: two may ask for the same start. */
+        suspend fun startSpeech(after: Long) = starting.withLock {
+            if (speechStartedAt != after) return@withLock
+            locale = Dat.speechLocale(request(Dat.SPEECH, Dat.speechStart()).payload)
+            val now = System.currentTimeMillis()
+            speechStartedAt = now
+            speechHeardAt = now
+        }
+
+        private fun nextSpeech(after: Long) {
+            scope.launch {
+                delay(SPEECH_RESTART_MS)
+                if (listeners <= 0 || ended.isCompleted) return@launch
+                // Said to the listeners, who ask again: else they would wait on a deaf Display.
+                runCatching { startSpeech(after) }.onFailure { if (!ended.isCompleted) speechError("no next start: ${it.message}") }
+            }
+        }
+
+        /** The toolkit app can go quiet a minute after a start with no word of it (Meta's known issues): it is started again. */
+        fun watchSpeech() {
+            val watched = scope.launch {
+                while (listeners > 0 && !ended.isCompleted) {
+                    delay(SPEECH_LOOK_MS)
+                    val started = speechStartedAt
+                    val now = System.currentTimeMillis()
+                    if (listeners <= 0 || now - started < SPEECH_STALE_MS || now - speechHeardAt < SPEECH_QUIET_MS) continue
+                    runCatching { request(Dat.SPEECH, Dat.speechStop()) }
+                    nextSpeech(started)
+                    delay(SPEECH_RESTART_MS)
+                }
+            }
+            speechWatch?.cancel()
+            speechWatch = watched
+        }
+
+        private var speechWatch: Job? = null
+
         private fun speechError(why: String) {
             log.add("Toolkit: the Display's speech recognition failed: $why")
             speechFailed = true
@@ -469,17 +514,8 @@ class ToolkitSession @Inject constructor(
                 Dat.INPUT -> Dat.navigation(payload).forEach { navigations.tryEmit(it) }
                 Dat.SPEECH -> Dat.speech(payload)?.let { heard ->
                     // The toolkit app hears one utterance a start, as DAT's: while apps listen, Visor starts the next.
-                    if (heard.done && listeners > 0) {
-                        scope.launch {
-                            delay(SPEECH_RESTART_MS)
-                            if (listeners > 0 && !ended.isCompleted) {
-                                // Said to the listeners, who ask again: else they would wait on a deaf Display.
-                                runCatching { request(Dat.SPEECH, Dat.speechStart()) }.onFailure {
-                                    if (!ended.isCompleted) speechError("no next start: ${it.message}")
-                                }
-                            }
-                        }
-                    }
+                    speechHeardAt = System.currentTimeMillis()
+                    if (heard.done && listeners > 0) nextSpeech(speechStartedAt)
                     heard.error?.let { return speechError(it) }
                     speeches.tryEmit(this to heard)
                 }
@@ -551,6 +587,9 @@ class ToolkitSession @Inject constructor(
         const val REOPEN_MS = 3_000L
         const val REPEAT_MS = 30L
         const val SPEECH_RESTART_MS = 300L
+        const val SPEECH_LOOK_MS = 2_000L
+        const val SPEECH_STALE_MS = 50_000L
+        const val SPEECH_QUIET_MS = 4_000L
 
         // VideoPlaybackEvent errors: 1 URL_INVALID, 2 ALREADY_PLAYING, 3 PLAYBACK_FAILED, 4 INVALID_DIMENSIONS.
         val VIDEO_ERRORS = mapOf(1 to "invalid_url", 2 to "playback_failed", 3 to "playback_failed", 4 to "invalid_dimensions")

@@ -96,7 +96,7 @@ class Manifests @Inject constructor(
         if (now?.version != version) throw KitException(ErrorCode.FAILED, "The glasses did not take Visor's manifest (they hold version ${now?.version}).")
         val pair = ToolkitPair(
             authority.first.encoded, authority.second, version, now.salt, group, devices.map { it.publicKey.toHexString() }.toSet(),
-            granted = before?.granted ?: false, manifest = manifest,
+            granted = before?.granted ?: false, grants = before?.grants.orEmpty(), manifest = manifest,
         )
         store.save(serial, pair)
         log.add("Manifest: $version installed on $serial with ${devices.size} devices")

@@ -95,6 +95,7 @@ class Toolkit @Inject constructor(
         val (appKey, appPublic) = store.appKey()
         val current = store.pair(info.serial)
         if (current != null && current.granted && current.format == MANIFEST_FORMAT && manifests.devices(info.serial, address, info.build).map { it.publicKey.toHexString() }.toSet() == current.devices) {
+            grantNew(info.serial, current)
             return ToolkitReady(address, appKey, appPublic, current.version, current.salt)
         }
         // Asked once; after that the setup only shows how far it has come.
@@ -154,9 +155,19 @@ class Toolkit @Inject constructor(
         val pair = manifests.install(serial, address, build)
 
         step(ToolkitStep.PERMISSIONS)
-        val grants = GRANTS.map { permissionObject(context.packageName, "android.permission.$it", "ALWAYS") }
-        settings.readNamespace(PERMISSIONS_NAMESPACE, grants) ?: throw KitException(ErrorCode.FAILED, "The glasses did not take the toolkit's permissions.")
-        return pair.copy(granted = true).also { store.save(serial, it) }
+        if (!grant()) throw KitException(ErrorCode.FAILED, "The glasses did not take the toolkit's permissions.")
+        return pair.copy(granted = true, grants = GRANTS.toSet()).also { store.save(serial, it) }
+    }
+
+    private suspend fun grant(): Boolean =
+        settings.readNamespace(PERMISSIONS_NAMESPACE, GRANTS.map { permissionObject(context.packageName, "android.permission.$it", "ALWAYS") }) != null
+
+    /** A pair set up before Visor asked for all of [GRANTS] is given the rest, with no setup; not taken, it is tried again the next time. */
+    private suspend fun grantNew(serial: String, pair: ToolkitPair) {
+        if (pair.grants.containsAll(GRANTS)) return
+        val taken = grant()
+        if (taken) store.save(serial, pair.copy(grants = GRANTS.toSet()))
+        log.add("Toolkit: the glasses' permissions for ${GRANTS.joinToString()} ${if (taken) "given" else "not taken"}")
     }
 
     private suspend fun installToolkitApp(serial: String, release: String) {
@@ -256,8 +267,8 @@ class Toolkit @Inject constructor(
         private const val NOTIFICATION_ID = 7009
         private const val ASK_MS = 120_000L
 
-        /** The glasses' permissions the toolkit app checks for Visor's package. */
-        private val GRANTS = listOf("DEV_MODE", "IMU", "DISPLAY", "INPUTS")
+        /** The glasses' permissions the toolkit app checks for Visor's package. Speech needs the microphone's (Meta's SDK, 1.0). */
+        private val GRANTS = listOf("DEV_MODE", "IMU", "DISPLAY", "INPUTS", "MICROPHONE", "ASR")
 
         fun stepText(step: ToolkitStep): Int = when (step) {
             ToolkitStep.KEY -> R.string.toolkit_step_key
