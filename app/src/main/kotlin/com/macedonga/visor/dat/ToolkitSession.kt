@@ -400,6 +400,8 @@ class ToolkitSession @Inject constructor(
                     return
                 }
                 last = outcome.exceptionOrNull()
+                // Refused for want of a permission: asking again changes nothing.
+                (last as? KitException)?.takeIf { it.reason == DENIED }?.let { throw it }
                 delay(ADD_RETRY_MS)
             }
             throw KitException(ErrorCode.FAILED, "The toolkit app did not take the capability: ${last?.message}", reason = "toolkit_app")
@@ -422,9 +424,11 @@ class ToolkitSession @Inject constructor(
             answers.remove(id)
             when {
                 response == null -> throw KitException(ErrorCode.TIMEOUT, "The toolkit app did not answer.")
-                response.status != Dat.STATUS_OK -> throw KitException(
-                    ErrorCode.FAILED, "The toolkit app refused: ${response.error ?: response.denied ?: response.status}", reason = "toolkit_app",
-                )
+                response.status != Dat.STATUS_OK -> {
+                    val why = response.error ?: response.denied ?: "${response.status}"
+                    val denied = response.denied != null || ("permission" in why.lowercase() && "denied" in why.lowercase())
+                    throw KitException(ErrorCode.FAILED, "The toolkit app refused: $why", reason = if (denied) DENIED else "toolkit_app")
+                }
             }
             return response
         }
@@ -579,6 +583,7 @@ class ToolkitSession @Inject constructor(
 
     private companion object {
         const val SDK_VERSION = "1.0.1"
+        const val DENIED = "permission_denied"
         const val START_MS = 15_000L
         const val ANSWER_MS = 5_000L
         const val ADD_TRIES = 8

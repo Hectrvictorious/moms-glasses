@@ -9,6 +9,10 @@ import java.nio.ByteBuffer
  * `user_consent` (`ALWAYS`, `ONCE` or `NEVER`). The Display's permission bridge answers toolkit apps from them.
  */
 const val PERMISSIONS_NAMESPACE = "ecosystem_permissions"
+const val TYPE_PERMISSION = "permission_manifest"
+
+/** Whether this is a grant of [permission] to [app] that stands. */
+fun DriveObject.grants(app: String, permission: String): Boolean = uri == "${app}_$permission" && !deleted && "ALWAYS" in data
 
 /** A grant of [permission], such as `android.permission.DEV_MODE`, to [app], for [readNamespace]'s push. */
 fun permissionObject(app: String, permission: String, consent: String): PushObject {
@@ -19,5 +23,5 @@ fun permissionObject(app: String, permission: String, consent: String): PushObje
     b.putString("user_consent", consent)
     b.endMap(null, start)
     val out = b.finish()
-    return PushObject("${app}_$permission", "permission_manifest", ByteArray(out.remaining()).also { out.get(it) })
+    return PushObject("${app}_$permission", TYPE_PERMISSION, ByteArray(out.remaining()).also { out.get(it) })
 }

@@ -248,13 +248,18 @@ class GlassesSettings(private val connection: GlassesConnection, drive: RlDriveR
     /**
      * Every object the glasses hold in [namespace], read once, handing them [objects] on the way as
      * another replica would; for namespaces beyond the settings ones (contacts). Null when the glasses do not answer.
+     * [types]: the kinds of object asked for; a push of a kind not asked for counts its versions from zero again.
      */
-    suspend fun readNamespace(namespace: String, objects: List<PushObject> = emptyList()): List<DriveObject>? = reads.withLock {
+    suspend fun readNamespace(
+        namespace: String,
+        objects: List<PushObject> = emptyList(),
+        types: List<String> = listOf(TYPE_KV, TYPE_CONTACT, "contact_ranks", "sync_metadata"),
+    ): List<DriveObject>? = reads.withLock {
         if (connection.state.value.link != LinkState.READY || _state.value.unserved) return null
         val id = UUID.randomUUID().toString()
         val s = Sync(ConcurrentHashMap(mapOf(id to namespace)), push = mapOf(namespace to objects))
         sync = s
-        connection.submit { it.sendOnService(SVC_RLDRIVE, MT_SYNC_MESSAGE, buildSync(namespace, id, 0, types = listOf(TYPE_KV, TYPE_CONTACT, "contact_ranks", "sync_metadata"))) }
+        connection.submit { it.sendOnService(SVC_RLDRIVE, MT_SYNC_MESSAGE, buildSync(namespace, id, 0, types = types)) }
         val finished = withTimeoutOrNull(READ_TIMEOUT_MILLIS) { s.done.await() } != null && !s.refused
         sync = null
         // Round 1 holds every object; without it what they hold is not known.

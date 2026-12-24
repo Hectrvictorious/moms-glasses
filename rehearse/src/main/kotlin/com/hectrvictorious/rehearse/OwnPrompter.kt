@@ -4,6 +4,7 @@ import com.hectrvictorious.rehearse.follow.Follower
 import com.hectrvictorious.rehearse.follow.Manuscript
 import com.hectrvictorious.rehearse.follow.PrompterLines
 import com.hectrvictorious.rehearse.glasses.Teleprompter
+import com.macedonga.visor.kit.KitException
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.InputAction
 import com.macedonga.visor.kit.protocol.InputSource
@@ -40,7 +41,7 @@ import kotlinx.coroutines.sync.withLock
  * window shows short lines: the one he is on in amber, the one before dimmed, and five more after it, so he reads on
  * while the glasses catch up. It moves a line at a time; a swipe on the touchpad or the band moves it a line too.
  * Shown again within the hour, the same sermon goes on from where it was, unless it was closed on purpose. Where the
- * Display stops hearing him, his phone can hear for it ([hear]). Where it can't draw the window or never hears for
+ * Display stops hearing him, his phone can hear for it ([hear]). Where it can't draw the window or won't hear for
  * apps, [fallback] (Meta's own teleprompter) takes the sermon.
  */
 class OwnPrompter(
@@ -79,7 +80,7 @@ class OwnPrompter(
         if (lines.size == 0) throw IllegalStateException("There are no words in it.")
         refusal(v)?.let { why -> return@withLock onMeta(title, text, why) }
         val from = resumeAt(text, manuscript.words.size)
-        val next = Reader(v, text, manuscript, lines, from)
+        val next = Reader(v, title, text, manuscript, lines, from)
         try {
             next.draw()
         } catch (x: CancellationException) {
@@ -127,6 +128,19 @@ class OwnPrompter(
         _showing.value = true
     }
 
+    private suspend fun handOver(from: Reader, title: String, text: String, why: String?) = turns.withLock {
+        if (reader !== from) return@withLock
+        stop()
+        place = null
+        try {
+            onMeta(title, text, "the Display refused to hear for apps ($why)")
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            say("prompter: Meta's own didn't show (${x.message})")
+        }
+    }
+
     private suspend fun stop() {
         reading?.cancelAndJoin()
         reading = null
@@ -170,6 +184,7 @@ class OwnPrompter(
 
     private inner class Reader(
         private val v: Visor,
+        private val title: String,
         private val text: String,
         manuscript: Manuscript,
         private val lines: PrompterLines,
@@ -245,6 +260,11 @@ class OwnPrompter(
                     if (gone) return
                     failures++
                     say("prompter: hearing failed (${x.message})")
+                    // The Display won't let apps hear him: Meta's own teleprompter follows his voice without asking.
+                    if (refused(x) && !phoneHears()) {
+                        scope.launch { handOver(this@Reader, title, text, x.message) }
+                        return
+                    }
                     if (failures >= MAX_FAILURES) {
                         _trouble.value = x.message ?: x.javaClass.simpleName
                         if (!phoneHears()) view.update { it.copy(deaf = true) }
@@ -253,6 +273,9 @@ class OwnPrompter(
                 delay(RETRY_MS * failures.coerceIn(1, MAX_FAILURES))
             }
         }
+
+        private fun refused(x: Exception): Boolean =
+            (x as? KitException)?.reason == DENIED || x.message.orEmpty().let { "permission" in it && "denied" in it }
 
         private fun hearing() {
             _trouble.value = null
@@ -341,6 +364,9 @@ class OwnPrompter(
         const val LEAD_WORDS = 2
         const val MAX_FAILURES = 5
         const val RETRY_MS = 1_000L
+
+        /** The reason of a refusal for want of a permission on the glasses. */
+        const val DENIED = "permission_denied"
 
         /** How long after the phone last heard him the Display's own hearing counts again. */
         const val PHONE_MS = 10_000L

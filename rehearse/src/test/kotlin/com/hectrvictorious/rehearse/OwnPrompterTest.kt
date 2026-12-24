@@ -1,7 +1,9 @@
 package com.hectrvictorious.rehearse
 
 import com.hectrvictorious.rehearse.follow.Words
+import com.macedonga.visor.kit.KitException
 import com.macedonga.visor.kit.Visor
+import com.macedonga.visor.kit.protocol.ErrorCode
 import com.macedonga.visor.kit.protocol.InputAction
 import com.macedonga.visor.kit.protocol.InputSource
 import com.macedonga.visor.kit.protocol.KitInternal
@@ -155,6 +157,22 @@ class OwnPrompterTest {
         }
         deaf.close()
         assertEquals(null, deaf.trouble.value)
+    }
+
+    @Test
+    fun refusedTheMicrophoneMetasTeleprompterTakesOver() = runBlocking {
+        connect()
+        val refused = OwnPrompter(
+            { visor }, scope, { said += it }, clock = { now },
+            ears = { flow { throw KitException(ErrorCode.FAILED, "permission ASR denied", reason = "permission_denied") } },
+        )
+        refused.show(TITLE, SERMON)
+        until("on Meta's teleprompter") { fake.display.prompter.value == SERMON }
+        assertEquals(true, fake.display.prompterStyle?.followVoice)
+        until("our window gone") { fake.display.layout.value == null }
+        assertTrue(refused.showing.value)
+        refused.close()
+        assertEquals(null, fake.display.prompter.value)
     }
 
     @Test

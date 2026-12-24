@@ -16,8 +16,11 @@ import com.macedonga.visor.core.identity.appstore.grantEntitlement
 import com.macedonga.visor.core.media.AirshipReceiver
 import com.macedonga.visor.core.media.AppInstall
 import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.core.settings.DriveObject
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.settings.PERMISSIONS_NAMESPACE
+import com.macedonga.visor.core.settings.TYPE_PERMISSION
+import com.macedonga.visor.core.settings.grants
 import com.macedonga.visor.core.settings.permissionObject
 import com.macedonga.visor.kit.KitException
 import com.macedonga.visor.kit.protocol.ErrorCode
@@ -84,6 +87,9 @@ class Toolkit @Inject constructor(
 
     private val setup = Mutex()
     private var answer: CompletableDeferred<Boolean>? = null
+
+    // The pair asked in this run to take the grants it lacked.
+    private var grantTried: String? = null
 
     /** The active pair, set up, or a [KitException] saying why not. [app] is the name the request shows. */
     suspend fun ready(app: String): ToolkitReady = setup.withLock {
@@ -155,19 +161,31 @@ class Toolkit @Inject constructor(
         val pair = manifests.install(serial, address, build)
 
         step(ToolkitStep.PERMISSIONS)
-        if (!grant()) throw KitException(ErrorCode.FAILED, "The glasses did not take the toolkit's permissions.")
-        return pair.copy(granted = true, grants = GRANTS.toSet()).also { store.save(serial, it) }
+        val held = grant() ?: throw KitException(ErrorCode.FAILED, "The glasses did not take the toolkit's permissions.")
+        return pair.copy(granted = true, grants = held).also { store.save(serial, it) }
     }
 
-    private suspend fun grant(): Boolean =
-        settings.readNamespace(PERMISSIONS_NAMESPACE, GRANTS.map { permissionObject(context.packageName, "android.permission.$it", "ALWAYS") }) != null
+    /** Gives Visor what it lacks of [GRANTS]; returns what the glasses hold on a read after it, null when they don't answer. */
+    private suspend fun grant(): Set<String>? {
+        val types = listOf(TYPE_PERMISSION, "sync_metadata")
+        val before = held(settings.readNamespace(PERMISSIONS_NAMESPACE, types = types) ?: return null)
+        val lacking = GRANTS - before
+        if (lacking.isEmpty()) return before
+        settings.readNamespace(PERMISSIONS_NAMESPACE, lacking.map { permissionObject(context.packageName, "android.permission.$it", "ALWAYS") }, types) ?: return null
+        val after = held(settings.readNamespace(PERMISSIONS_NAMESPACE, types = types) ?: return null)
+        log.add("Toolkit: the glasses' permissions for Visor: held ${before.joinToString().ifEmpty { "none" }}; gave ${lacking.joinToString()}; now held ${after.joinToString().ifEmpty { "none" }}")
+        return after
+    }
 
-    /** A pair set up before Visor asked for all of [GRANTS] is given the rest, with no setup; not taken, it is tried again the next time. */
+    private fun held(objects: List<DriveObject>): Set<String> =
+        GRANTS.filterTo(mutableSetOf()) { name -> objects.any { it.grants(context.packageName, "android.permission.$name") } }
+
+    /** A pair set up before Visor asked for all of [GRANTS] is given the rest, with no setup; not taken, it is tried again in the next run. */
     private suspend fun grantNew(serial: String, pair: ToolkitPair) {
-        if (pair.grants.containsAll(GRANTS)) return
-        val taken = grant()
-        if (taken) store.save(serial, pair.copy(grants = GRANTS.toSet()))
-        log.add("Toolkit: the glasses' permissions for ${GRANTS.joinToString()} ${if (taken) "given" else "not taken"}")
+        if (grantTried == serial || pair.grants.containsAll(GRANTS)) return
+        val held = grant() ?: return log.add("Toolkit: the glasses did not answer about their permissions")
+        grantTried = serial
+        store.save(serial, pair.copy(grants = held))
     }
 
     private suspend fun installToolkitApp(serial: String, release: String) {
@@ -267,7 +285,7 @@ class Toolkit @Inject constructor(
         private const val NOTIFICATION_ID = 7009
         private const val ASK_MS = 120_000L
 
-        /** The glasses' permissions the toolkit app checks for Visor's package. Speech needs the microphone's (Meta's SDK, 1.0). */
+        /** The glasses' permissions the toolkit app checks for Visor's package. Speech is refused without ASR. */
         private val GRANTS = listOf("DEV_MODE", "IMU", "DISPLAY", "INPUTS", "MICROPHONE", "ASR")
 
         fun stepText(step: ToolkitStep): Int = when (step) {
