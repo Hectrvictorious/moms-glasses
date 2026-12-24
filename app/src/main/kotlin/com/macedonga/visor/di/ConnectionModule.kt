@@ -2,6 +2,7 @@ package com.macedonga.visor.di
 
 import android.content.Context
 import com.macedonga.visor.BuildConfig
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.band.DeviceLease
 import com.macedonga.visor.connection.AndroidTransportFactory
 import com.macedonga.visor.connection.BloksRelay
@@ -297,6 +298,7 @@ object ConnectionModule {
         apps = kitVoices,
         handset = line,
         wakePhrases = { ownWakePhrases(context, connection.pair.value) },
+        own = JOSH,
     )
 
     @Provides

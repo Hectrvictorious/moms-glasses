@@ -98,6 +98,10 @@ class Assistant(
     private val handset: Handset? = null,
     /** The wearer's own wake phrases ("Super Twila"), which the phone hears at the start of a call asked for. */
     private val wakePhrases: () -> List<String> = { emptyList() },
+    /** The wearer looks after this phone themselves: what went wrong is said with how to fix it. */
+    private val own: Boolean = false,
+    /** How each spoken question went, for a health record. */
+    private val heard: (VoiceMoment) -> Unit = {},
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -234,8 +238,9 @@ class Assistant(
                         else -> {
                             if (onlyWake(text)) return@launch
                             if (interaction !in l.partnerTurns) {
-                                withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() }
-                                settle(lastWord)
+                                // Glasses that leave every question to the server keep the microphone open (#170): no transcript of theirs is coming.
+                                if (withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() } != null) settle(lastWord)
+                                else say("The glasses kept their microphone open: answering without waiting for it")
                             }
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
@@ -1116,17 +1121,18 @@ class Assistant(
             }
             return
         }
-        if (doneWithoutModel(intent)) return
+        if (doneWithoutModel(intent, transcript)) return
         dispatch(l, interaction, transcript, intent, slots, visual, body, toolbox(l, m))
     }
 
     /** An intent the glasses or the phone carry out themselves, with nothing for the model to answer: true when [intent] is one. */
-    private fun doneWithoutModel(intent: String): Boolean {
+    private fun doneWithoutModel(intent: String, transcript: String): Boolean {
         when (intent) {
             // The glasses fulfil this one themselves, by switching the session to Live AI; an answer would talk over it.
             "IN:START_LIVE_AI" -> say("Live AI asked for; the glasses start it themselves")
             // "Hey Meta" and nothing after it: the glasses close the turn at once.
-            "IN:WAKE_WORD" -> Unit
+            // More than the wake phrase is a question, whatever the glasses made of it.
+            "IN:WAKE_WORD" -> if (transcript.isNotBlank() && !onlyWake(transcript)) return false
             // Meta's server answers these with an action Visor cannot write; the phone starts and stops it itself.
             "IN:START_CONVERSATION_FOCUS", "IN:STOP_CONVERSATION_FOCUS", "IN:PAUSE_CONVERSATION_FOCUS", "IN:RESUME_CONVERSATION_FOCUS" -> {
                 say("Conversation focus: $intent")
@@ -1338,6 +1344,10 @@ class Assistant(
         } catch (error: Exception) {
             say("Could not answer: ${error.message}")
             update(interaction) { it.copy(problem = error.why()) }
+            // The words needed the model; that it failed is said without it.
+            if (error !is CancellationException && interaction !in l.closed) {
+                runCatching { deliver(l, interaction, transcript, fallback(spoken(l), troubleOf(error, store.config.value.hasModel))) }
+            }
         } finally {
             setPhase(l, AssistantPhase.LISTENING)
         }
@@ -1371,6 +1381,7 @@ class Assistant(
         }
         setPhase(l, AssistantPhase.THINKING)
         var problem = ""
+        var trouble: Trouble? = null
         // During the Live every question comes with the picture: the wearer is showing it.
         val live = if (store.config.value.vision) runCatching { liveFrame() }.getOrNull()?.let { toModelJpeg(it) } else null
         if (live != null) say("Answering with the Live view's picture")
@@ -1426,7 +1437,8 @@ class Assistant(
                 Reply(DONE, actions = acted)
             } else {
                 problem = error.why()
-                Reply(fallback(spoken(l)))
+                trouble = troubleOf(error, store.config.value.hasModel).also { say("Trouble: $it") }
+                Reply(fallback(spoken(l), trouble))
             }
         }
         val text = reply.text
@@ -1435,6 +1447,7 @@ class Assistant(
         if (l.simplified && interaction !in l.partnerTurns) waiting.cancel()
         val modelMs = System.currentTimeMillis() - started
         if (problem.isNotEmpty()) say("The model did not answer: $problem")
+        runCatching { heard(VoiceMoment(trouble, modelMs)) }
         if (interaction in l.closed || (interaction in l.partnerTurns && (link !== l || !l.partnerCanAnswer(interaction)))) {
             waiting.cancel()
             say("The glasses closed this turn before the answer was ready (${modelMs / 1000} s); not sending it")
@@ -1566,7 +1579,7 @@ class Assistant(
             brain.answer(question, spoken(l), pastOf(sub), image, liveAiNote())
         } catch (error: Exception) {
             problem = error.why()
-            Reply(fallback(spoken(l)))
+            Reply(fallback(spoken(l), troubleOf(error, store.config.value.hasModel)))
         }
         val text = reply.text
         update(sub) { it.copy(answer = text, problem = problem, modelMs = System.currentTimeMillis() - started, remembered = reply.remembered, actions = reply.actions) }
@@ -1847,9 +1860,10 @@ class Assistant(
         if (pcm < (ms - PLAYED_SLACK_MS) * PCM_BYTES_PER_MS) say("The glasses played only ${pcm / PCM_BYTES_PER_MS} ms of $ms ms")
     }
 
-    private fun fallback(locale: Locale): String {
+    private fun fallback(locale: Locale, trouble: Trouble): String {
+        if (locale.language == "en") return troubleWords(trouble, own)
         val (none, sorry) = FALLBACKS[locale.toLanguageTag().substringBefore('-')] ?: FALLBACKS.getValue("en")
-        return if (store.config.value.hasModel) sorry else none
+        return if (trouble == Trouble.NO_MODEL) none else sorry
     }
 
     /** Ask the model from the phone, without the glasses or the diary. */
@@ -2022,7 +2036,8 @@ class Assistant(
         const val OWN_RECOGNITION_GRACE_MS = 1_200L
         // From the glasses' question to the phone's own words for it, in a language the glasses do not hear.
         const val HEARD_WAIT_MS = 8_000L
-        const val MIC_END_WAIT_MS = 10_000L
+        // Glasses that never close their microphone time out on a longer wait (#170).
+        const val MIC_END_WAIT_MS = 4_000L
         const val SESSION_USE_CASE = 7L
         const val LIVE_AI_USE_CASE = 3L
         const val REMOTE_SUCCESS = 12L

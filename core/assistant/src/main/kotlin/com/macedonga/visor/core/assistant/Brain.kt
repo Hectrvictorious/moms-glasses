@@ -21,6 +21,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -696,8 +697,22 @@ class Brain(
         if (f.completionTokens) put("max_completion_tokens", remove("max_tokens"))
     }
 
+    /** [postOnce], asked again when the connection dropped or the server was busy: tools run here, so nothing is done twice. */
+    private suspend fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+        for (wait in RETRY_WAITS_MS) {
+            try {
+                return postOnce(url, headers, body)
+            } catch (error: Exception) {
+                if (!passing(error)) throw error
+                timing?.invoke("asking again after: ${error.message ?: error::class.simpleName}")
+                delay(wait)
+            }
+        }
+        return postOnce(url, headers, body)
+    }
+
     /** Cancelled with its turn: a blocking read ignores cancellation, so the connection is closed under it. */
-    private suspend fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject = suspendCancellableCoroutine { call ->
+    private suspend fun postOnce(url: String, headers: Map<String, String>, body: JSONObject): JSONObject = suspendCancellableCoroutine { call ->
         val http = URL(url).openConnection() as HttpURLConnection
         // disconnect can wait on the read it ends, so not on the cancelling thread.
         call.invokeOnCancellation { thread { http.disconnect() } }
@@ -733,6 +748,8 @@ class Brain(
     )
 
     private companion object {
+        /** Before the second and the third try. */
+        val RETRY_WAITS_MS = longArrayOf(500, 1_500)
         val CAMERA_WORD_SPACES = Regex("[\\s\\p{Z}]+")
         val CAMERA_WAKE_PREFIX = Regex("^hey meta(?:, ?| )")
 
