@@ -288,6 +288,7 @@ class Glasses(context: Context) {
         prompter = { if (display) sermonScreen else null },
         scope = scope,
         phone = { phoneClaude },
+        duet = { phoneDuet },
         window = { if (display) listScreen else null },
         boat = { boat },
         boatWindow = { if (display) boatScreen else null },
@@ -299,6 +300,9 @@ class Glasses(context: Context) {
 
     /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
     @Volatile var phoneClaude: (() -> String)? = null
+
+    /** The same for the Claude Duet app, for the phone_duet tool. */
+    @Volatile var phoneDuet: (() -> String)? = null
 
     private val _nudging = MutableStateFlow(prefs.getBoolean(NUDGE, false))
 

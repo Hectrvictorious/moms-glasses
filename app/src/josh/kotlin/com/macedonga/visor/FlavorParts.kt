@@ -113,6 +113,7 @@ fun startFlavor(app: Application, kit: KitHost) {
     }
     val glasses = JoshParts.glasses(app)
     glasses.phoneClaude = { PhoneClaude.open(app) }
+    glasses.phoneDuet = { PhoneClaude.openDuet(app) }
     // Before the first connection, which offers Claude the tools: his phone's screen on the Display.
     glasses.phoneScreen = PhoneScreenHelper(app)
     // The test phone runs a pretend Visor beside a debug build; otherwise the glasses are this app's own.
@@ -180,6 +181,12 @@ fun FlavorHomeCard(modifier: Modifier) {
                 color = Visor.colors.textSecondary,
             )
         }
+        WidePill("Talk to Duet", { PhoneClaude.openDuet(context) }, Modifier.fillMaxWidth())
+        Text(
+            "Opens Duet on your phone. Tap its sound wave button, then talk.",
+            style = Visor.type.label,
+            color = Visor.colors.textSecondary,
+        )
         WidePill("Talk to Claude on the phone", { PhoneClaude.open(context) }, Modifier.fillMaxWidth())
         if (PhoneClaude.installed(context) && !PhoneClaude.isAssistant(context)) {
             Text(

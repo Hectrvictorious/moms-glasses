@@ -472,10 +472,10 @@ def main():
     check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
-    # Thirteen inside the glasses app: the Claude app on the phone, and the phone's own screen on the Display.
-    check("Claude has the sixteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+    # Seventeen inside the glasses app: the Claude app and Duet on the phone, and the phone's own screen on the Display.
+    check("Claude has the seventeen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
                                                             "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close", "text_show", "picture_show", "screen_clear",
-                                                            "phone_claude", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
+                                                            "phone_claude", "phone_duet", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
     before = posts()
