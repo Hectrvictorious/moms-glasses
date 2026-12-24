@@ -101,7 +101,7 @@ shares this repository, the build and the release key, nothing else. It works be
   typing (`mom/`, `Mom.kt`, `ui/MomScreens.kt`). Paired once with her code from his page, or by sharing that text to the
   app. The code is sealed with an Android Keystore key and never shown or backed up. A look ends when he leaves the
   tab or the app.
-- **Connect to my glasses** runs the connection under a quiet notification (`GlassesService`), and brings it back
+- **Connect to my glasses** (tests only: inside the glasses app it is always on, and has no page) runs the connection under a quiet notification (`GlassesService`), and brings it back
   after a restart. Visor asks once to allow "What the Display shows" and "Tools for the assistant's model".
 - **Releases.** Push a tag such as `glasses-v0.1.0`. The **Josh's Glasses release** workflow builds
   `joshs-glasses-0.1.0.apk` and publishes it without marking it the latest release, so Super Twila's updates are
@@ -117,6 +117,9 @@ shares this repository, the build and the release key, nothing else. It works be
 
 GitHub's **Sync fork** brings in Visor's fixes. The files above are the only ones changed, so a conflict, if any, shows
 up there. After a sync, push a new tag.
+
+The fork's base is Visor of November 21 2026 (303b6803). Taken by hand since then: d40a2633, 390b9b3f, fb3d0c43, d9140612,
+285042b5, 152d7acd, d839882c, b486e503, d940898b, 0aceffb3 and c5948ac0.
 
 ## Trying it on the glasses
 
