@@ -778,6 +778,8 @@ def main():
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
 
     # 13. Send log to Claude: one tap hands the log on. There's no Claude app here, so Android's share sheet opens and shows it.
+    # The home hides the gesture handle; Android's one-time note about that can come up over it and take the tap.
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     broadcast(UPDATES, "test.ONBOARDED")
     adb("shell", "am", "start", "-W", "-n", MAIN)
     at = mark("Visor")
