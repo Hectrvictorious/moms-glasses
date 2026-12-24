@@ -24,6 +24,10 @@ data class MomReport(
     val app: String? = null,
     /** "connected", "connecting", "off" or "none" (no glasses set up). */
     val link: String? = null,
+    /** When her glasses were last connected, while they aren't; null when never, or from an older Super Twila. */
+    val linkedAt: Long? = null,
+    /** Bluetooth is on in her phone. */
+    val bluetooth: Boolean? = null,
     val worn: Boolean? = null,
     /** Hearing help: "on", "paused" or "off". */
     val focus: String? = null,
@@ -75,6 +79,7 @@ data class MomReport(
         fun read(json: String): MomReport? = obj(json)?.let { o ->
             MomReport(
                 kind = o.text("kind") ?: return null, t = o.long("t") ?: return null, app = o.text("app"), link = o.text("link"),
+                linkedAt = o.long("linkedAt"), bluetooth = o.bool("bluetooth"),
                 worn = o.bool("worn"), focus = o.text("focus"), keep = o.text("keep"), boost = o.int("boost"),
                 model = o.text("model"), style = o.text("style"), allAround = o.text("allAround"), battery = o.int("battery"),
                 charging = o.bool("charging"), phone = o.int("phone"), newer = o.text("newer"), installs = o.bool("installs"),

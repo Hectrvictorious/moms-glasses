@@ -11,6 +11,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import com.hectrvictorious.rehearse.mom.Alarm
 import com.hectrvictorious.rehearse.mom.MomReport
 import com.hectrvictorious.rehearse.mom.alarm
@@ -23,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Reads Mom's phone's reports now and then with the app closed, and tells Josh of serious trouble only: her key refused,
- * hearing help that won't start, or nothing from her phone for a day. Each at most once a day.
+ * hearing help that won't start, Bluetooth off, or nothing from her glasses or phone for a day. Each at most once a day.
  */
 class MomWatch : JobService() {
     private var job: Job? = null
@@ -51,20 +52,22 @@ class MomWatch : JobService() {
         prefs.edit().putLong(HEARD, heard).apply()
         val alarm = alarm(report, heard, System.currentTimeMillis()) ?: return
         val today = LocalDate.now().toString()
-        if (prefs.getString(alarm.key, null) == today) return
+        // Not allowed to speak, it isn't said: the Mom tab has the button that allows it.
+        if (prefs.getString(alarm.key, null) == today || !allowed(this)) return
         prefs.edit().putString(alarm.key, today).apply()
         say(alarm)
     }
 
     private fun say(alarm: Alarm) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Mom's glasses need help", NotificationManager.IMPORTANCE_DEFAULT))
+        channel(manager)
         val open = PendingIntent.getActivity(
             this, NOTE, Intent(this, RehearseActivity::class.java).putExtra(RehearseActivity.EXTRA_TAB, MOM_TAB),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // One notice for each kind of trouble, so a second never takes the first one's place.
         manager.notify(
-            NOTE,
+            alarm.key, NOTE,
             Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle(alarm.title)
@@ -83,6 +86,20 @@ class MomWatch : JobService() {
         private const val PREFS = "mom_watch"
         private const val HEARD = "heard"
         private const val CHANNEL = "mom_trouble"
+
+        private fun channel(manager: NotificationManager) =
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Mom's glasses need help", NotificationManager.IMPORTANCE_DEFAULT))
+
+        /** Whether an alert would show: this app's notifications are on, and this kind of them. */
+        fun allowed(context: Context): Boolean {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            channel(manager)
+            return manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        /** This app's notification settings, for when Android no longer asks. */
+        fun settings(context: Context): Intent =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
 
         fun start(context: Context) {
             val jobs = context.getSystemService(JobScheduler::class.java)

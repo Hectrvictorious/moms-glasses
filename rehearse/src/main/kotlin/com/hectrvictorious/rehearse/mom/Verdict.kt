@@ -36,10 +36,12 @@ fun verdict(r: MomReport?, now: Long): Verdict {
     val v = r.voice
     return when {
         r.link == "none" -> Verdict("No glasses are set up on her phone", Tone.BAD, "They need pairing again in Super Twila.", Fix.Look("See her screen", page("home")))
+        r.bluetooth == false ->
+            Verdict("Bluetooth is off on her phone", Tone.BAD, "Her glasses can't connect until it is on. Her Super Twila home screen has a button for it.", Fix.Look("Open it on her phone", page("home")))
         v?.trouble == "key" || r.ai == "none" ->
             Verdict("Her glasses can't answer questions", Tone.BAD, if (r.ai == "none") "No AI key is set. Calls still work." else "Claude refused her key. Calls still work.", Fix.NewKey("Send her a new key"))
         v?.trouble == "credit" ->
-            Verdict("Her glasses can't answer questions", Tone.BAD, "The Claude account is out of credit. Calls still work.", Fix.Web("Add credit", BILLING))
+            Verdict("Her glasses can't answer questions", Tone.BAD, "The Claude account is out of credit. Calls still work. This clears once a question of hers is answered.", Fix.Web("Add credit", BILLING))
         r.link == "connected" && r.keep in setOf("refused", "gave_up", "bouncing") ->
             Verdict("Hearing help won't stay on", Tone.BAD, "Turn it on from here. If it fails again, she can put the glasses in their case for a minute.", Fix.Ask("Turn hearing help on", Act.FOCUS_ON))
         r.calls != null && ("calls" in r.calls.split(',') || "contacts" in r.calls.split(',')) ->
@@ -61,7 +63,11 @@ fun verdict(r: MomReport?, now: Long): Verdict {
             Verdict("Most of her questions got no answer", Tone.WARN, "Last time: ${VOICE_TROUBLE[v.trouble] ?: "the reason is not known."}", CHECK)
         // It needs nobody, so it comes after whatever does.
         r.newer != null -> waiting(r.newer)
-        r.link != "connected" -> Verdict("All set", Tone.GOOD, "Her glasses are away. They connect by themselves when she puts them on.")
+        r.link != "connected" -> Verdict(
+            "Her glasses aren't connected", Tone.PLAIN,
+            (r.linkedAt?.let { "Last connected ${ago(it, now)}. " } ?: "") + "They connect by themselves when she puts them on. If she's wearing them now, try Reconnect.",
+            Fix.Ask("Reconnect", Act.RECONNECT),
+        )
         r.worn == false -> Verdict("All set", Tone.GOOD, "She isn't wearing them. Hearing help starts by itself when she does.")
         r.focus == "on" -> Verdict("All set", Tone.GOOD, "She's wearing them, and hearing help is on.")
         r.keep == "held_off" -> Verdict("Hearing help is off", Tone.WARN, KEEP[r.keep].orEmpty(), Fix.Ask("Turn hearing help on", Act.FOCUS_ON))
@@ -83,6 +89,10 @@ fun alarm(r: MomReport?, heardAt: Long, now: Long): Alarm? {
     if (r == null) return null
     val v = r.voice
     return when {
+        r.bluetooth == false -> Alarm("bluetooth", "Bluetooth is off on Mom's phone", "Her glasses can't connect until it is on.")
+        // Said for the first day only: she may simply not be using them.
+        r.link != "connected" && r.linkedAt != null && now - r.linkedAt in DAY_MS..2 * DAY_MS ->
+            Alarm("away", "Mom's glasses haven't connected for a day", "They may need charging, or she isn't wearing them.")
         v?.trouble == "key" -> Alarm("key", "Mom's glasses can't answer questions", "Claude refused her key. Send her a new one from the Mom tab.")
         v?.trouble == "credit" -> Alarm("credit", "Mom's glasses can't answer questions", "The Claude account is out of credit.")
         // It tries again by itself first: only a refusal that lasts is worth a word.

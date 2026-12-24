@@ -1,7 +1,11 @@
 package com.hectrvictorious.rehearse.ui
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -54,9 +58,11 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hectrvictorious.rehearse.Mom
+import com.hectrvictorious.rehearse.MomWatch
 import com.hectrvictorious.rehearse.mom.APP_NAMES
 import com.hectrvictorious.rehearse.mom.Act
 import com.hectrvictorious.rehearse.mom.Answer
@@ -139,6 +145,17 @@ private fun MomPhone(mom: Mom, link: MomLink) {
             now = System.currentTimeMillis()
         }
     }
+    val context = LocalContext.current
+    var alerts by remember { mutableStateOf(MomWatch.allowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        alerts = MomWatch.allowed(context)
+        onPauseOrDispose { }
+    }
+    val askAlerts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        alerts = MomWatch.allowed(context)
+        // Android asks only so often: then its own page has the switch.
+        if (!alerts) runCatching { context.startActivity(MomWatch.settings(context)) }
+    }
     val uris = LocalUriHandler.current
     val list = rememberLazyListState()
     // A look opens just under the buttons.
@@ -199,6 +216,15 @@ private fun MomPhone(mom: Mom, link: MomLink) {
             }
         }
         state.look?.let { look -> item(key = "look") { LookCard(mom, look) } }
+        if (!alerts) {
+            item(key = "alerts") {
+                Text("This phone can't alert you when her glasses need help: notifications are off.", style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) askAlerts.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else context.startActivity(MomWatch.settings(context))
+                }) { Text("Turn on alerts") }
+            }
+        }
         item {
             TextButton(onClick = { everything = !everything }) { Text(if (everything) "Show less" else "Everything else") }
         }

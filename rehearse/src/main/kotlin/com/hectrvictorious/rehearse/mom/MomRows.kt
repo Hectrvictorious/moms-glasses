@@ -16,7 +16,8 @@ fun rows(r: MomReport, now: Long): List<Row> {
         "none" -> "No glasses set up" to Tone.BAD
         else -> "Unknown" to Tone.PLAIN
     }
-    out += Row("Glasses", link.first, link.second)
+    val away = r.linkedAt?.let { "Last connected ${ago(it, now)}." }
+    out += Row("Glasses", link.first, link.second, listOfNotNull(if (r.bluetooth == false) "Bluetooth is off on her phone." else null, away).joinToString(" "))
     r.worn?.let { out += Row("Wearing them", if (it) "Yes" else "No") }
     val focus = when (r.focus) {
         "on" -> "On" to Tone.GOOD

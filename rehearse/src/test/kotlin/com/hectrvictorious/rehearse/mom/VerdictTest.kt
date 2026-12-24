@@ -17,7 +17,24 @@ class VerdictTest {
         val v = verdict(fine, now)
         assertEquals("All set", v.words)
         assertNull(v.fix)
-        assertEquals("All set", verdict(fine.copy(link = "off", sound = "phone", worn = null, focus = null, keep = "no_link"), now).words)
+    }
+
+    @Test
+    fun glassesThatArentConnectedAreNotAllSet() {
+        val away = fine.copy(link = "off", sound = "phone", worn = null, focus = null, keep = "no_link", bluetooth = true, linkedAt = now - 3 * 3_600_000)
+        val v = verdict(away, now)
+        assertEquals("Her glasses aren't connected", v.words)
+        assertEquals(Tone.PLAIN, v.tone)
+        assertTrue(v.note, v.note.startsWith("Last connected 3 h ago."))
+        assertEquals(Fix.Ask("Reconnect", Act.RECONNECT), v.fix)
+        assertEquals("Her glasses aren't connected", verdict(away.copy(link = "connecting", linkedAt = null, bluetooth = null), now).words)
+        val off = verdict(away.copy(bluetooth = false), now)
+        assertEquals("Bluetooth is off on her phone", off.words)
+        assertEquals(Tone.BAD, off.tone)
+        assertEquals("bluetooth", alarm(away.copy(bluetooth = false), now, now)?.key)
+        assertNull(alarm(away, now, now))
+        assertEquals("away", alarm(away.copy(linkedAt = now - 25 * 3_600_000), now, now)?.key)
+        assertNull(alarm(away.copy(linkedAt = now - 50 * 3_600_000), now, now))
     }
 
     @Test
@@ -59,9 +76,10 @@ class VerdictTest {
 
     @Test
     fun readsHerDayFromTheReport() {
-        val r = MomReport.read("""{"kind":"status","t":5,"voice":{"woke":9,"silent":2,"answered":6,"failed":1,"seconds":5,"trouble":"busy","troubleAt":4},"wake":"Hey SuperTwyla","settings":"","needs":"mic"}""")!!
+        val r = MomReport.read("""{"kind":"status","t":5,"link":"off","linkedAt":3,"bluetooth":false,"voice":{"woke":9,"silent":2,"answered":6,"failed":1,"seconds":5,"trouble":"busy","troubleAt":4},"wake":"Hey SuperTwyla","settings":"","needs":"mic"}""")!!
         assertEquals(VoiceDay(9, 2, 6, 1, 5, "busy", 4), r.voice)
         val rows = rows(r, 5)
+        assertEquals("Bluetooth is off on her phone. Last connected just now.", rows.single { it.name == "Glasses" }.note)
         assertEquals("6 of 7 answered", rows.single { it.name == "Questions in the last day" }.value)
         assertTrue(rows.single { it.name == "Allowed on her phone" }.note.contains("Microphone"))
         assertTrue(rows.none { it.name == "Settings" })
