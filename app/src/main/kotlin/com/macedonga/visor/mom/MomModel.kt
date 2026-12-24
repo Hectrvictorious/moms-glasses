@@ -102,6 +102,9 @@ class MomModel @Inject constructor(
         look()
     }
 
+    /** Josh sees the glasses as they are now, for the call she is about to make. */
+    fun tellJosh() = bridge.freshen()
+
     fun hearingOn() {
         focusAsked = System.currentTimeMillis()
         bridge.startFocus()

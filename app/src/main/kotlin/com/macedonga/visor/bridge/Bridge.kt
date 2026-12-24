@@ -14,6 +14,7 @@ import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.listModels
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.phone.CallHealth
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.update.SelfInstall
 import com.macedonga.visor.update.Updates
 import com.macedonga.visor.update.newerThan
@@ -64,6 +65,7 @@ class Bridge @Inject constructor(
     private val installer: SelfInstall,
     private val screenHelper: ScreenHelperClient,
     private val calls: CallHealth,
+    private val voice: VoiceHealth,
     private val assistant: AssistantConfigStore,
 ) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
@@ -119,6 +121,11 @@ class Bridge @Inject constructor(
         if (joshKeys.isEmpty()) {
             log.add("Bridge: this build carries no key for Josh's page, so the bridge stays quiet")
             return
+        }
+        // Nobody should have to go looking for these: set once on their own, then left as Josh leaves them.
+        if (!prefs.getBoolean(READIED, false)) {
+            prefs.edit().putBoolean(READIED, true).apply()
+            putRight()
         }
         job = scope.launch(Dispatchers.IO) {
             bridgeScope = this
@@ -190,6 +197,10 @@ class Bridge @Inject constructor(
             callTroubleAt = trouble?.second,
             ai = if (assistant.config.value.hasModel) "ready" else "none",
             background = background(),
+            voice = voice.today(now),
+            wake = VoiceHealth.phrases(context).joinToString(", ").take(WAKE_CHARS).ifEmpty { null },
+            settings = Readiness.settings(assistant.config.value, keepOn = g.keep != KEEP_OFF).joinToString(","),
+            needs = Readiness.needs(context).joinToString(","),
             lines = BridgeRules.shared(log.lines.value).takeLast(STATUS_LINES).map { it.take(LINE_CHARS) },
         )
     }
@@ -425,6 +436,8 @@ class Bridge @Inject constructor(
             Acts.SCREEN_STILL -> if (visit.active) visit.heard()
             Acts.SCREEN_TAP, Acts.SCREEN_SWIPE, Acts.SCREEN_KEY, Acts.SCREEN_TYPE -> hands(ask)
             Acts.AI_KEY -> aiKey(ask)
+            Acts.GET_READY -> getReady(ask)
+            Acts.SCREEN_OPEN -> openPage(ask)
         }
     }
 
@@ -463,6 +476,49 @@ class Bridge @Inject constructor(
             "Her phone took the key ending ${key.takeLast(4)}, and Claude answered with it." +
                 (old?.let { " It replaced the key ending ${it.takeLast(4)}." } ?: ""),
         )
+    }
+
+    /** Her settings as she needs them; what was wrong before. */
+    private fun putRight(): List<String> {
+        val wrong = Readiness.settings(assistant.config.value, keepOn = glasses.now().keep != KEEP_OFF)
+        if (wrong.isEmpty()) return wrong
+        assistant.update(Readiness::ready)
+        if ("keep" in wrong) glasses.keepOn()
+        log.add("Bridge: set her settings right (${wrong.joinToString()})")
+        return wrong
+    }
+
+    /** Every setting as she needs it, and what is left that only a tap on her phone can allow. */
+    private suspend fun getReady(ask: Ask) {
+        val wrong = putRight()
+        if (wrong.isNotEmpty()) tell(glasses.now(), Spoken.READY)
+        val report = status(System.currentTimeMillis())
+        if (send(report)) reporter.sent(report, report.t)
+        val left = Readiness.needs(context).size
+        done(
+            ask, true,
+            (if (wrong.isEmpty()) "Her settings were already right." else "Her settings are right now.") +
+                if (left == 0) "" else " $left ${if (left == 1) "thing" else "things"} still to allow on her phone.",
+        )
+    }
+
+    /** One of [Acts.PAGES] on her screen, opened by the helper so that Josh doesn't have to find the way there. */
+    private suspend fun openPage(ask: Ask) {
+        val page = ask.text.orEmpty()
+        val why = when {
+            page !in Acts.PAGES -> "Her phone doesn't know that page."
+            !visit.active -> "You're not looking at her screen right now. Press See her screen first."
+            else -> {
+                val answer = screenHelper.call("open", page)
+                visit.touched()
+                when {
+                    answer?.getBoolean("ok") == true -> null
+                    answer?.getString("error")?.startsWith("unknown") == true -> "Her screen helper is older than her app and can't open pages yet. It updates by itself."
+                    else -> "That page didn't open on her phone."
+                }
+            }
+        }
+        done(ask, why == null, why ?: "Opened it on her screen.")
     }
 
     /** A tap, swipe, key or typing on her screen. Only a failure is answered: the next picture shows the rest. */
@@ -546,6 +602,20 @@ class Bridge @Inject constructor(
 
     fun reconnect() = glasses.reconnect()
 
+    /** She opened Get help from Josh: he gets the glasses as they are now, for the call that follows. */
+    fun freshen() {
+        val scope = bridgeScope ?: return
+        scope.launch {
+            val now = System.currentTimeMillis()
+            if (now - _state.value.sentAt < FRESH_MS) return@launch
+            val report = status(now)
+            if (allowed(report) && send(report)) {
+                reporter.sent(report, now)
+                counted()
+            }
+        }
+    }
+
     private fun remember(id: String) {
         seen += id
         while (seen.size > SEEN_KEPT) seen.remove(seen.first())
@@ -613,6 +683,8 @@ class Bridge @Inject constructor(
         Acts.SCREEN_KEY -> "press a button on her screen"
         Acts.SCREEN_TYPE -> "type on her screen"
         Acts.AI_KEY -> "set a new Claude key"
+        Acts.GET_READY -> "get her settings right"
+        Acts.SCREEN_OPEN -> "open a page on her screen"
         else -> act
     }
 
@@ -629,6 +701,10 @@ class Bridge @Inject constructor(
         const val STATUS_LINES = 8
         const val LINE_CHARS = 200
         const val LOG_LINES = 300
+        const val WAKE_CHARS = 60
+        const val FRESH_MS = 60_000L
+        const val KEEP_OFF = "switched_off"
+        const val READIED = "readied"
         const val SEEN_KEPT = 100
         const val CODE = "code"
         const val SEEN = "seen"
@@ -661,5 +737,6 @@ internal object Spoken {
     const val BOOST_UP = "Josh turned up the voice boost."
     const val BOOST_DOWN = "Josh turned down the voice boost."
     const val UPDATE = "Josh is updating your glasses app. Your hearing help will be back in about a minute."
+    const val READY = "Josh put your glasses app's settings right."
     const val SCREEN = "Josh is looking at your phone screen, to help."
 }

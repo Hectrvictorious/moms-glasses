@@ -16,13 +16,14 @@ data class AssistantConfig(
     // The model that writes each day's lines in the diary; empty, the answers' model.
     val linesModel: String = "",
     val baseUrl: String = "https://api.openai.com/v1",
-    val webSearch: Boolean = false,
+    val webSearch: Boolean = true,
     // Let a visual question use the glasses' camera.
     val vision: Boolean = true,
     // Let a partner-language voice command take a photo; it turns on the glasses' Robusta switch, not Developer mode.
     val voicePhotos: Boolean = false,
-    // Who says the answers: the glasses' own voice, the phone's engine streamed to them, or a cloud service.
-    val tts: TtsPath = TtsPath.GLASSES,
+    // Who says the answers: the glasses' own voice, the phone's engine streamed to them, or a cloud service. The
+    // glasses' own can keep the wearer waiting many seconds longer.
+    val tts: TtsPath = TtsPath.PHONE,
     // The cloud speech service, OpenAI compatible; the key stays out of backups like the model's.
     val ttsBaseUrl: String = "https://api.openai.com/v1",
     val ttsApiKey: String = "",
@@ -186,7 +187,7 @@ class AssistantConfigStore(context: Context) {
             voicePhotos = prefs.getBoolean("voice_photos", d.voicePhotos),
             // Before "tts", a boolean chose the glasses' voice or the phone's.
             tts = prefs.getString("tts", null)?.let { runCatching { TtsPath.valueOf(it) }.getOrNull() }
-                ?: if (prefs.getBoolean("glasses_voice", true)) TtsPath.GLASSES else TtsPath.PHONE,
+                ?: if (prefs.contains("glasses_voice")) { if (prefs.getBoolean("glasses_voice", true)) TtsPath.GLASSES else TtsPath.PHONE } else d.tts,
             ttsBaseUrl = prefs.getString("tts_base_url", d.ttsBaseUrl).orEmpty(),
             ttsApiKey = prefs.getString("tts_api_key", d.ttsApiKey).orEmpty(),
             ttsModel = prefs.getString("tts_model", d.ttsModel).orEmpty(),

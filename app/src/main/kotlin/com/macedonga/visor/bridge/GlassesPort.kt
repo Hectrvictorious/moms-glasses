@@ -46,6 +46,9 @@ interface GlassesPort {
     /** The voice boost, -2 to 2; glasses that are away take it when they connect. */
     fun setBoost(boost: Int)
 
+    /** Hearing help comes back on by itself from now on. */
+    fun keepOn()
+
     /** Try the glasses again now, starting the glasses service if it stopped. */
     fun reconnect()
 
@@ -96,6 +99,8 @@ class RealGlasses @Inject constructor(
         val (style, _) = features.focus.value
         features.tuneFocus(style, boost.coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME))
     }
+
+    override fun keepOn() = features.setKeepOn(true)
 
     override fun reconnect() = GlassesService.reconnect(context)
 

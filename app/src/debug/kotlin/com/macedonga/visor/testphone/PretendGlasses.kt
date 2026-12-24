@@ -25,6 +25,11 @@ class PretendGlasses(private val log: EventLog) : GlassesPort {
         log.add("Pretend glasses: voice boost $boost")
     }
 
+    override fun keepOn() {
+        state = state.copy(keep = "on")
+        log.add("Pretend glasses: hearing help kept on")
+    }
+
     override fun reconnect() {
         state = state.copy(link = GlassesNow.LINKED)
         log.add("Pretend glasses: connected again")

@@ -13,6 +13,7 @@ import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.settings.ownWakePhrases
 import com.macedonga.visor.update.Updates
 import dagger.hilt.android.AndroidEntryPoint
@@ -30,6 +31,7 @@ import org.json.JSONObject
  *     ... -a test.START
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
+ *     ... -a test.WOKE --es phrases "Hey SuperTwyla,hey muse"
  *     ... -a test.CALL --es said "call Josh"
  *     ... -a test.TOOL --es name messages --es input "{}"
  *     ... -a test.MODEL --es url http://10.0.2.2:8003/v1
@@ -43,6 +45,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
     @Inject lateinit var log: EventLog
 
     @Inject lateinit var line: PhoneLine
+
+    @Inject lateinit var voiceHealth: VoiceHealth
 
     @Inject lateinit var assistant: AssistantConfigStore
 
@@ -63,6 +67,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 assistant.update { it.copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = url, model = "pretend") }
                 log.add("Test phone: questions go to $url")
             }
+            // The glasses woke, and gave the wake phrases they listen for.
+            "WOKE" -> voiceHealth.woke(intent.getStringExtra("phrases").orEmpty().split(','))
             "START" -> context.startForegroundService(Intent(context, TestPhoneService::class.java))
             // As on her phone, set up long ago: the app opens on its home screen.
             "ONBOARDED" -> {

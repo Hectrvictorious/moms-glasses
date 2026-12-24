@@ -684,6 +684,19 @@ with sync_playwright() as p:
     step("voice boost up: answered", lambda: press("boost_up", "Voice boost is now +1."))
     step("voice boost up: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned up the voice boost.", 30))
     step("check now shows the new boost", lambda: (press("check", "Sent the latest."), TAB.rows_say("+1")))
+    step("everything Android asks for: the page names what's missing, or says everything", lambda: expect(page.locator("#rows")).to_contain_text("Allowed on her phone", timeout=SLOW))
+
+    def settings_right():
+        tell("GLASSES", "--es", "keep", "switched_off")
+        tell("WOKE", "--es", "phrases", "'Hey SuperTwyla,hey muse'")
+        press("get_ready", "Her settings are right now.")
+        wait_log("Pretend glasses said: Josh put your glasses app's settings right.", 30)
+        press("get_ready", "Her settings were already right.")
+        rows = page.locator("#rows")
+        expect(rows).to_contain_text("Hey SuperTwyla", timeout=SLOW)
+        assert "hey muse" not in rows.inner_text(), rows.inner_text()
+
+    step("get her settings right: done, she is told, and the page shows her real wake word", settings_right)
     step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now 0."))
 
     tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
@@ -801,6 +814,16 @@ with sync_playwright() as p:
         assert HELPER in on_top(), on_top()
 
     step("her screen: a tap meant for an older picture is not done", stale_tap)
+
+    def opens_pages():
+        for name, top in (("access", MAIN), ("notifications", "com.android.settings"), ("app", "com.android.settings"), ("home", MAIN)):
+            a = answer_to(page, send_ask(page, "screen_open", text=name))
+            assert a.get("ok") is True, (name, a)
+            wait_top(top)
+        a = answer_to(page, send_ask(page, "screen_open", text="elsewhere"))
+        assert a.get("ok") is False, a
+
+    step("her screen: the right page opens for him, and no other", opens_pages)
 
     def stop_looking():
         TAB.do("stop")

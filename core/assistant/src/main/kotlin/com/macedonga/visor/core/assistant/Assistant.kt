@@ -98,6 +98,8 @@ class Assistant(
     private val handset: Handset? = null,
     /** The wearer's own wake phrases ("Super Twila"), which the phone hears at the start of a call asked for. */
     private val wakePhrases: () -> List<String> = { emptyList() },
+    /** The glasses woke to a wake word, and the phrases they listen for as they give them. */
+    private val woke: (List<String>) -> Unit = {},
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -873,6 +875,7 @@ class Assistant(
         }
         say("Start interaction ${deep(fields)}")
         val serverAsrContext = fields[18].asStruct()
+        if (fields[3] == WAKE_WORD_INVOCATION) woke((serverAsrContext[44] as? List<*>).orEmpty().map { it.asText() }.filter { it.isNotBlank() })
         if (serverAsrContext[30].asText().startsWith("3p_")) {
             startPartner(l, m0, id, serverAsrContext[40].asText())
         } else {
@@ -2010,6 +2013,7 @@ class Assistant(
         // ev57 field 11, invocationMethod: 1 for the wake word, 3 for the reply to an answer that asked something, 5 for
         // a question after any other answer.
         val FOLLOW_UP_INVOCATIONS = setOf(3L, 5L)
+        const val WAKE_WORD_INVOCATION = 1L
         const val FRESH_WINDOW_MS = 2 * 60_000L
         const val LOST_PHONE_WORDS = "I'm ringing your phone now. Listen for it."
         val WAKE_WORD_ONLY = Regex(

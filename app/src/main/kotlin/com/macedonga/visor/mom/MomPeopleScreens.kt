@@ -106,6 +106,7 @@ fun MomHelpScreen(onText: (Person, String) -> Unit, model: MomModel = hiltViewMo
     val view by model.view.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         model.readPeople()
+        model.tellJosh()
         onPauseOrDispose { }
     }
     DisposableEffect(Unit) { onDispose { model.forgetSaid() } }

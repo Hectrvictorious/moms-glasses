@@ -227,6 +227,11 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                 MainActivity.OPEN_META_AI -> MetaAiKey
                 MainActivity.OPEN_ACCOUNTS -> AccountsKey
                 MainActivity.OPEN_LIVE -> LiveKey
+                MainActivity.OPEN_ACCESS -> PhoneAccessKey
+                MainActivity.OPEN_HOME -> {
+                    while (backStack.size > 1) backStack.removeLastOrNull()
+                    return@collect
+                }
                 else -> return@collect
             }
             if (backStack.lastOrNull() == key) return@collect

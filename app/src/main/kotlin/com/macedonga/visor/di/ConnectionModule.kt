@@ -82,6 +82,7 @@ import com.macedonga.visor.notify.GlassesNotification
 import com.macedonga.visor.notify.NotifyIcons
 import com.macedonga.visor.phone.PhoneActions
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.outside.KitTools
 import com.macedonga.visor.outside.KitVoices
 import com.macedonga.visor.settings.ownWakePhrases
@@ -281,6 +282,7 @@ object ConnectionModule {
         kitTools: KitTools,
         chatGpt: ChatGptPlan,
         line: PhoneLine,
+        voiceHealth: VoiceHealth,
     ): Assistant = Assistant(
         context, connection, Voice(context), Brain(config, diary, hub, phone, kitTools, chatGpt, line), config, airship, diary,
         liveSession = live.wifiSession,
@@ -297,6 +299,7 @@ object ConnectionModule {
         apps = kitVoices,
         handset = line,
         wakePhrases = { ownWakePhrases(context, connection.pair.value) },
+        woke = voiceHealth::woke,
     )
 
     @Provides
