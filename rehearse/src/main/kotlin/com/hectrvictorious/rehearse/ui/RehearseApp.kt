@@ -279,9 +279,16 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.listen() else model.noMicrophone()
     }
+    // He stopped the phone's listening himself: it doesn't start on its own again for this sermon.
+    var hushed by remember(opened.id) { mutableStateOf(false) }
+    var forGlasses by remember(opened.id) { mutableStateOf(false) }
     val toggle = {
         when {
-            on -> model.stopListening()
+            on -> {
+                hushed = true
+                forGlasses = false
+                model.stopListening()
+            }
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> model.listen()
             else -> microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -293,6 +300,18 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     DisposableEffect(model) {
         model.alsoHeard = glasses::sermonHeard
         onDispose { model.alsoHeard = null }
+    }
+    // The glasses can't hear him: this phone listens for them by itself, until the sermon leaves the glasses. Only with
+    // this page in front, as Android gives the microphone to an app he can see.
+    LaunchedEffect(deaf != null, onDisplay) {
+        val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (deaf != null && onDisplay && !on && !hushed && allowed) {
+            forGlasses = true
+            model.listen()
+        } else if (!onDisplay && forGlasses) {
+            forGlasses = false
+            model.stopListening()
+        }
     }
     LaunchedEffect(on) {
         while (true) {

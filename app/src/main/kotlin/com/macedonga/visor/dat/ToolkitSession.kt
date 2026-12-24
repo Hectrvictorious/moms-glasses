@@ -509,6 +509,7 @@ class ToolkitSession @Inject constructor(
         }
 
         private fun event(e: Dat.Event) {
+            e.shutdown?.let { log.add("Toolkit: the toolkit app shut capability ${e.capability} down: $it") }
             val payload = e.payload ?: return
             when (e.capability) {
                 Dat.INPUT -> Dat.navigation(payload).forEach { navigations.tryEmit(it) }
