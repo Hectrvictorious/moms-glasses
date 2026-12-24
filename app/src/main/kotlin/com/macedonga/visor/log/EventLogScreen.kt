@@ -114,7 +114,7 @@ private fun LogRow(line: String) {
 }
 
 /** What the log came from: the first line of the file. */
-private fun head(): String {
+internal fun logHead(): String {
     val webView = WebView.getCurrentWebViewPackage()?.let { "${it.packageName} ${it.versionName}" } ?: "unknown"
     // A work profile or Samsung's Secure Folder is another user: what Visor saves there, the main gallery never shows.
     val user = android.os.Process.myUid() / 100_000
@@ -126,7 +126,7 @@ private fun head(): String {
 private fun report(context: Context, text: String): String {
     // The last Meta login's Bloks trace rides along: every call, request and failure of it.
     val trace = MetaLogin.traceFile(context).takeIf { it.exists() && it.length() > 0 }?.readText()
-    return head() + "\n\n" + text + "\n" + (trace?.let { "\n--- Bloks trace of the last Meta login ---\n$it" } ?: "")
+    return logHead() + "\n\n" + text + "\n" + (trace?.let { "\n--- Bloks trace of the last Meta login ---\n$it" } ?: "")
 }
 
 /** The log for mail or chat. */
@@ -140,7 +140,7 @@ private suspend fun share(context: Context, text: String) {
     val intent = Intent(Intent.ACTION_SEND)
         .setType("text/plain")
         .putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.settings_event_log))
-        .putExtra(Intent.EXTRA_TEXT, head())
+        .putExtra(Intent.EXTRA_TEXT, logHead())
         .putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(context, context.packageName + ".files", file))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(intent, null))

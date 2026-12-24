@@ -50,6 +50,7 @@ import com.macedonga.visor.josh.PhoneClaude
 import com.macedonga.visor.josh.PhoneScreenHelper
 import com.macedonga.visor.josh.PhoneScreenService
 import com.macedonga.visor.josh.SPARK
+import com.macedonga.visor.josh.SendLog
 import com.macedonga.visor.josh.SparkMark
 import com.macedonga.visor.kit.Visor as Kit
 import com.macedonga.visor.log.EventLog
@@ -138,7 +139,8 @@ fun FlavorHomeCard(modifier: Modifier) {
     val context = LocalContext.current
     val status = claudeStatus ?: return
     val phase by status.phase.collectAsStateWithLifecycle()
-    val connection = remember { EntryPointAccessors.fromApplication(context.applicationContext, JoshEntry::class.java).connection() }
+    val entry = remember { EntryPointAccessors.fromApplication(context.applicationContext, JoshEntry::class.java) }
+    val connection = remember { entry.connection() }
     val pair by connection.pair.collectAsStateWithLifecycle()
     val phrase = wakePhrase(context, pair)
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
@@ -199,6 +201,7 @@ fun FlavorHomeCard(modifier: Modifier) {
                 }
             })
         }
+        WidePill("Send log to Claude", { SendLog.open(context, entry.log()) }, Modifier.fillMaxWidth(), quiet = true)
         screenNote?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
         // Once, when he first asks for the phone's screen: Android's own switch for it.
         if (setup) {

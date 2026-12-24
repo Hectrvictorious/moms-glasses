@@ -764,7 +764,21 @@ def main():
     time.sleep(1)
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
 
-    # 13. Updates install themselves. A newer release of his on a pretend GitHub pops up a notice; its Install opens
+    # 13. Send log to Claude: one tap hands the log on. There's no Claude app here, so Android's share sheet opens and shows it.
+    broadcast(UPDATES, "test.ONBOARDED")
+    adb("shell", "am", "start", "-W", "-n", MAIN)
+    at = mark("Visor")
+    tapped = seek("Send log to Claude") and tap("text", "Send log to Claude")
+    shared = wait_log("Visor", r"Log shared from the home screen", 15, at) is not None
+    end = time.time() + 15
+    while on_top().startswith(PKG) and time.time() < end:
+        time.sleep(1)
+    check("Send log to Claude hands the log on in one tap", tapped and shared and on_top() and not on_top().startswith(PKG),
+          f"tapped={tapped} shared={shared} top={on_top()} {texts()}")
+    screenshot("glasses-send-log.png")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+    # 14. Updates install themselves. A newer release of his on a pretend GitHub pops up a notice; its Install opens
     # Android's switch for the app, once, and back from it the app is the new version with no other tap. Then, back on
     # the old version, the same release waits while the glasses are worn and goes on by itself once they've been away.
     if check("the test phone has the app's 9.0.0 and a 9.0.1 to update to", version() == "9.0.0" and NEW_APK.exists(), f"{version()} {NEW_APK}"):
