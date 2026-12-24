@@ -61,6 +61,17 @@ enum class Standing {
 /** What went wrong last: a table that did not go out, or a read the glasses did not answer. */
 enum class FeatureProblem { NOT_READ, NOT_SENT }
 
+/** Meta's all-around hearing on a pair: its audio chip can't, Meta leaves it off for the pair, Meta offers it, or not known. */
+enum class AllAround { CHIP, OFF, OFFERED, UNKNOWN }
+
+/** From the model and [supported], the glasses' own hc_device_supported as Meta set it, before any change made here. */
+internal fun allAroundFor(product: Int?, supported: Any?): AllAround = when {
+    product in ONE_CHANNEL_HEARING -> AllAround.CHIP
+    supported == null || product == null -> AllAround.UNKNOWN
+    matches(supported, true) -> AllAround.OFFERED
+    else -> AllAround.OFF
+}
+
 /** What the screens read. */
 data class FeaturesState(
     val standings: Map<Feature, Standing> = emptyMap(),
@@ -209,6 +220,11 @@ class Features @Inject constructor(
         return true
     }
 
+    /** Whether [product] could run Meta's all-around hearing (hearing correction). Only read, never switched. */
+    fun allAround(product: Int?): AllAround = config.state.value.let { c ->
+        allAroundFor(product, c.baseline?.get(ALL_AROUND_KEY) ?: c.reported[ALL_AROUND_KEY])
+    }
+
     /** Start conversation focus now, in the chosen style. */
     fun startFocus() = hearing.start(_focus.value.first)
 
@@ -217,7 +233,19 @@ class Features @Inject constructor(
         val v = volume.coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME)
         _focus.value = style to v
         prefs.edit().putInt(FOCUS_STYLE, style.ordinal).putInt(FOCUS_VOLUME, v).apply()
-        if (ready) hearing.tune(style, v)
+        if (ready) hearing.tune(style, v) else hearing.expect(style, v)
+    }
+
+    /** Give the glasses the chosen style and volume again: they may hold what a swipe or another app left. */
+    fun applyFocus() {
+        val (style, volume) = _focus.value
+        hearing.tune(style, volume)
+    }
+
+    /** Hearing help as it should be for her: kept on, and as strong as the glasses go. Takes hold now, or when they connect. */
+    fun hearingReady() {
+        setKeepOn(true)
+        tuneFocus(FocusStyle.BOOSTED, Hearing.MAX_VOLUME)
     }
 
     fun setKeepOn(on: Boolean) {
@@ -344,8 +372,14 @@ class Features @Inject constructor(
 
     private fun loadRestart(): Set<Feature> = load(RESTART).filter { f -> f.gates.any { it is Gate.Config && !it.live } }.toSet()
 
-    private fun loadFocus(): Pair<FocusStyle, Int> =
-        FocusStyle.entries.getOrElse(prefs.getInt(FOCUS_STYLE, 0)) { FocusStyle.STANDARD } to prefs.getInt(FOCUS_VOLUME, Hearing.DEFAULT_VOLUME)
+    /** The loudest unless chosen otherwise. What was chosen before the loudest became the default is raised to it once. */
+    private fun loadFocus(): Pair<FocusStyle, Int> {
+        if (!prefs.getBoolean(FOCUS_RAISED, false)) {
+            prefs.edit().putBoolean(FOCUS_RAISED, true)
+                .putInt(FOCUS_STYLE, FocusStyle.BOOSTED.ordinal).putInt(FOCUS_VOLUME, Hearing.MAX_VOLUME).apply()
+        }
+        return FocusStyle.entries.getOrElse(prefs.getInt(FOCUS_STYLE, 1)) { FocusStyle.BOOSTED } to prefs.getInt(FOCUS_VOLUME, Hearing.MAX_VOLUME)
+    }
 
     private fun save() {
         prefs.edit()
@@ -363,11 +397,14 @@ class Features @Inject constructor(
         const val HOLD_BEFORE = "hold_before"
         const val FOCUS_STYLE = "focus_style"
         const val FOCUS_VOLUME = "focus_volume"
+        const val FOCUS_RAISED = "focus_raised"
         const val HEARING_TESTED = "hearing_tested"
         const val KEEP_ON = "keep_on"
         const val RESTART_BOOT = "restart_boot"
     }
 }
+
+private const val ALL_AROUND_KEY = "hearing_on_sn.hc_device_supported"
 
 /** The touchpad's tap and hold setting. */
 internal const val HOLD_KEY = "tap_and_hold_mapping"

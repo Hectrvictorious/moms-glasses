@@ -93,6 +93,30 @@ class FocusRulesTest {
     }
 
     @Test
+    fun theSoundIsSetOnceEachTimeTheyGoOn() {
+        val w = World()
+        var set = 0
+        val count = { if (w.rules.soundDue()) set++ }
+        w.run(10_000, each = count)
+        assertEquals("not before focus is on", 0, set)
+        w.view = w.view.copy(worn = true)
+        w.run(30_000, each = count, answer = w.turnsOn)
+        assertEquals(1, set)
+        // A pause and back is the same wearing: turned down since, it stays down.
+        w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
+        w.run(60_000, each = count, answer = w.turnsOn)
+        assertEquals(KeepNote.ON, w.rules.note)
+        assertEquals(1, set)
+        // Off and on again.
+        w.view = w.view.copy(worn = false)
+        w.report(HearingRun.OFF)
+        w.run(20_000, each = count)
+        w.view = w.view.copy(worn = true)
+        w.run(30_000, each = count, answer = w.turnsOn)
+        assertEquals(2, set)
+    }
+
+    @Test
     fun aQuickAdjustmentDoesNotStartIt() {
         val w = World()
         w.run(10_000)

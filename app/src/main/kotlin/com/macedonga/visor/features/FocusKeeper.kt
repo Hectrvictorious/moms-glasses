@@ -130,6 +130,12 @@ class FocusKeeper @Inject constructor(
                 log.add("Keep it on: resuming conversation focus")
             }
         }
+        // Once each time they go on. Turned down after that, by a swipe or by voice, it is left where the wearer put it.
+        if (rules.soundDue()) {
+            features.applyFocus()
+            val (style, volume) = features.focus.value
+            log.add("Keep it on: sound set to ${style.name.lowercase()}, $volume")
+        }
         val now = rules.note
         if (now != before) {
             _note.value = now

@@ -612,6 +612,14 @@ const time = (t, seconds = false) =>
   new Date(t).toLocaleTimeString([], seconds ? { hour: 'numeric', minute: '2-digit', second: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
 const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
 
+const STYLES = { boosted: 'Boosted style, the strongest.', standard: 'Standard style, softer than Boosted.' };
+// Whether her pair could run Meta's own all-around hearing.
+const ALL_AROUND = {
+  chip: "This pair can't do all-around hearing: its sound chip doesn't allow it.",
+  off: 'Meta leaves all-around hearing off for this pair.',
+  offered: 'Meta offers all-around hearing on this pair, as a paid feature.',
+};
+
 function rows(r) {
   const out = [];
   const link = { connected: ['Connected', 'good'], connecting: ['Connecting', 'warn'], off: ['Not connected', 'bad'], none: ['No glasses set up', 'bad'] }[r.link] || ['Unknown', ''];
@@ -619,7 +627,8 @@ function rows(r) {
   if (r.worn != null) out.push(['Wearing them', r.worn ? 'Yes' : 'No', '']);
   const focus = { on: ['On', 'good'], paused: ['Paused', 'warn'], off: ['Off', ''] }[r.focus] || ['Unknown', ''];
   out.push(['Hearing help', focus[0], TROUBLE.has(r.keep) ? 'bad' : focus[1], KEEP[r.keep]]);
-  if (r.boost != null) out.push(['Voice boost', signed(r.boost), '']);
+  if (r.boost != null) out.push(['Voice boost', signed(r.boost), '', STYLES[r.style]]);
+  if (r.model) out.push(['Her glasses', r.model, '', ALL_AROUND[r.allAround]]);
   if (r.battery != null) out.push(['Glasses battery', `${r.battery}%${r.charging ? ', charging' : ''}`, r.battery <= 15 && !r.charging ? 'bad' : '']);
   if (r.phone != null) out.push(['Phone battery', `${r.phone}%`, r.phone <= 15 ? 'bad' : '']);
   const app = [`Super Twila ${r.app || '?'}`, r.newer ? 'warn' : '', r.newer ? `${r.newer} is out.` : 'Up to date.'];

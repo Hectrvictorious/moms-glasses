@@ -1344,7 +1344,7 @@ class Assistant(
         callsFirst: Boolean = true,
     ) {
         if (!awaitPartnerWake(l, interaction)) return
-        if (callsFirst && (callAsked(l, interaction, transcript, visual, glasses, turn) || phoneLost(l, interaction, transcript, turn))) return
+        if (callsFirst && (callAsked(l, interaction, transcript, visual, glasses, turn) || phoneLost(l, interaction, transcript, turn) || hearingAsked(l, interaction, transcript, turn))) return
         val started = System.currentTimeMillis()
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (interaction in l.partnerTurns) {
@@ -1506,6 +1506,17 @@ class Assistant(
         if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript, actions = acted))
         else update(turn) { it.copy(actions = acted) }
         speakFixed(l, interaction, transcript, turn, LOST_PHONE_WORDS, listen = false)
+        return true
+    }
+
+    /** Hearing help turned up, down, on or off, without the model. False when [transcript] says something else. */
+    private suspend fun hearingAsked(l: Link, interaction: String, transcript: String, turn: String): Boolean {
+        if (interaction in l.partnerTurns || spoken(l).language != "en") return false
+        val ask = HearingAsks.parse(transcript, runCatching(wakePhrases).getOrDefault(emptyList())) ?: return false
+        hearing.carryOut(ask)
+        say("Hearing help asked for by voice: ${ask.name.lowercase(Locale.ROOT)}")
+        if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript))
+        speakFixed(l, interaction, transcript, turn, ask.words, listen = false)
         return true
     }
 

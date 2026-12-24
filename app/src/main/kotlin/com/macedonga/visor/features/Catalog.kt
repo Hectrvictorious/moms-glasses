@@ -33,7 +33,7 @@ sealed interface Gate {
 }
 
 // One-channel hearing DSP (hammerhead-rt600): it refuses the right ear's gain map, so correction never starts.
-private val ONE_CHANNEL_HEARING = setOf(258, 265, 266)
+internal val ONE_CHANNEL_HEARING = setOf(258, 265, 266)
 
 // Focus starts only above this model's minimum build; -1 or none is INVALID_DEVICE.
 private val FOCUS_FLOORS =

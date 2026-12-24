@@ -689,15 +689,17 @@ with sync_playwright() as p:
     def settings_right():
         tell("GLASSES", "--es", "keep", "switched_off")
         tell("WOKE", "--es", "phrases", "'Hey SuperTwyla,hey muse'")
-        press("get_ready", "Her settings are right now.")
+        press("get_ready", "Her settings are right now. Hearing help is all the way up.")
         wait_log("Pretend glasses said: Josh put your glasses app's settings right.", 30)
         press("get_ready", "Her settings were already right.")
         rows = page.locator("#rows")
         expect(rows).to_contain_text("Hey SuperTwyla", timeout=SLOW)
         assert "hey muse" not in rows.inner_text(), rows.inner_text()
+        TAB.rows_say("+2")
+        expect(rows).to_contain_text("Ray-Ban Meta (Gen 2)", timeout=SLOW)
 
     step("get her settings right: done, she is told, and the page shows her real wake word", settings_right)
-    step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now 0."))
+    step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now +1."))
 
     tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
     step("hearing help on: answered", lambda: press("focus_on", "Asked the glasses to turn hearing help on."))

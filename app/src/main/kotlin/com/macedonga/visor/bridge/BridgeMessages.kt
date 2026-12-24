@@ -20,6 +20,12 @@ data class Report(
     val keep: String? = null,
     /** How much louder the voice is, -2 to 2. */
     val boost: Int? = null,
+    /** Her glasses' model, such as "Ray-Ban Meta (Gen 2)". */
+    val model: String? = null,
+    /** How hearing help sounds, "standard" or "boosted". */
+    val style: String? = null,
+    /** Whether her pair could run Meta's all-around hearing: "chip" (its sound chip can't), "off", "offered" or "unknown". */
+    val allAround: String? = null,
     val battery: Int? = null,
     val charging: Boolean? = null,
     /** The phone's own battery. */
@@ -119,7 +125,7 @@ object Acts {
     /** A new Claude API key for her assistant, in [Ask.text]. Kept only if Claude takes it. */
     const val AI_KEY = "ai_key"
 
-    /** Every setting of Super Twila as she needs it: answers in the phone's voice, web search, hearing help kept on. */
+    /** Every setting of Super Twila as she needs it: answers in the phone's voice, web search, hearing help kept on and all the way up. */
     const val GET_READY = "get_ready"
 
     /** During a look at her screen, opens one of [PAGES] there, named in [Ask.text]. */

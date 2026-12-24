@@ -24,6 +24,7 @@ await post(helloTopic, await makeHello(pagePublic, note, mine.privateKey, mineSp
 say('HELLO');
 const status = (extra = {}) => ({
   kind: 'status', app: '1.1.0', link: 'connected', worn: true, focus: 'on', keep: 'on', boost: 0, battery: 64,
+  model: 'Ray-Ban Meta (Gen 2)', style: 'standard', allAround: 'chip',
   charging: false, phone: 81, newer: '1.1.1', installs: true, calls: 'contacts', sound: 'phone', callTrouble: 'not_found',
   callTroubleAt: Date.now() - 120000, ai: 'none', background: 'optimized',
   voice: { woke: 9, silent: 2, answered: 6, failed: 1, seconds: 5, trouble: 'credit', troubleAt: Date.now() - 300000 },

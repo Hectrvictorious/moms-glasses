@@ -109,6 +109,7 @@ with sync_playwright() as p:
     check("the last voice call that didn't go, by what went wrong, no name", "No contact matched the name she said." in rows and "2 min ago." in rows)
     check("AI and background rows", "Not set up" in rows and "places calls only" in rows and "Battery saver may stop it" in rows and "Sleeping apps" in rows)
     check("her questions, in numbers and why the last one failed", "6 of 7 answered" in rows and "woke 9 times, twice with no question" in rows and "out of credit" in rows)
+    check("which glasses she has and what they can do", "Ray-Ban Meta (Gen 2)" in rows and "its sound chip" in rows and "Standard style" in rows)
     check("her real wake word, settings and permissions", "Hey SuperTwyla" in rows and "Web search is off" in rows and "turn on Microphone, Text messages" in rows)
     check("heard line names the phone", "SM-F741U" in page.locator("#heard").inner_text())
     check("status lines show", "Keep it on: starting" in page.locator("#lines").inner_text())

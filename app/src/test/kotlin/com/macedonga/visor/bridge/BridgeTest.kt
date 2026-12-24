@@ -186,7 +186,7 @@ class BridgeTest {
             kind = Report.STATUS, t = 1_797_400_000_000, app = "1.10.10", link = "connecting", worn = false, focus = "paused", keep = "switched_off",
             boost = -2, battery = 100, charging = false, phone = 100, newer = "1.10.11", installs = false, install = "x".repeat(200),
             calls = "calls,contacts,history", sound = "headset", callTrouble = "several_numbers", callTroubleAt = 1_797_400_000_000, ai = "ready",
-            background = "restricted", voice = VoiceDay(200, 100, 100, 100, 45, "offline", 1_797_400_000_000), wake = "x".repeat(60),
+            background = "restricted", model = "x".repeat(40), style = "standard", allAround = "offered", voice = VoiceDay(200, 100, 100, 100, 45, "offline", 1_797_400_000_000), wake = "x".repeat(60),
             settings = "assistant,voice,search,keep", needs = Need.entries.joinToString(",") { it.name.lowercase() },
             lines = List(8) { "10:00:00.000  " + "x".repeat(186) },
         )

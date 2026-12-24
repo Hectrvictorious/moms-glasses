@@ -96,7 +96,8 @@ class Reporter {
             a.charging != b.charging || band(a.battery) != band(b.battery) || band(a.phone) != band(b.phone) ||
             a.install != b.install || a.calls != b.calls || a.sound != b.sound || a.callTroubleAt != b.callTroubleAt ||
             a.ai != b.ai || a.background != b.background || a.voice?.troubleAt != b.voice?.troubleAt || a.settings != b.settings ||
-            a.needs != b.needs || a.wake != b.wake
+            a.needs != b.needs || a.wake != b.wake ||
+            a.model != b.model || a.style != b.style || a.allAround != b.allAround
 
     private fun band(percent: Int?) = when {
         percent == null -> -1

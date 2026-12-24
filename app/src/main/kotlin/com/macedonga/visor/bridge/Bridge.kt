@@ -185,6 +185,9 @@ class Bridge @Inject constructor(
             focus = g.focus,
             keep = g.keep,
             boost = g.boost,
+            model = g.model?.take(MODEL_CHARS),
+            style = g.style,
+            allAround = g.allAround,
             battery = g.battery,
             charging = g.charging,
             phone = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
@@ -483,21 +486,24 @@ class Bridge @Inject constructor(
         val wrong = Readiness.settings(assistant.config.value, keepOn = glasses.now().keep != KEEP_OFF)
         if (wrong.isEmpty()) return wrong
         assistant.update(Readiness::ready)
-        if ("keep" in wrong) glasses.keepOn()
+        if ("keep" in wrong) glasses.hearingReady()
         log.add("Bridge: set her settings right (${wrong.joinToString()})")
         return wrong
     }
 
     /** Every setting as she needs it, and what is left that only a tap on her phone can allow. */
     private suspend fun getReady(ask: Ask) {
+        val softer = glasses.now().let { it.boost < Hearing.MAX_VOLUME || it.style == "standard" }
         val wrong = putRight()
-        if (wrong.isNotEmpty()) tell(glasses.now(), Spoken.READY)
+        if (softer) glasses.hearingReady()
+        if (wrong.isNotEmpty() || softer) tell(glasses.now(), Spoken.READY)
         val report = status(System.currentTimeMillis())
         if (send(report)) reporter.sent(report, report.t)
         val left = Readiness.needs(context).size
         done(
             ask, true,
-            (if (wrong.isEmpty()) "Her settings were already right." else "Her settings are right now.") +
+            (if (wrong.isEmpty() && !softer) "Her settings were already right." else "Her settings are right now.") +
+                (if (softer) " Hearing help is all the way up." else "") +
                 if (left == 0) "" else " $left ${if (left == 1) "thing" else "things"} still to allow on her phone.",
         )
     }
@@ -702,6 +708,7 @@ class Bridge @Inject constructor(
         const val LINE_CHARS = 200
         const val LOG_LINES = 300
         const val WAKE_CHARS = 60
+        const val MODEL_CHARS = 40
         const val FRESH_MS = 60_000L
         const val KEEP_OFF = "switched_off"
         const val READIED = "readied"
