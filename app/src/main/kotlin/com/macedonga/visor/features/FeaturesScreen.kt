@@ -173,7 +173,7 @@ fun featureFace(feature: Feature, features: Features, hearing: Hearing, open: (N
                 blocker != null -> open(pageOf(feature))
                 run == HearingRun.ON -> hearing.stop()
                 paused -> hearing.resume()
-                focus -> features.startFocus()
+                focus -> features.askFocus()
                 else -> hearing.startCorrection()
             }
         }

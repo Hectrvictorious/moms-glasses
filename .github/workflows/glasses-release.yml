@@ -3,6 +3,9 @@
 # Twila on his mother's phone updates from this repository's latest release, which stays hers.
 # Run it by hand to publish the branch it runs on as a pre-release; GitHub's latest is never a pre-release, so hers stays hers.
 #
+# One button for both apps: run by hand with Mom's version filled in too, it also builds Super Twila (release.yml), from the
+# same commit, and publishes it as the latest release unless told to leave it a draft. A box left empty skips that app.
+#
 # Secrets: the same six as Super Twila's release (the key and Meta's three app tokens).
 name: Josh's Glasses release
 
@@ -12,8 +15,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish, without glasses-v (for example 0.1.0)"
-        required: true
+        description: "Josh's Glasses: version to publish (for example 0.5.0). Empty: not this time"
+        required: false
+      moms_version:
+        description: "Super Twila, Mom's app: version (for example 1.2.0). Empty: not this time"
+        required: false
+      moms_publish:
+        description: "Send Super Twila to Mom's phone when it is built. Off: leave it as a draft"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -25,7 +35,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  moms:
+    if: github.event_name == 'workflow_dispatch' && inputs.moms_version != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ inputs.moms_version }}
+      publish: ${{ inputs.moms_publish }}
+    secrets: inherit
+
   release:
+    if: github.event_name == 'push' || inputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

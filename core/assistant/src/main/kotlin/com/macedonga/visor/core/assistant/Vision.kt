@@ -38,16 +38,28 @@ internal class Visual(
 }
 
 /** A question that is about what the wearer is looking at. */
-internal fun soundsVisual(transcript: String): Boolean = VISUAL.containsMatchIn(transcript.lowercase())
+fun soundsVisual(transcript: String): Boolean {
+    val said = transcript.lowercase().replace('\u2019', '\'')
+    return VISUAL.containsMatchIn(said.replace(ELSEWHERE, " "))
+}
 
 private val VISUAL_WORDS = listOf(
     "look", "looking", "see", "seeing", "read this", "read that", "read the", "describe", "what is this", "what's this",
     "what is that", "what's that", "in front of me", "identify", "what am i", "which is this", "how much is this",
-    "translate this", "picture", "pictures", "photo", "photos",
+    "translate this", "this say", "that say", "does it say", "these say", "those say", "sign say", "label say", "read these",
+    "read those", "read me this", "read me that", "read me the", "read my mail", "is this a", "is that a", "are these", "are those", "expiration date", "picture", "pictures", "photo", "photos",
     "guarda", "vedi", "vedo", "leggi", "leggimi", "descrivi", "descrivimi", "cos'è questo", "cos'è quello", "che cos'è", "cosa c'è",
     "davanti a me", "foto", "cosa sto",
     "nhìn thấy", "đang nhìn", "trước mặt", "cái gì đây", "đây là gì", "cái này là gì", "đọc giúp", "đọc cái", "mô tả",
     "dịch cái này", "tấm ảnh", "bức ảnh",
+)
+
+// Words of looking that ask for something no camera shows: "look up the library", "read the news", "read my messages".
+private val ELSEWHERE = Regex(
+    "\\blook(?:ing)? (?:up|for|into|forward|after)\\b|" +
+        "\\b(?:read|see|check)(?: me)?(?: (?:the|my|any|his|her|their|josh's))?(?: (?:new|last|latest|recent|unread|missed|next|text|voice))*" +
+        " (?:messages?|texts|text from|news|headlines|calendar|appointments?|e-?mails?|calls?|weather|forecast)\\b|" +
+        "\\bread(?: me)? (?:my|(?:the |my )?(?:new|last|latest)) text\\b",
 )
 
 // Whole words only, so "seems" or "outlook" do not count; "inquadr" takes any ending.

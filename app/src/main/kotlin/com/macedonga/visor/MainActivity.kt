@@ -91,5 +91,9 @@ class MainActivity : ComponentActivity() {
         const val OPEN_META_AI = "metaai"
         const val OPEN_ACCOUNTS = "accounts"
         const val OPEN_WAKE_WORD = "wakeword"
+
+        /** Super Twila's home and its Phone access page, which the screen helper opens for Josh. */
+        const val OPEN_HOME = "home"
+        const val OPEN_ACCESS = "access"
     }
 }

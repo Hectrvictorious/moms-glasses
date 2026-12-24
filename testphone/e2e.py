@@ -265,6 +265,24 @@ def asked(words, seconds=40):
     raise TimeoutError(f"no word from her phone on \"{words}\" in {seconds}s")
 
 
+def tool(name, seconds=40, during=None, **given):
+    """One of the phone's tools, run as the AI runs it: "ok: ..." or "failed: ...", with what the AI would be told."""
+    mark = f"Test phone: tool {name} "
+    before = sum(1 for l in logcat().splitlines() if mark in l)
+    tell("TOOL", "--es", "name", name, "--es", "input", "'" + json.dumps(given) + "'")
+    end = time.time() + seconds
+    while time.time() < end:
+        lines = [l for l in logcat().splitlines() if mark in l]
+        if len(lines) > before:
+            told = lines[-1].split(mark, 1)[1]
+            print(f"    {name} {given or ''} -> {told[:600]}", flush=True)
+            return told
+        if during:
+            during()
+        time.sleep(1)
+    raise TimeoutError(f"no word from her phone on the tool {name} in {seconds}s")
+
+
 def wait_for(ok, seconds):
     end = time.time() + seconds
     while time.time() < end:
@@ -346,6 +364,12 @@ def send_ask(page, act, **extra):
     body = base64.urlsafe_b64encode(sealed).rstrip(b"=")
     urllib.request.urlopen(urllib.request.Request(f"https://ntfy.sh/st{raw[:16].hex()}d", data=body, method="POST"), timeout=20).read()
     return a["id"]
+
+
+def rest(seconds):
+    """ntfy.sh takes about 60 requests at once from one address, then one each 5 s. Here her phone, his page and the tab
+    share one address and press everything within a minute, which no real day does."""
+    time.sleep(seconds)
 
 
 def answer_to(page, ask_id, seconds=60):
@@ -673,16 +697,38 @@ with sync_playwright() as p:
     step("voice boost up: answered", lambda: press("boost_up", "Voice boost is now +1."))
     step("voice boost up: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned up the voice boost.", 30))
     step("check now shows the new boost", lambda: (press("check", "Sent the latest."), TAB.rows_say("+1")))
-    step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now 0."))
+    step("everything Android asks for: the page names what's missing, or says everything", lambda: expect(page.locator("#rows")).to_contain_text("Allowed on her phone", timeout=SLOW))
+
+    def settings_right():
+        tell("GLASSES", "--es", "keep", "switched_off")
+        tell("WOKE", "--es", "phrases", "'Hey SuperTwyla,hey muse'")
+        press("get_ready", "Her settings are right now. Hearing help is all the way up.")
+        wait_log("Pretend glasses said: Josh turned your hearing help all the way up. If it's too loud, just ask me to turn it down.", 30)
+        # The switch is seen, and put right, with the glasses away too.
+        tell("GLASSES", "--es", "link", "off", "--es", "keep", "no_link", "--ez", "keep_on", "false")
+        press("get_ready", "Her settings are right now.")
+        tell("GLASSES", "--es", "link", "connected", "--es", "keep", "on")
+        press("get_ready", "Her settings were already right.")
+        rows = page.locator("#rows")
+        expect(rows).to_contain_text("Hey SuperTwyla", timeout=SLOW)
+        assert "hey muse" not in rows.inner_text(), rows.inner_text()
+        TAB.rows_say("+2")
+        expect(rows).to_contain_text("Ray-Ban Meta (Gen 2)", timeout=SLOW)
+
+    step("get her settings right: done, she is told, and the page shows her real wake word", settings_right)
+    rest(60)
+    step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now +1."))
 
     tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
     step("hearing help on: answered", lambda: press("focus_on", "Asked the glasses to turn hearing help on."))
     step("hearing help on: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned your hearing help on.", 30))
 
-    tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false")
+    tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false", "--ez", "bluetooth", "false")
     # His page still reads her reports: it shows what the tab's Check now brought.
     step("glasses away: check now shows it, on his page too", lambda: (press("check", "Sent the latest."), TAB.rows_say("Not connected"),
-                                                                        expect(page.locator("#rows")).to_contain_text("Not connected", timeout=SLOW)))
+                                                                        expect(page.locator("#rows")).to_contain_text("Bluetooth is off on her phone. Last connected", timeout=SLOW)))
+    step("reconnect with Bluetooth off: says so", lambda: press("reconnect", "Bluetooth is off on her phone"))
+    tell("GLASSES", "--ez", "bluetooth", "true")
     step("reconnect: answered and done", lambda: (press("reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
 
     def her_log():
@@ -790,6 +836,18 @@ with sync_playwright() as p:
         assert HELPER in on_top(), on_top()
 
     step("her screen: a tap meant for an older picture is not done", stale_tap)
+
+    def opens_pages():
+        for name, top in (("access", MAIN), ("notifications", "com.android.settings"), ("home", MAIN)):
+            rest(20)
+            a = answer_to(page, send_ask(page, "screen_open", text=name))
+            assert a.get("ok") is True, (name, a)
+            wait_top(top)
+        a = answer_to(page, send_ask(page, "screen_open", text="elsewhere"))
+        assert a.get("ok") is False, a
+
+    step("her screen: the right page opens for him, and no other", opens_pages)
+    rest(30)
 
     def stop_looking():
         TAB.do("stop")
@@ -922,6 +980,14 @@ with sync_playwright() as p:
     step('after her own wake word, "Super Twila, call my son" still calls Josh', wake_word)
     hang_up()
 
+    def ring_josh():
+        said = asked("Hey Supertwila - Ring Josh")
+        assert said.startswith("call calling: Calling Josh Greene."), said
+        assert going_out(), f"Android has no call going out: {call_report()}"
+
+    step('"Hey Supertwila - Ring Josh" calls him too', ring_josh)
+    hang_up()
+
     def emergency():
         said = asked("call 911")
         assert said == "call emergency: I can't call 911 from your glasses. Please dial 911 on your phone.", said
@@ -976,6 +1042,94 @@ with sync_playwright() as p:
 
     step("calls not allowed: she hears who can fix it, and his page says what to turn on", not_allowed)
     adb("shell", "pm", "grant", PKG, "android.permission.CALL_PHONE", check_rc=False)
+
+    # --- what she asks for most, as the AI does it for her: texts, missed calls, finding the phone, where she is, the
+    # weather, her calendar. Which tool the AI picks, and what the camera sees, are not tried here.
+    adb("shell", "cmd", "notification", "allow_listener", f"{PKG}/com.macedonga.visor.notify.MirrorListener", check_rc=False)
+
+    def text_josh():
+        told = tool("send_text", to="my son", text="I am fine")
+        assert told.startswith('ok: Sent to Josh Greene, mobile: "I am fine".'), told
+
+    step("a text to my son goes to Josh's mobile", text_josh)
+
+    def his_text():
+        adb("emu", "sms", "send", "2075550101", "Dinner at six")
+        assert wait_for(lambda: "Dinner at six" in tool("messages"), 30), "the text never showed"
+        for who in ("Josh", "my son"):
+            told = tool("messages", **{"from": who})
+            assert told.startswith("ok: ") and "Dinner at six" in told and "Josh Greene" in told, told
+        assert re.search(r"\d:\d\d [AP]M", told), told
+        told = tool("messages", **{"from": "Ruth"})
+        assert told == "ok: No messages from Ruth found.", told
+
+    step("his text back is read out by his name, asked for as Josh or my son", his_text)
+
+    def missed():
+        adb("emu", "gsm", "call", "2075550121")
+        rang = wait_for(lambda: bool(calls_now()), 15)
+        adb("emu", "gsm", "cancel", "2075550121", check_rc=False)
+        if not wait_for(lambda: not calls_now(), 10):
+            hang_up()
+        assert rang, f"the pretend call never rang: {call_report()}"
+        time.sleep(3)
+        told = tool("recent_calls", missed=True)
+        assert told.startswith("ok: missed call from Mary Lane") and re.search(r"today \d+:\d\d [AP]M", told), told
+        assert_said(asked("call her back"), "call calling: Calling Mary Lane.")
+
+    step("who called: Mary Lane, by name, and \"call her back\" calls her", missed)
+    hang_up()
+    adb("shell", "input", "keyevent", "KEYCODE_HOME", check_rc=False)
+
+    def ring():
+        told = tool("find_phone")
+        assert told.startswith("ok: The phone rings for 30 seconds"), told
+        time.sleep(2)
+        told = tool("find_phone", stop=True)
+        assert told == "ok: The phone stopped ringing.", told
+
+    step("find my phone rings it, and stops when she says so", ring)
+
+    adb("shell", "cmd", "location", "set-location-enabled", "true", check_rc=False)
+    adb("shell", "pm", "grant", PKG, "android.permission.ACCESS_BACKGROUND_LOCATION", check_rc=False)
+
+    def topsham():
+        adb("emu", "geo", "fix", "-69.9759", "43.9276", check_rc=False)
+
+    def where():
+        topsham()
+        told = tool("location", during=topsham)
+        assert told.startswith("ok: ") and "43.92" in told, told
+
+    step("where am I: the phone's own place", where)
+
+    def weather():
+        told = tool("weather", during=topsham)
+        assert told.startswith("ok: "), told
+
+    step("the weather where she is", weather)
+
+    def town_weather():
+        told = tool("weather", town="Topsham, Maine")
+        assert told.startswith("ok: ") and "Topsham" in told, told
+
+    step("the weather in Topsham, by name", town_weather)
+
+    def calendar():
+        cal = "'content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=test&account_type=LOCAL'"
+        adb("shell", "content", "insert", "--uri", cal, "--bind", "account_name:s:test", "--bind", "account_type:s:LOCAL",
+            "--bind", "name:s:test", "--bind", "calendar_displayName:s:test", "--bind", "calendar_access_level:i:700",
+            "--bind", "ownerAccount:s:test", "--bind", "visible:i:1", "--bind", "sync_events:i:1")
+        out = adb("shell", "content", "query", "--uri", "content://com.android.calendar/calendars", "--projection", "_id")
+        which = max(int(i) for i in re.findall(r"_id=(\d+)", out))
+        start = (int(time.time()) // 86400 + 1) * 86400 + 18 * 3600  # tomorrow, 6 PM where the test phone is (UTC)
+        adb("shell", "content", "insert", "--uri", "content://com.android.calendar/events", "--bind", f"calendar_id:i:{which}",
+            "--bind", "title:s:Dentist", "--bind", f"dtstart:l:{start * 1000}", "--bind", f"dtend:l:{(start + 3600) * 1000}",
+            "--bind", "eventTimezone:s:UTC")
+        told = tool("calendar", **{"from": 0, "days": 3})
+        assert told.startswith("ok: ") and "Dentist" in told and re.search(r"[AP]M to \d+:\d\d [AP]M", told), told
+
+    step("her calendar: tomorrow's dentist, in hours as she reads them", calendar)
 
     # --- a new Claude key from the Mom tab: tried with Claude on her phone, kept only if it works -----------------
     def wrong_key():

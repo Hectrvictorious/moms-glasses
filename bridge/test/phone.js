@@ -24,8 +24,11 @@ await post(helloTopic, await makeHello(pagePublic, note, mine.privateKey, mineSp
 say('HELLO');
 const status = (extra = {}) => ({
   kind: 'status', app: '1.1.0', link: 'connected', worn: true, focus: 'on', keep: 'on', boost: 0, battery: 64,
+  model: 'Ray-Ban Meta (Gen 2)', style: 'standard', allAround: 'chip',
   charging: false, phone: 81, newer: '1.1.1', installs: true, calls: 'contacts', sound: 'phone', callTrouble: 'not_found',
   callTroubleAt: Date.now() - 120000, ai: 'none', background: 'optimized',
+  voice: { woke: 9, silent: 2, answered: 6, failed: 1, seconds: 5, trouble: 'credit', troubleAt: Date.now() - 300000 },
+  wake: 'Hey SuperTwyla', settings: 'voice,search', needs: 'mic,sms',
   lines: ['10:00:00.000  Link: connected [READY]', '10:00:15.000  Keep it on: starting conversation focus'], ...extra,
 });
 // A look at "her screen": a drawn phone screen with one wide button a quarter of the way down, as a sealed file.
@@ -90,7 +93,11 @@ if (mode !== 'other') {
         await report({ kind: 'log', ask: a.id, lines: ['10:01  Keep it on: one', '10:02  Hearing: two'], part: 1, parts: 2 });
         await report({ kind: 'log', ask: a.id, lines: ['10:03  Bridge: three'], part: 2, parts: 2 });
         await done(true, 'Sent her log.');
+      } else if (a.act === 'reconnect') {
+        await report(status({ link: 'off', bluetooth: false, linkedAt: Date.now() - 3 * 3600000 }));
+        await report({ kind: 'done', ask: a.id, ok: false, words: 'Bluetooth is off on her phone, so nothing can connect.' });
       } else if (a.act === 'focus_on') {
+        await report(status());
         await done(true, 'Asked the glasses to turn hearing help on.');
       } else if (a.act === 'screen_start') {
         look = { key: a.id, n: 0 };

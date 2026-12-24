@@ -73,6 +73,100 @@ class CallAsksTest {
     }
 
     @Test
+    fun heySuperTwilaRingJosh() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Hey Supertwila - Ring Josh", "Hey Super Twila, ring Josh.", "hey super twyla ring josh", "Hi Super Twila ring Josh please",
+            "OK Super Twila, can you ring Josh", "Hey, Super Twila — ring Josh", "Super Twila, Super Twila, ring Josh",
+            "Hey Super Twila, hey Super Twila, call Josh", "Twila, ring Josh", "hey twila ring josh", "Hey super tequila, ring Josh",
+            "Hey Super Twila, bring Josh", "Super Twila, wring Josh", "Super Twila, ring Josh, ring Josh", "Super Twila, give Josh a ring",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        assertEquals(CallAsk("my son"), CallAsks.parse("Hey Super Twila, ring my son", wake))
+        assertEquals(CallAsk("", back = true), CallAsks.parse("Hey Super Twila, ring them back", wake))
+        // Not calls, however they start.
+        for (said in listOf(
+            "Hey Super Twila", "Hey Super Twila, what's the weather", "Hey Super Twila, bring me my glasses", "Super Twila, ring my phone",
+            "Super Twila, bring the car around", "Hey Super Bowl, ring Josh", "Super Twila, ring the doorbell and tell Josh",
+        )) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+        assertTrue(CallAsks.isWake("Hey Super Twila", wake))
+        assertTrue(CallAsks.isWake("Hey, Supertwila.", wake))
+    }
+
+    @Test
+    fun herPhoneIsLost() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Hey Supertwila, I seem to have lost my phone", "Hey Supertwila find my phone", "Find my phone.", "Where's my phone?",
+            "Super Twila, I can't find my phone", "I can't seem to find my phone anywhere", "Oh dear, I've misplaced my phone again",
+            "Where did I put my phone?", "I don't know where my phone is", "I don't remember where I put my phone",
+            "Have you seen my phone?", "My phone is missing", "My phone seems to have disappeared", "I think I lost my phone",
+            "Could you help me find my phone?", "I'm looking for my phone", "I've lost my cell phone, can you help me find it?",
+            "Ring my phone", "Call my phone", "Can you make my phone ring", "Where could my phone be", "Where on earth is that phone",
+            "I seem to have lost my phone. I can't find it.", "Do you know where my phone is?", "What did I do with my phone",
+            "Where did my phone go", "I set my phone down somewhere", "My phone's missing", "Where has my phone gotten to",
+        )) {
+            assertTrue(said, CallAsks.lostPhone(said, wake))
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+        for (said in listOf(
+            "", "Super Twila", "I lost my phone charger", "Josh lost his phone", "I found my phone", "What do I do if I lose my phone?",
+            "I lost my phone yesterday but Josh found it", "How do I find my phone number?", "What's my phone's battery",
+            "Call my phone company", "Is my phone on silent", "I've lost my glasses", "Where is Josh?", "Call Josh",
+            "Read me what's on my phone", "I don't want to lose my phone",
+        )) {
+            assertFalse(said, CallAsks.lostPhone(said, wake))
+        }
+    }
+
+    @Test
+    fun askedForLessDirectly() {
+        val wake = listOf("Super Twila")
+        for (said in listOf(
+            "Super Twila, I'd like to talk to Josh", "Hey Super Twila, could I speak with Josh please", "I want to talk to Josh",
+            "I was wondering if you could call Josh", "Do you think you could ring Josh for me?", "Can you get Josh on the phone",
+            "I need to get hold of Josh", "Would you be able to call Josh", "Well, I think I'd like to call Josh now",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        // Only hints, or not a call: the model asks.
+        for (said in listOf(
+            "I haven't heard from Josh in a while", "I talked to Josh",
+            "I want to talk about the weather", "I'd like to speak to someone",
+        )) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+    }
+
+    @Test
+    fun withMoreAfterTheName() {
+        val wake = listOf("Super Twila")
+        for ((said, name) in listOf(
+            "Super Twila, ring Josh, I fell" to "josh", "call Josh, I need help" to "josh", "ring Josh for me would you" to "josh",
+            "Super Twila, call Josh Greene, I can't get up" to "josh greene", "call Josh it's an emergency right now please hurry" to "josh",
+            "call my son I need him to come over here" to "my son",
+        )) {
+            val ask = CallAsks.parse(said, wake)
+            assertEquals(said, name, ask?.let { CallAsks.nameOnly(it.who) ?: it.who })
+        }
+        for (said in listOf(
+            "hey ring Josh", "hello, ring Josh", "get me Josh", "I should call Josh", "I need Josh", "ring ring Josh", "I fell, call Josh", "help, ring Josh", "Super Twila, I better call Josh",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        assertNull(CallAsks.nameOnly("josh greene"))
+        for (name in listOf("uncle will", "dr quick", "will smith", "mary help", "dr right")) assertNull(name, CallAsks.nameOnly(name))
+        assertEquals("josh", CallAsks.nameOnly("josh will you come over"))
+        assertEquals("josh", CallAsks.nameOnly("josh help me"))
+        for (said in listOf("I need milk", "get me a glass of water", "I need help with my glasses", "Call Josh and tell him I'm running late")) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+    }
+
+    @Test
     fun kindsOfNumber() {
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh on his cell"))
         assertEquals(CallAsk("josh", "mobile"), parsed("Call Josh's cell phone"))
@@ -90,7 +184,7 @@ class CallAsksTest {
         assertEquals(CallAsk("5551234"), parsed("Call 555-1234"))
         assertEquals(CallAsk("+12075551234"), parsed("Dial +1 207 555 1234"))
         assertEquals(CallAsk("5551234"), parsed("call five five five one two three four"))
-        assertEquals(CallAsk("911"), parsed("Call 911!"))
+        assertEquals(CallAsk("911", emergency = true), parsed("Call 911!"))
     }
 
     @Test
@@ -115,6 +209,16 @@ class CallAsksTest {
         assertEquals(CallAsk("", emergency = true), parsed("Hey Meta, call the police!"))
         assertEquals(CallAsk("911", emergency = true), parsed("call nine one one"))
         assertEquals(CallAsk("", emergency = true), parsed("get me an ambulance"))
+        // With more after it, or before.
+        for (said in listOf("Call an ambulance, I fell", "call the police someone is at the door", "help, call an ambulance", "I fell, call an ambulance please",
+            "I need an ambulance", "send an ambulance", "Send me an ambulance please", "we need the police")) {
+            assertEquals(said, CallAsk("", emergency = true), parsed(said))
+        }
+        assertEquals(CallAsk("911", emergency = true), parsed("Call 911, my husband fell"))
+        assertEquals(CallAsk("911", emergency = true), parsed("call nine one one I can't get up"))
+        for (said in listOf("I need the police station", "I need help", "I fell yesterday", "Call the police station", "call my emergency contact", "call the police department")) {
+            assertFalse(said, parsed(said)?.emergency == true)
+        }
     }
 
     @Test

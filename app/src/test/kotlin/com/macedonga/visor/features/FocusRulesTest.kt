@@ -12,13 +12,13 @@ import org.junit.Test
 class FocusRulesTest {
 
     /** A pair of glasses on a timeline: [view] is what the keeper sees at [now]. */
-    private class World {
-        val rules = FocusRules()
+    private class World(kept: Wearing? = null) {
+        val rules = FocusRules(kept)
         var now = 1_000_000L
         var view = KeepView(
             now = now, ready = true, worn = false, open = true, keepOn = true,
             run = HearingRun.UNKNOWN, cause = HearingCause.NONE, mode = HearingMode.UNSET, refusal = null,
-            heardAt = 0L, soundAt = 0L, stoppedAt = 0L, touchedAt = 0L,
+            heardAt = 0L, soundAt = 0L, stoppedAt = 0L, askedAt = 0L, touchedAt = 0L,
             standing = Standing.ON, configRead = true, busy = false, phoneBusy = false, talking = false, streaming = false,
         )
         val steps = mutableListOf<Pair<Long, KeepStep>>()
@@ -90,6 +90,30 @@ class FocusRulesTest {
         assertEquals(listOf(KeepStep.START), w.sends())
         assertEquals(KeepNote.ON, w.rules.note)
         assertTrue("waits out the settle", w.steps.first().first >= wornAt + FocusRules.SETTLE_WORN_MS)
+    }
+
+    @Test
+    fun theSoundIsSetOnceEachTimeTheyGoOn() {
+        val w = World()
+        var set = 0
+        val count = { if (w.rules.soundDue()) set++ }
+        w.run(10_000, each = count)
+        assertEquals("not before focus is on", 0, set)
+        w.view = w.view.copy(worn = true)
+        w.run(30_000, each = count, answer = w.turnsOn)
+        assertEquals(1, set)
+        // A pause and back is the same wearing: turned down since, it stays down.
+        w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
+        w.run(60_000, each = count, answer = w.turnsOn)
+        assertEquals(KeepNote.ON, w.rules.note)
+        assertEquals(1, set)
+        // Off and on again.
+        w.view = w.view.copy(worn = false)
+        w.report(HearingRun.OFF)
+        w.run(20_000, each = count)
+        w.view = w.view.copy(worn = true)
+        w.run(30_000, each = count, answer = w.turnsOn)
+        assertEquals(2, set)
     }
 
     @Test
@@ -289,6 +313,56 @@ class FocusRulesTest {
         w.view = w.view.copy(talking = false)
         w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.RESUME), w.sends())
+    }
+
+    @Test
+    fun aQuestionThatEndsItWithNoReasonGivenBringsItBack() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        // The assistant takes the microphones, and the glasses give no reason for ending focus.
+        w.view = w.view.copy(talking = true)
+        w.run(1_000)
+        w.report(HearingRun.OFF)
+        w.run(20_000)
+        assertEquals("not while it talks", emptyList<KeepStep>(), w.sends())
+        w.view = w.view.copy(talking = false)
+        val took = w.untilSend(60_000, w.turnsOn)
+        assertTrue("back soon after the answer, took $took", took in 0..10_000L)
+    }
+
+    @Test
+    fun aTapToHushTheAssistantIsNotAStop() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        w.view = w.view.copy(talking = true)
+        w.report(HearingRun.OFF)
+        w.run(3_000)
+        w.view = w.view.copy(touchedAt = w.now)
+        w.run(2_000)
+        w.view = w.view.copy(talking = false)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.START), w.sends())
+    }
+
+    @Test
+    fun severalQuestionsInARowDoNotBackItOff() {
+        val w = World()
+        w.wornAndOn()
+        w.run(2 * 60_000L)
+        // Four questions, each soon after focus is back. The glasses say it ended a second before they say why.
+        repeat(4) { n ->
+            w.report(HearingRun.OFF)
+            w.run(1_000)
+            w.view = w.view.copy(talking = true)
+            w.run(10_000)
+            w.view = w.view.copy(talking = false)
+            val took = w.untilSend(60_000, w.turnsOn)
+            assertTrue("question ${n + 1}: back soon, took $took", took in 0..10_000L)
+            w.run(15_000)
+        }
+        assertEquals(KeepNote.ON, w.rules.note)
     }
 
     @Test
@@ -495,6 +569,84 @@ class FocusRulesTest {
     }
 
     @Test
+    fun onAgainAfterGivingUpIsOnAndLookedAfterAgain() {
+        val w = World()
+        w.view = w.view.copy(worn = true, configRead = false, standing = Standing.UNAVAILABLE)
+        w.run(60_000, answer = { w.report(HearingRun.OFF, refusal = HearingRefusal.NO_ACCESS) })
+        assertEquals(KeepNote.GAVE_UP, w.rules.note)
+        // Started some other way.
+        w.report(HearingRun.ON)
+        w.run(2_000)
+        assertEquals(KeepNote.ON, w.rules.note)
+        assertTrue(w.rules.soundDue())
+        w.clearSteps()
+        w.report(HearingRun.PAUSED, HearingCause.TIMEOUT)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(listOf(KeepStep.RESUME), w.sends())
+    }
+
+    @Test
+    fun askedForItComesBackAfterAStopByHandOrARefusal() {
+        val w = World()
+        w.wornAndOn()
+        w.report(HearingRun.PAUSED_BY_USER)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(KeepNote.HELD_OFF, w.rules.note)
+        // Even when the first start brings no answer.
+        w.view = w.view.copy(askedAt = w.now)
+        w.run(30_000)
+        assertEquals(listOf(KeepStep.RESUME, KeepStep.START), w.sends())
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(KeepNote.ON, w.rules.note)
+
+        val r = World()
+        r.view = r.view.copy(worn = true, configRead = false, standing = Standing.UNAVAILABLE)
+        r.run(60_000, answer = { r.report(HearingRun.OFF, refusal = HearingRefusal.NO_ACCESS) })
+        assertEquals(KeepNote.GAVE_UP, r.rules.note)
+        r.view = r.view.copy(askedAt = r.now)
+        r.run(30_000, answer = r.turnsOn)
+        assertEquals(KeepNote.ON, r.rules.note)
+        // Stopped after being asked for: stopped.
+        r.view = r.view.copy(stoppedAt = r.now)
+        r.report(HearingRun.OFF)
+        r.run(60_000, answer = r.turnsOn)
+        assertEquals(KeepNote.HELD_OFF, r.rules.note)
+    }
+
+    @Test
+    fun outOfRangeForAWhileIsTheSameWearing() {
+        val w = World()
+        w.wornAndOn()
+        w.rules.soundDue()
+        w.view = w.view.copy(ready = false)
+        w.run(20 * 60_000L)
+        w.view = w.view.copy(ready = true)
+        w.run(60_000, answer = w.turnsOn)
+        assertEquals(KeepNote.ON, w.rules.note)
+        assertTrue("turned down, it stays down", !w.rules.soundDue())
+    }
+
+    @Test
+    fun aRestartOfTheAppIsTheSameWearing() {
+        val stopped = World(Wearing(heldOff = true, at = 1_000_000L - 90_000))
+        stopped.view = stopped.view.copy(worn = true, stoppedAt = 1_000_000L - 200_000)
+        stopped.run(60_000, answer = stopped.turnsOn)
+        assertEquals(KeepNote.HELD_OFF, stopped.rules.note)
+        val softer = World(Wearing(heldOff = false, at = 1_000_000L - 90_000))
+        softer.view = softer.view.copy(worn = true)
+        softer.run(60_000, answer = softer.turnsOn)
+        assertEquals(KeepNote.ON, softer.rules.note)
+        assertTrue(!softer.rules.soundDue())
+        // Taken off since: it starts fresh, as the glasses promised.
+        stopped.view = stopped.view.copy(worn = false)
+        stopped.run(10_000)
+        stopped.view = stopped.view.copy(worn = true)
+        stopped.run(60_000, answer = stopped.turnsOn)
+        assertEquals(KeepNote.ON, stopped.rules.note)
+        assertTrue(stopped.rules.soundDue())
+    }
+
+    @Test
     fun aLongDropIsANewWearingEvenIfItWasStoppedByHand() {
         val w = World()
         w.wornAndOn()
@@ -504,7 +656,7 @@ class FocusRulesTest {
         w.run(10_000)
         assertEquals(KeepNote.HELD_OFF, w.rules.note)
         w.view = w.view.copy(ready = false)
-        w.run(15 * 60_000L)
+        w.run(FocusRules.FORGET_MS + 60_000L)
         w.view = w.view.copy(ready = true)
         w.run(60_000, answer = w.turnsOn)
         assertEquals(listOf(KeepStep.START), w.sends())

@@ -13,6 +13,8 @@ data class PhoneChat(val conversation: Conversation, val group: Boolean, val lin
  * One notification on the phone, from any app: [quiet] for one that made no sound or whose app is off for the glasses.
  */
 data class Notice(val app: String, val title: String, val text: String, val time: Long, val quiet: Boolean = false)
+/** A text as the phone's own store has it: [who] is the contact's name or the number, [mine] one the wearer sent. */
+data class StoredText(val who: String, val text: String, val time: Long, val mine: Boolean)
 
 /** The phone's side of replying by voice: the app that posted the message sends the answer. */
 interface Messaging {

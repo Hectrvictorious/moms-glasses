@@ -83,6 +83,28 @@ const CALL_TROUBLE = {
   busy: ['A call was already under way.', ''],
   failed: ['The phone did not place the call.', 'If it keeps happening, look at her screen right after she tries.'],
 };
+// Why her last question got no answer.
+const VOICE_TROUBLE = {
+  key: 'Claude refused her key. Send her a new one.',
+  credit: 'the Claude account is out of credit. Add some at platform.claude.com.',
+  busy: 'Claude was too busy.',
+  offline: 'her phone had no internet.',
+  slow: 'the answer took too long.',
+  no_model: 'no AI key is set.',
+  other: 'the reason is not known.',
+};
+const SETTINGS = {
+  assistant: 'Her assistant is switched off',
+  voice: "Answers use the glasses' own voice, which is slow",
+  search: 'Web search is off, so no news or store hours',
+  keep: 'Keep it on is switched off',
+};
+// What Android asks for, as Super Twila's Settings > Phone access names it.
+const NEEDS = {
+  nearby: 'Nearby devices', listener: 'Notification access', notify: 'Notifications', mic: 'Microphone', contacts: 'Contacts',
+  sms: 'Text messages', calls: 'Call history', call_control: 'Place and answer calls', calendar: 'Calendar', location: 'Location',
+  location_always: 'Location, all the time', companion: 'Companion device',
+};
 const SAMSUNG_SLEEP = 'On a Samsung, also check Settings > Battery > Background usage limits: Super Twila must not be in Sleeping apps or Deep sleeping apps.';
 const ACTS = {
   check: 'Check now',
@@ -590,14 +612,24 @@ const time = (t, seconds = false) =>
   new Date(t).toLocaleTimeString([], seconds ? { hour: 'numeric', minute: '2-digit', second: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
 const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
 
+const STYLES = { boosted: 'Boosted style, the strongest.', standard: 'Standard style, softer than Boosted.' };
+// Whether her pair could run Meta's own all-around hearing.
+const ALL_AROUND = {
+  chip: "This pair can't do all-around hearing: its sound chip doesn't allow it.",
+  off: 'Meta leaves all-around hearing off for this pair.',
+  offered: 'Meta offers all-around hearing on this pair, as a paid feature.',
+};
+
 function rows(r) {
   const out = [];
   const link = { connected: ['Connected', 'good'], connecting: ['Connecting', 'warn'], off: ['Not connected', 'bad'], none: ['No glasses set up', 'bad'] }[r.link] || ['Unknown', ''];
-  out.push(['Glasses', link[0], link[1]]);
+  const away = r.linkedAt ? `Last connected ${ago(r.linkedAt)}.` : '';
+  out.push(['Glasses', link[0], link[1], r.bluetooth === false ? `Bluetooth is off on her phone. ${away}` : away]);
   if (r.worn != null) out.push(['Wearing them', r.worn ? 'Yes' : 'No', '']);
   const focus = { on: ['On', 'good'], paused: ['Paused', 'warn'], off: ['Off', ''] }[r.focus] || ['Unknown', ''];
   out.push(['Hearing help', focus[0], TROUBLE.has(r.keep) ? 'bad' : focus[1], KEEP[r.keep]]);
-  if (r.boost != null) out.push(['Voice boost', signed(r.boost), '']);
+  if (r.boost != null) out.push(['Voice boost', signed(r.boost), '', STYLES[r.style]]);
+  if (r.model) out.push(['Her glasses', r.model, '', ALL_AROUND[r.allAround]]);
   if (r.battery != null) out.push(['Glasses battery', `${r.battery}%${r.charging ? ', charging' : ''}`, r.battery <= 15 && !r.charging ? 'bad' : '']);
   if (r.phone != null) out.push(['Phone battery', `${r.phone}%`, r.phone <= 15 ? 'bad' : '']);
   const app = [`Super Twila ${r.app || '?'}`, r.newer ? 'warn' : '', r.newer ? `${r.newer} is out.` : 'Up to date.'];
@@ -642,6 +674,13 @@ function callRows(r) {
       ? ['AI answers', 'Set up', 'good']
       : ['AI answers', 'Not set up', 'warn', `Her wake word places calls only. Anything else gets "I can't answer questions yet."`]);
   }
+  if (r.voice) out.push(...voiceRows(r));
+  if (r.settings) out.push(['Settings', 'Not as she needs them', 'warn', `${r.settings.split(',').map((s) => SETTINGS[s] || s).join('. ')}.`]);
+  if (r.needs != null) {
+    out.push(r.needs === ''
+      ? ['Allowed on her phone', 'Everything', 'good']
+      : ['Allowed on her phone', 'Not everything', 'warn', `On her phone: Super Twila > Settings > Phone access, turn on ${r.needs.split(',').map((n) => NEEDS[n] || n).join(', ')}.`]);
+  }
   if (r.background) {
     const bg = {
       free: ['Yes', 'good', SAMSUNG_SLEEP],
@@ -652,6 +691,24 @@ function callRows(r) {
   }
   return out;
 }
+
+// Her voice questions over the last day, in numbers, never words.
+function voiceRows(r) {
+  const v = r.voice;
+  const out = [];
+  const asked = (v.answered || 0) + (v.failed || 0);
+  if (v.woke || asked) {
+    const notes = [];
+    if (v.woke) notes.push(`Her glasses woke ${times(v.woke)}${v.silent ? `, ${times(v.silent)} with no question after it` : ''}.`);
+    if (v.seconds != null) notes.push(`The AI usually takes ${v.seconds} s.`);
+    if (v.trouble) notes.push(`The last one failed ${ago(v.troubleAt)}: ${VOICE_TROUBLE[v.trouble] || 'the reason is not known.'}`);
+    out.push(['Questions in the last day', asked ? `${v.answered || 0} of ${asked} answered` : 'None', v.trouble ? 'bad' : '', notes.join(' ')]);
+  }
+  if (r.wake) out.push(['Wake word on her glasses', r.wake, '']);
+  return out;
+}
+
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
 
 function render() {
   $('setup').hidden = !!keys;

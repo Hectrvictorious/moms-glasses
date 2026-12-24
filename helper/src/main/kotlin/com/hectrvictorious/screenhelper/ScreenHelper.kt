@@ -2,16 +2,20 @@ package com.hectrvictorious.screenhelper
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -228,6 +232,26 @@ class ScreenHelper : AccessibilityService() {
         return performGlobalAction(action)
     }
 
+    /**
+     * One of the pages Josh is sent to most: Super Twila's home or Phone access, the switch that lets it read
+     * notifications, its App info (battery, permissions), or Bluetooth. An accessibility service may open them from here.
+     */
+    fun open(page: String): Boolean {
+        check(visiting()) { "Josh's visit isn't announced" }
+        val main = Intent().setClassName(SUPER_TWILA, "com.macedonga.visor.MainActivity")
+        val intent = when (page) {
+            "home", "access" -> main.putExtra("open", page).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            "notifications" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                ComponentName(SUPER_TWILA, "com.macedonga.visor.notify.MirrorListener").flattenToString(),
+            )
+            "app" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", SUPER_TWILA, null))
+            "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            else -> return false
+        }
+        return runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
     /** Puts [text] in the box that has the cursor, in place of what is there. */
     fun type(text: String): Boolean {
         check(visiting()) { "Josh's visit isn't announced" }
@@ -284,6 +308,7 @@ class ScreenHelper : AccessibilityService() {
         var running: ScreenHelper? = null
             private set
 
+        private const val SUPER_TWILA = "com.hectrvictorious.momsglasses"
         private const val VISIT_MS = 60_000L
         private const val SHOT_GAP_MS = 350L
         private const val TAP_MS = 60L

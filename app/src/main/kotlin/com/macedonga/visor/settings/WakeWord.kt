@@ -44,6 +44,7 @@ import com.macedonga.visor.core.settings.asBool
 import com.macedonga.visor.language.VOICE_KEY
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.pairs.pairPrefs
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.stage.LightLook
 import com.macedonga.visor.stage.LocalStage
 import com.macedonga.visor.stage.Mood
@@ -69,13 +70,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * The wearer's own wake phrases: the one last enrolled on [pair] from here, and the app's own name, which is what Super
- * Twila's glasses answer to. A call asked for after one of them ("Super Twila, call Josh") is still a call.
+ * The wearer's own wake phrases: those the glasses say they listen for, the one last enrolled on [pair] from here, and
+ * the app's own name, which is what Super Twila's glasses answer to. A call asked for after one of them ("Super Twila, call Josh") is still a call.
  */
-fun ownWakePhrases(context: Context, pair: String?): List<String> = listOfNotNull(
+fun ownWakePhrases(context: Context, pair: String?): List<String> = (VoiceHealth.phrases(context) + listOfNotNull(
     pairPrefs(context, WakeWordModel.PREFS, pair).getString(WakeWordModel.ENROLLED, null)?.ifBlank { null },
     context.getString(R.string.app_name),
-).distinct()
+)).distinct()
 
 /** Where a custom wake word enrolment is. */
 sealed interface WakeStep {

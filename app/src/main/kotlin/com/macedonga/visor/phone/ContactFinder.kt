@@ -5,8 +5,10 @@ import android.content.Context
 import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.Data
+import android.provider.ContactsContract.PhoneLookup
 import android.net.Uri
-import com.macedonga.visor.core.assistant.HELPER
+import com.macedonga.visor.JOSH
+import com.macedonga.visor.core.assistant.notAllowed
 import com.macedonga.visor.ui.allows
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.Normalizer
@@ -88,6 +90,27 @@ class ContactFinder @Inject constructor(@ApplicationContext private val context:
         return named.ifEmpty { byNickname(name).groupBy { it.contact }.values.toList() }
     }
 
+    /** Every number of [person]'s contact, or the one number itself. */
+    fun numbersOf(person: ContactNumber): List<String> =
+        if (person.contact == 0L) listOf(person.number)
+        else runCatching { numbers(Phone.CONTENT_URI, "${Phone.CONTACT_ID} = ${person.contact}", null).map { it.number } }.getOrDefault(listOf(person.number))
+
+    /** The contact's name for [number], or null when none has it. */
+    fun nameOf(number: String): String? {
+        if (!context.allows(Manifest.permission.READ_CONTACTS)) return null
+        return runCatching {
+            context.contentResolver.query(
+                Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)), arrayOf(PhoneLookup.DISPLAY_NAME), null, null, null,
+            )?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Every number of the contacts starred in the phone's Contacts app. */
+    fun starred(): List<ContactNumber> {
+        if (!context.allows(Manifest.permission.READ_CONTACTS)) return emptyList()
+        return runCatching { numbers(Phone.CONTENT_URI, "${Phone.STARRED} = 1", null) }.getOrDefault(emptyList())
+    }
+
     private fun byName(who: String): List<ContactNumber> =
         numbers(Uri.withAppendedPath(Phone.CONTENT_FILTER_URI, Uri.encode(who)), null, null)
 
@@ -116,8 +139,7 @@ class ContactFinder @Inject constructor(@ApplicationContext private val context:
     private companion object {
         const val MOBILE = "mobile"
         const val MAX_LISTED = 6
-        const val NO_CONTACTS = "Super Twila may not read the phone's contacts yet. Tell the wearer that $HELPER can turn on " +
-            "Contacts in Super Twila's Settings > Phone access, and that until then she can say the number."
+        val NO_CONTACTS = notAllowed(JOSH, "read the phone's contacts", "Contacts") + " Until then the wearer can say the number."
         val OWNER = Regex("^(?:my|our|the)\\s+", RegexOption.IGNORE_CASE)
         val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
 

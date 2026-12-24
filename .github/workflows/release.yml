@@ -20,6 +20,16 @@ on:
       version:
         description: "Version for the draft release, without the v (for example 0.2.0)"
         required: true
+  # From Josh's Glasses release, which can build both apps with one button.
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      publish:
+        description: "Publish it when it is built, instead of leaving a draft"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -163,13 +173,14 @@ jobs:
           subject-path: dist/*.apk
 
       # Made as a draft, so no phone sees it half uploaded; Super Twila's own APK goes up last. Then the order is
-      # checked as GitHub lists it, and only a tag push publishes it.
+      # checked as GitHub lists it, and only a tag push, or Josh's one button for both apps, publishes it.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.version.outputs.name }}
           DRAFT: ${{ steps.version.outputs.draft }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           flags=(--title "Super Twila $NAME" --generate-notes --draft)
           if [ "$DRAFT" = "true" ]; then flags+=(--target "$GITHUB_SHA"); fi
@@ -188,7 +199,7 @@ jobs:
             echo "error: Super Twila 1.0.1 would download $first from this release, not super-twila-$NAME.apk" >&2
             exit 1
           fi
-          if [ "$DRAFT" != "true" ]; then gh release edit "v$NAME" --draft=false; fi
+          if [ "$DRAFT" != "true" ] || [ "$PUBLISH" = "true" ]; then gh release edit "v$NAME" --draft=false; fi
 
       - name: Remove the release key
         if: always()

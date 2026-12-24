@@ -11,18 +11,24 @@ import com.macedonga.visor.log.EventLog
  */
 class PretendGlasses(private val log: EventLog) : GlassesPort {
     @Volatile
-    var state = GlassesNow(link = GlassesNow.LINKED, worn = true, focus = "on", keep = "on", boost = 0, battery = 80, charging = false)
+    var state = GlassesNow(link = GlassesNow.LINKED, worn = true, focus = "on", keep = "on", boost = 0, battery = 80, charging = false,
+        model = "Ray-Ban Meta (Gen 2)", style = "standard", allAround = "chip")
 
     override fun now(): GlassesNow = state
 
     override fun startFocus() {
-        state = state.copy(focus = "on", keep = "on")
+        state = state.copy(focus = "on", keep = "on", keepOn = true)
         log.add("Pretend glasses: hearing help on")
     }
 
     override fun setBoost(boost: Int) {
         state = state.copy(boost = boost)
         log.add("Pretend glasses: voice boost $boost")
+    }
+
+    override fun hearingReady() {
+        state = state.copy(keep = if (state.linked) "on" else state.keep, keepOn = true, boost = 2, style = "boosted")
+        log.add("Pretend glasses: hearing help kept on, all the way up")
     }
 
     override fun reconnect() {

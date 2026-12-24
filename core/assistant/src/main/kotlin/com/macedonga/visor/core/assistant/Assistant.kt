@@ -104,6 +104,8 @@ class Assistant(
     private val own: Boolean = false,
     /** How each spoken question went, for a health record. */
     private val heard: (VoiceMoment) -> Unit = {},
+    /** The glasses woke to a wake word, and the phrases they listen for as they give them. */
+    private val woke: (List<String>) -> Unit = {},
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -965,6 +967,7 @@ class Assistant(
         }
         say("Start interaction ${deep(fields)}")
         val serverAsrContext = fields[18].asStruct()
+        if (fields[3] == WAKE_WORD_INVOCATION) woke((serverAsrContext[44] as? List<*>).orEmpty().map { it.asText() }.filter { it.isNotBlank() })
         if (serverAsrContext[30].asText().startsWith("3p_")) {
             startPartner(l, m0, id, serverAsrContext[40].asText())
         } else {
@@ -1213,8 +1216,14 @@ class Assistant(
             "IN:START_CONVERSATION_FOCUS", "IN:STOP_CONVERSATION_FOCUS", "IN:PAUSE_CONVERSATION_FOCUS", "IN:RESUME_CONVERSATION_FOCUS" -> {
                 say("Conversation focus: $intent")
                 when (intent) {
-                    "IN:START_CONVERSATION_FOCUS" -> hearing.start(null)
-                    "IN:RESUME_CONVERSATION_FOCUS" -> hearing.resume()
+                    "IN:START_CONVERSATION_FOCUS" -> {
+                        hearing.asked()
+                        hearing.start(null)
+                    }
+                    "IN:RESUME_CONVERSATION_FOCUS" -> {
+                        hearing.asked()
+                        hearing.resume()
+                    }
                     else -> hearing.stop()
                 }
             }
@@ -1442,7 +1451,7 @@ class Assistant(
         if (!awaitPartnerWake(l, interaction)) return
         // The glasses' own request can still come for a question the phone heard first: it is then the newest.
         l.ask(interaction)
-        if (callsFirst && callAsked(l, interaction, transcript, visual, glasses, turn)) return
+        if (callsFirst && (callAsked(l, interaction, transcript, visual, glasses, turn) || phoneLost(l, interaction, transcript, turn) || hearingAsked(l, interaction, transcript, turn))) return
         val started = System.currentTimeMillis()
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (interaction in l.partnerTurns) {
@@ -1602,7 +1611,35 @@ class Assistant(
         if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript, actions = acted))
         else update(turn) { it.copy(actions = acted) }
         if (dialed.asks) awaitingCall = AwaitingCall(ask, dialed, System.currentTimeMillis() + REPLY_WAIT_MS)
-        speakFixed(l, interaction, transcript, turn, callWords(dialed, ask), listen = dialed.asks)
+        speakFixed(l, interaction, transcript, turn, callWords(dialed, ask, own), listen = dialed.asks)
+        return true
+    }
+
+    /** The wearer's phone is lost: rung at once, without the model. False when [transcript] says something else. */
+    private suspend fun phoneLost(l: Link, interaction: String, transcript: String, turn: String): Boolean {
+        val line = handset ?: return false
+        if (interaction in l.partnerTurns || spoken(l).language != "en") return false
+        if (!CallAsks.lostPhone(transcript, runCatching(wakePhrases).getOrDefault(emptyList()))) return false
+        val done = line.findPhone(stop = false)
+        say("The phone was lost: ${done.text}")
+        val acted = listOf(ToolAction("", "Ring the phone", !done.failed, kind = "find_phone"))
+        if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript, actions = acted))
+        else update(turn) { it.copy(actions = acted) }
+        speakFixed(l, interaction, transcript, turn, LOST_PHONE_WORDS, listen = false)
+        return true
+    }
+
+    /** Hearing help turned up, down, on or off, without the model. False when [transcript] says something else. */
+    private suspend fun hearingAsked(l: Link, interaction: String, transcript: String, turn: String): Boolean {
+        // Turning everyday words such as "louder" into hearing help is for the one it was set up for.
+        if (own || interaction in l.partnerTurns || spoken(l).language != "en") return false
+        val h = hearing.state.value
+        val running = hearsHelp(h.run, h.cause, hearing.offAt, hearing.stoppedAt, System.currentTimeMillis())
+        val ask = HearingAsks.parse(transcript, runCatching(wakePhrases).getOrDefault(emptyList()), running) ?: return false
+        val words = hearing.carryOut(ask)
+        say("Hearing help asked for by voice: ${ask.name.lowercase(Locale.ROOT)}")
+        if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript))
+        speakFixed(l, interaction, transcript, turn, words, listen = false)
         return true
     }
 
@@ -1956,12 +1993,12 @@ class Assistant(
 
     /**
      * A question typed or dictated in the app, answered there as text. It continues [conversation] if given, else
-     * the open one. The id of its turn.
+     * the open one. The id of its turn. [audience]: GLASSES for an answer as short as the glasses say it.
      */
-    fun askFromPhone(question: String, conversation: String? = null): String {
+    fun askFromPhone(question: String, conversation: String? = null, audience: Audience = Audience.PHONE): String {
         val id = UUID.randomUUID().toString()
         record(TurnRecord(id, System.currentTimeMillis(), question.trim(), source = TurnSource.PHONE, conversation = conversation.orEmpty()))
-        scope.launch { answerHere(id) }
+        scope.launch { answerHere(id, audience) }
         return id
     }
 
@@ -2001,7 +2038,7 @@ class Assistant(
     /** The conversation a question asked now from the app would continue, or null when it would start a new one. */
     fun openConversation(): String? = diary.openConversation(System.currentTimeMillis(), windowMs())
 
-    private suspend fun answerHere(id: String) {
+    private suspend fun answerHere(id: String, audience: Audience = Audience.PHONE) {
         val turn = diary.turn(id) ?: return
         val started = System.currentTimeMillis()
         val image = turn.image.takeIf { it.isNotEmpty() }?.let { runCatching { File(it).readBytes() }.getOrNull() }
@@ -2010,7 +2047,7 @@ class Assistant(
             val reply = withTimeout(PHONE_BUDGET_MS) {
                 brain.answer(
                     turn.question, if (phone) phoneLocale() else locale, pastOf(id), image,
-                    if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) Audience.PHONE else Audience.GLASSES,
+                    if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) audience else Audience.GLASSES,
                 )
             }
             diary.update(id) { it.copy(answer = reply.text, problem = "", remembered = reply.remembered, actions = reply.actions, modelMs = System.currentTimeMillis() - started) }
@@ -2149,7 +2186,9 @@ class Assistant(
         // ev57 field 11, invocationMethod: 1 for the wake word, 3 for the reply to an answer that asked something, 5 for
         // a question after any other answer.
         val FOLLOW_UP_INVOCATIONS = setOf(3L, 5L)
+        const val WAKE_WORD_INVOCATION = 1L
         const val FRESH_WINDOW_MS = 2 * 60_000L
+        const val LOST_PHONE_WORDS = "I'm ringing your phone now. Listen for it."
         val WAKE_WORD_ONLY = Regex(
             "^((hey|hi|ehi|ei|ok|okay)?[ ,]*(meta|mata|metta|matta|meda)|(хей|хэй|хай|эй)([ ,]+(мета|мэта|метта|мэтта|это|вета))?|мета|мэта|метта|мэтта|вета|всем[ ,]+это)[.!?]*$",
             RegexOption.IGNORE_CASE,

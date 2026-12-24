@@ -34,6 +34,12 @@ interface Handset {
      */
     suspend fun text(who: String, kind: String, message: String, photos: Int = 0, videos: Int = 0): HandsetDone
 
+    /**
+     * The newest texts in the phone's store, newest first, those with [from] (a contact's name or a number) only when
+     * given; null when Super Twila may not read them.
+     */
+    suspend fun texts(from: String): List<StoredText>?
+
     /** The last [count] calls in the phone's call log, newest first; only missed ones when [missed]. */
     suspend fun recentCalls(count: Int, missed: Boolean): HandsetDone
 
@@ -59,18 +65,42 @@ interface Handset {
  */
 data class HandsetDone(val text: String, val failed: Boolean = false, val subject: String = "", val asked: Boolean = false)
 
-/** [Handset] and the phone's notifications ([messaging]) as tools for the model. */
-class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
+/**
+ * [Handset], the phone's notifications ([messaging]) and the glasses' hearing help as tools for the model. [hearingHelp]
+ * does what is asked of it and says how it went. [own]: the wearer looks after this phone themselves.
+ */
+class HandsetTools(
+    private val handset: Handset, private val own: Boolean = false, private val hearingHelp: ((HearingAsk) -> String)? = null,
+    private val messaging: () -> Messaging?,
+) {
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
         "text message with send_text, with the newest photos or videos the glasses took when the wearer asks. messages reads the " +
-        "chats in the phone's notifications and reply_message answers one. notifications reads everything in them, from every app: use it " +
-        "when the wearer asks for their notifications or alerts, then say how many there are and each in a few words. " +
+        "newest texts and chats and reply_message answers one. notifications reads everything in the phone's notifications, from every " +
+        "app: use it when the wearer asks for their notifications or alerts, then say how many there are and each in a few words. " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, weather " +
         "gives the forecast there or in a town (use it for the weather, not a web search), phone_status gives " +
-        "the phone's battery and sound mode, calendar reads the wearer's events."
+        "the phone's battery and sound mode, calendar reads the wearer's events." + if (own) "" else hints()
 
-    val tools: List<Triple<String, String, JSONObject>> = listOf(
+    /** For a wearer who hints at what they want. */
+    private fun hints() = " \"Ring Josh\" means call him. The wearer may hint at what they want instead of asking for it. Work out what they " +
+        "need and use the tool: \"I seem to have lost my phone\" is find_phone, \"has anyone been trying to get hold of me\" " +
+        "is recent_calls and messages, \"I wonder if I need a coat\" is weather, \"do I have to be anywhere\" is calendar, " +
+        "\"I'm all turned around\" is location" +
+        (if (hearingHelp != null) ", \"it's all so noisy with these on\" is hearing_help" else "") +
+        ". Look things up or ring their own phone right away, without asking. A call " +
+        "or a message they only hinted at, such as \"I haven't heard from Josh in a while\", offer in one short yes or no " +
+        "question, and do it when they say yes. When you can't tell what they mean, ask one short question with your best " +
+        "guess in it, never only that you can't help. If they may be hurt, ill or in danger, first tell them to dial 911 on " +
+        "their phone, then offer to call $HELPER."
+
+    val tools: List<Triple<String, String, JSONObject>> = listOfNotNull(
+        if (hearingHelp == null) null else Triple(
+            "hearing_help",
+            "Change how strongly the wearer's glasses amplify the person they face: softer when it is too loud or too much, louder " +
+                "when they can't hear people, on or off. Not for the volume of your own voice or of music. Say what the result says.",
+            schema("do" to text("What to do.", *HearingAsk.entries.map { it.name.lowercase() }.toTypedArray()), required = listOf("do")),
+        ),
         Triple(
             "call",
             "Call a contact or a number from the wearer's phone. When several contacts or numbers match, the result lists them: " +
@@ -107,7 +137,8 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         ),
         Triple(
             "messages",
-            "Read the messages waiting in the phone's notifications (texts, WhatsApp, Telegram and other chats), newest first.",
+            "Read the wearer's messages: the new ones waiting in the phone's notifications (texts, WhatsApp, Messenger and other " +
+                "chats) and the latest texts, already seen or not, newest first. Say who each is from; say which are new.",
             schema("from" to text("A person, group or app to keep only their conversations; empty for all.")),
         ),
         Triple(
@@ -132,12 +163,13 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
             "The calls in the phone's call log, newest first: who called the wearer, whom they called, and the missed ones.",
             schema(
                 "count" to prop("integer", "How many, 1 to 20; 5 when the wearer did not say."),
-                "missed" to prop("boolean", "True for missed calls only."),
+                "missed" to prop("boolean", "True for missed calls only: who called while the wearer was away."),
             ),
         ),
         Triple(
             "find_phone",
-            "Ring the wearer's phone loudly, even on silent, so they can find it. It stops by itself when the phone's screen turns on.",
+            "Ring the wearer's phone loudly, even on silent, so they can find it. It stops by itself when the phone's screen turns on. " +
+                "Not for ringing a person: \"ring Josh\" is a call.",
             schema("stop" to prop("boolean", "True to stop the ringing.")),
         ),
         Triple(
@@ -193,6 +225,14 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
                 )
             }
         }
+        "hearing_help" -> {
+            val ask = HearingAsk.entries.firstOrNull { it.name.equals(input.optString("do").trim(), ignoreCase = true) }
+            when {
+                hearingHelp == null -> null
+                ask == null -> ToolResult("nothing to do named", true) to null
+                else -> ToolResult(hearingHelp.invoke(ask), false) to null
+            }
+        }
         "messages" -> messages(input.optString("from").trim()) to null
         "notifications" -> noticesRead(messaging()?.notices(), input.optString("app").trim()) to null
         "location" -> handset.location().let { ToolResult(it.text, it.failed) to null }
@@ -221,21 +261,10 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         else -> null
     }
 
-    private fun messages(from: String): ToolResult {
-        val phone = messaging() ?: return ToolResult(NO_LISTENER, true)
-        val chats = phone.chats().filter { from.isEmpty() || matches(it, from) }
-        if (chats.isEmpty()) {
-            return ToolResult(if (from.isEmpty()) "No messages in the phone's notifications." else "No messages from $from in the phone's notifications.", false)
-        }
-        return ToolResult(chats.joinToString("\n") { chat ->
-            val c = chat.conversation
-            "[${c.app}] ${c.sender}${if (chat.group) " (group)" else ""}${if (chat.canReply) "" else " (no reply from here)"}: " +
-                chat.lines.joinToString(" / ") { "${clock(it.time)} ${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
-        }, false)
-    }
+    private suspend fun messages(from: String): ToolResult = messagesRead(messaging()?.chats(), handset.texts(from), from, own)
 
     private fun reply(to: String, app: String, message: String): Pair<ToolResult, ToolAction?> {
-        val phone = messaging() ?: return ToolResult(NO_LISTENER, true) to null
+        val phone = messaging() ?: return ToolResult(noListener(own), true) to null
         val found = phone.chats().filter { matches(it, to) && (app.isEmpty() || plain(it.conversation.app).contains(plain(app))) }
         val chat = found.singleOrNull() ?: found.singleOrNull { plain(it.conversation.sender) == plain(to) }
             ?: return if (found.isEmpty()) {
@@ -251,13 +280,6 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
             ToolAction("", "Reply · ${c.sender}", ok, kind = "reply_message", subject = c.sender)
     }
 
-    /** A conversation named [what]: by its name, a sender in it, or its app. */
-    private fun matches(chat: PhoneChat, what: String): Boolean {
-        val w = plain(what)
-        return plain(chat.conversation.sender).contains(w) || plain(chat.conversation.app).contains(w) ||
-            chat.lines.any { plain(it.sender).contains(w) }
-    }
-
     /** The result, and the diary's line "[what] · whom" for an action that went or failed; none when the wearer has to choose. */
     private fun acted(done: HandsetDone, what: String, kind: String, asked: String): Pair<ToolResult, ToolAction?> {
         if (done.asked) return ToolResult(done.text, false) to null
@@ -268,17 +290,6 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
     private companion object {
         const val MAX_PHOTOS = 10
         const val MAX_VIDEOS = 3
-        const val NO_LISTENER = "Visor cannot see the phone's notifications. Tell the wearer to allow Notification access in Visor, " +
-            "Settings > Phone access."
-
-        fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
-
-        /** "14:02" today, else "Mon 9 Nov 14:02". */
-        fun clock(time: Long): String {
-            val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
-            val pattern = if (at.toLocalDate() == LocalDate.now()) "HH:mm" else "EEE d MMM HH:mm"
-            return at.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
-        }
 
         fun prop(type: String, help: String): JSONObject = JSONObject().put("type", type).put("description", help)
 
@@ -289,4 +300,55 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
             .put("properties", JSONObject().apply { fields.forEach { (k, v) -> put(k, v) } })
             .put("required", JSONArray(required))
     }
+}
+
+/**
+ * What the model reads for "read my messages": the [chats] in the phone's notifications (null when they can't be seen)
+ * and the [stored] texts (null when they may not be read), those of [from] only when given.
+ */
+fun messagesRead(chats: List<PhoneChat>?, stored: List<StoredText>?, from: String, own: Boolean = false): ToolResult {
+    val theirs = chats.orEmpty().filter { from.isEmpty() || matches(it, from) }
+    val new = theirs.joinToString("\n") { chat ->
+        val c = chat.conversation
+        "[${c.app}] ${c.sender}${if (chat.group) " (group)" else ""}${if (chat.canReply) "" else " (no reply from here)"}: " +
+            chat.lines.joinToString(" / ") { "${clock(it.time)} ${it.sender.ifEmpty { "the wearer" }}: ${it.text}" }
+    }
+    // A text she has opened or swept away has no notification left, but she may still ask what it said.
+    val shown = theirs.flatMap { c -> c.lines.map { it.text.trim() } }.toSet()
+    val older = stored.orEmpty().filter { it.text.trim() !in shown }
+        .joinToString("\n") { "${clock(it.time)}, ${if (it.mine) "the wearer to ${it.who}" else it.who}: ${it.text}" }
+    val parts = listOfNotNull(
+        new.takeIf { it.isNotEmpty() }?.let { "New, in the phone's notifications:\n$it" },
+        older.takeIf { it.isNotEmpty() }?.let { "Texts without a notification, likely seen already (answer these with send_text):\n$it" },
+        noListener(own).takeIf { chats == null },
+        noTexts(own).takeIf { stored == null },
+    )
+    if (new.isEmpty() && older.isEmpty()) {
+        // With neither to read, it failed; with one, there is none.
+        val none = "No messages${if (from.isEmpty()) "" else " from $from"} found."
+        return ToolResult((listOf(none) + parts).joinToString(" "), chats == null && stored == null)
+    }
+    return ToolResult(parts.joinToString("\n"), false)
+}
+
+/** A conversation named [what]: by its name, a sender in it, or its app. */
+private fun matches(chat: PhoneChat, what: String): Boolean {
+    val w = plain(what)
+    return plain(chat.conversation.sender).contains(w) || plain(chat.conversation.app).contains(w) ||
+        chat.lines.any { plain(it.sender).contains(w) }
+}
+
+private fun noListener(own: Boolean) = "${appName(own)} can't see new messages in the phone's notifications yet; ${turnsOn(own)} " +
+    "Notification access in ${appName(own)}${if (own) "," else "'s"} Settings > Phone access."
+private fun noTexts(own: Boolean) = "${appName(own)} may not read the phone's texts yet; ${turnsOn(own)} Text messages in " +
+    "${appName(own)}${if (own) "," else "'s"} Settings > Phone access."
+private fun turnsOn(own: Boolean) = if (own) "the wearer can turn on" else "$HELPER can turn on"
+
+private fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+
+/** "2:02 PM" today, else "Mon 9 Nov 2:02 PM". */
+private fun clock(time: Long): String {
+    val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    val pattern = if (at.toLocalDate() == LocalDate.now()) "h:mm a" else "EEE d MMM h:mm a"
+    return at.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
 }

@@ -3,15 +3,19 @@ package com.macedonga.visor.testphone
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.bridge.Bridge
 import com.macedonga.visor.core.assistant.Assistant
+import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.CallAsks
 import com.macedonga.visor.core.assistant.HandsetTools
+import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
 import com.macedonga.visor.outside.KitWebApps
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.settings.ownWakePhrases
 import com.macedonga.visor.update.Updates
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,9 +35,11 @@ import org.json.JSONObject
  *     ... -a test.START
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
+ *     ... -a test.WOKE --es phrases "Hey SuperTwyla,hey muse"
  *     ... -a test.CALL --es said "call Josh"
  *     ... -a test.TOOL --es name messages --es input "{}"
  *     ... -a test.WEB_LAUNCH --es origin https://hectrvictorious.github.io --es window landing --ez again false
+ *     ... -a test.MODEL --es url http://10.0.2.2:8003/v1
  */
 @AndroidEntryPoint
 class TestPhoneReceiver : BroadcastReceiver() {
@@ -46,6 +52,9 @@ class TestPhoneReceiver : BroadcastReceiver() {
     @Inject lateinit var line: PhoneLine
 
     @Inject lateinit var webApps: KitWebApps
+    @Inject lateinit var voiceHealth: VoiceHealth
+
+    @Inject lateinit var assistant: AssistantConfigStore
 
     @Inject lateinit var voice: dagger.Lazy<Assistant>
 
@@ -71,6 +80,13 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 updates.useTestGlasses(away)
                 log.add("Test phone: the glasses are ${if (away) "away" else "worn"}, for updates")
             }
+            // A pretend model, so her questions get an answer with no key.
+            "MODEL" -> intent.getStringExtra("url")?.let { url ->
+                assistant.update { it.copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = url, model = "pretend") }
+                log.add("Test phone: questions go to $url")
+            }
+            // The glasses woke, and gave the wake phrases they listen for.
+            "WOKE" -> voiceHealth.woke(intent.getStringExtra("phrases").orEmpty().split(','))
             "START" -> context.startForegroundService(Intent(context, TestPhoneService::class.java))
             // As on her phone, set up long ago: the app opens on its home screen.
             "ONBOARDED" -> {
@@ -83,8 +99,11 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 intent.getStringExtra("link")?.let { s = s.copy(link = it) }
                 if (intent.hasExtra("worn")) s = s.copy(worn = intent.getBooleanExtra("worn", true))
                 intent.getStringExtra("focus")?.let { s = s.copy(focus = it) }
-                intent.getStringExtra("keep")?.let { s = s.copy(keep = it) }
+                intent.getStringExtra("keep")?.let { s = s.copy(keep = it, keepOn = it != "switched_off") }
+                if (intent.hasExtra("keep_on")) s = s.copy(keepOn = intent.getBooleanExtra("keep_on", true))
                 if (intent.hasExtra("boost")) s = s.copy(boost = intent.getIntExtra("boost", 0))
+                intent.getStringExtra("style")?.let { s = s.copy(style = it) }
+                if (intent.hasExtra("bluetooth")) s = s.copy(bluetooth = intent.getBooleanExtra("bluetooth", true))
                 if (intent.hasExtra("battery")) s = s.copy(battery = intent.getIntExtra("battery", 80))
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s
@@ -114,7 +133,7 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 val done = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val result = HandsetTools(line) { voice.get().messaging }.run(name, JSONObject(intent.getStringExtra("input") ?: "{}"))?.first
+                        val result = HandsetTools(line, JOSH) { voice.get().messaging }.run(name, JSONObject(intent.getStringExtra("input") ?: "{}"))?.first
                         log.add("Test phone: tool $name ${if (result?.isError != false) "failed" else "ok"}: ${result?.text.orEmpty().replace("\n", " | ")}")
                     } catch (e: Exception) {
                         log.add("Test phone: tool $name failed: $e")
@@ -131,7 +150,7 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val dialed = line.dial(ask)
-                        log.add("Test phone: call ${dialed.outcome.name.lowercase()}: ${callWords(dialed, ask)}")
+                        log.add("Test phone: call ${dialed.outcome.name.lowercase()}: ${callWords(dialed, ask, JOSH)}")
                     } catch (e: Exception) {
                         log.add("Test phone: the call failed: $e")
                     } finally {

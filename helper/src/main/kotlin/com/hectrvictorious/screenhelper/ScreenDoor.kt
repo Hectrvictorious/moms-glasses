@@ -48,6 +48,7 @@ class ScreenDoor : ContentProvider() {
                 "tap" -> out.putBoolean("ok", helper.tap(f(extras, "x"), f(extras, "y"), extras?.getBoolean("long", false) == true))
                 "swipe" -> out.putBoolean("ok", helper.swipe(f(extras, "x"), f(extras, "y"), f(extras, "x2"), f(extras, "y2"), extras?.getLong("ms", 350L) ?: 350L))
                 "global" -> out.putBoolean("ok", helper.global(arg.orEmpty()))
+                "open" -> out.putBoolean("ok", helper.open(arg.orEmpty()))
                 "type" -> out.putBoolean("ok", helper.type(arg.orEmpty()))
                 else -> out.putString("error", "unknown: $method")
             }

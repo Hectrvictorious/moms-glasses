@@ -24,11 +24,14 @@ import android.provider.MediaStore
 import android.service.media.MediaBrowserService
 import android.support.v4.media.MediaBrowserCompat
 import android.view.KeyEvent
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.R
+import com.macedonga.visor.core.assistant.HELPER
 import com.macedonga.visor.core.assistant.MediaControl
 import com.macedonga.visor.core.assistant.NowPlaying
 import com.macedonga.visor.core.assistant.Phone
 import com.macedonga.visor.core.assistant.PhoneDone
+import com.macedonga.visor.core.assistant.appName
 import com.macedonga.visor.notify.MirrorListener
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -124,7 +127,7 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
         val c = sessions?.let { s -> s.firstOrNull { it.playing() } ?: s.firstOrNull() }
         if (c == null) {
             // Without a session to see, the phone still sends media keys to the app that played last.
-            val key = KEYS[control] ?: return PhoneDone("", if (sessions == null) "Visor has no notification access" else "nothing is playing")
+            val key = KEYS[control] ?: return PhoneDone("", if (sessions == null) noAccess() else "nothing is playing")
             val audio = context.getSystemService(AudioManager::class.java)
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
@@ -150,7 +153,7 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
     }
 
     override fun nowPlaying(): NowPlaying {
-        val sessions = sessions() ?: return NowPlaying(unknown = "Visor has no notification access, so it cannot see what plays")
+        val sessions = sessions() ?: return NowPlaying(unknown = "What plays can't be seen: ${noAccess()}")
         val c = sessions.firstOrNull { it.playing() } ?: sessions.firstOrNull() ?: return NowPlaying(unknown = "nothing is playing")
         val m = c.metadata
         return NowPlaying(
@@ -240,6 +243,10 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
         return connected
     }
 
+    private fun noAccess() = "${appName(JOSH)} has no notification access yet" +
+        if (JOSH) "; the wearer can turn it on in Settings > Phone access"
+        else "; $HELPER can turn it on"
+
     /** The media sessions of the phone's apps, newest first, without the system's own; null without notification access. */
     private fun sessions(): List<MediaController>? = runCatching {
         context.getSystemService(MediaSessionManager::class.java).getActiveSessions(listener)
@@ -281,7 +288,7 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
         val started = mayOpenApps(context) && runCatching { context.startActivity(intent) }.isSuccess
         if (started && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return PhoneDone(app, opened = true)
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return PhoneDone(app, "Visor may not post notifications, and it cannot open $app from the background")
+        if (!manager.areNotificationsEnabled()) return PhoneDone(app, "${appName(JOSH)} may not post notifications, and it cannot open $app from the background")
         manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.meta_ai_title), NotificationManager.IMPORTANCE_HIGH))
         val tap = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(

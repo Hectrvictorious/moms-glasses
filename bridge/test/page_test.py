@@ -108,6 +108,9 @@ with sync_playwright() as p:
     check("call sound on the phone while the glasses are connected says how to fix it", "On the phone itself" in rows and "not for calls" in rows)
     check("the last voice call that didn't go, by what went wrong, no name", "No contact matched the name she said." in rows and "2 min ago." in rows)
     check("AI and background rows", "Not set up" in rows and "places calls only" in rows and "Battery saver may stop it" in rows and "Sleeping apps" in rows)
+    check("her questions, in numbers and why the last one failed", "6 of 7 answered" in rows and "woke 9 times, twice with no question" in rows and "out of credit" in rows)
+    check("which glasses she has and what they can do", "Ray-Ban Meta (Gen 2)" in rows and "its sound chip" in rows and "Standard style" in rows)
+    check("her real wake word, settings and permissions", "Hey SuperTwyla" in rows and "Web search is off" in rows and "turn on Microphone, Text messages" in rows)
     check("heard line names the phone", "SM-F741U" in page.locator("#heard").inner_text())
     check("status lines show", "Keep it on: starting" in page.locator("#lines").inner_text())
     check("buttons work now", page.locator("button[data-act=check]").is_enabled())
@@ -123,6 +126,10 @@ with sync_playwright() as p:
     expect(page.locator("#lines")).to_contain_text("Bridge: three", timeout=15000)
     log = page.locator("#lines").inner_text()
     check("her log arrives in order", log.index("one") < log.index("two") < log.index("three"))
+
+    page.click("button[data-act=reconnect]")
+    expect(page.locator("#rows")).to_contain_text("Bluetooth is off on her phone. Last connected 3 h ago.", timeout=15000)
+    check("glasses that can't connect: why, and since when", "Not connected" in page.locator("#rows").inner_text())
 
     page.click("button[data-act=focus_on]")
     expect(page.locator("#results")).to_contain_text("turn hearing help on.", timeout=15000)

@@ -1,5 +1,9 @@
 package com.macedonga.visor.bridge
 
+import com.macedonga.visor.core.assistant.AssistantConfig
+import com.macedonga.visor.core.assistant.TtsPath
+import com.macedonga.visor.phone.VoiceDay
+import com.macedonga.visor.settings.Need
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
@@ -174,6 +178,32 @@ class BridgeTest {
         val sealed = Seal.seal(key, Seal.UP, bridgeJson.encodeToString(Report.serializer(), report))
         assertTrue("sealed part is ${sealed.length} bytes", sealed.length < 4_096)
         assertEquals(listOf(listOf("x".repeat(2_400))), BridgeRules.parts(listOf("x".repeat(5_000))))
+    }
+
+    @Test
+    fun theFullestReportFitsNtfy() {
+        val report = Report(
+            kind = Report.STATUS, t = 1_797_400_000_000, app = "1.10.10", link = "connecting", linkedAt = 1_797_400_000_000, bluetooth = false, worn = false, focus = "paused", keep = "switched_off",
+            boost = -2, battery = 100, charging = false, phone = 100, newer = "1.10.11", installs = false, install = "x".repeat(200),
+            calls = "calls,contacts,history", sound = "headset", callTrouble = "several_numbers", callTroubleAt = 1_797_400_000_000, ai = "ready",
+            background = "restricted", model = "x".repeat(40), style = "standard", allAround = "offered", voice = VoiceDay(200, 100, 100, 100, 45, "offline", 1_797_400_000_000), wake = "x".repeat(60),
+            settings = "assistant,voice,search,keep", needs = Need.entries.joinToString(",") { it.name.lowercase() },
+            lines = List(8) { "10:00:00.000  " + "x".repeat(186) },
+        )
+        val sealed = Seal.seal(key, Seal.UP, bridgeJson.encodeToString(Report.serializer(), report))
+        assertTrue("sealed report is ${sealed.length} bytes", sealed.length < 4_096)
+    }
+
+    @Test
+    fun setsHerSettingsRight() {
+        val old = AssistantConfig(enabled = false, webSearch = false, tts = TtsPath.GLASSES, apiKey = "k")
+        assertEquals(listOf("assistant", "voice", "search", "keep"), Readiness.settings(old, keepOn = false))
+        val ready = Readiness.ready(old)
+        assertEquals(emptyList<String>(), Readiness.settings(ready, keepOn = true))
+        assertEquals("k", ready.apiKey)
+        // A cloud voice chosen by hand stays, and a new install starts out right.
+        assertEquals(TtsPath.CLOUD, Readiness.ready(old.copy(tts = TtsPath.CLOUD)).tts)
+        assertEquals(emptyList<String>(), Readiness.settings(AssistantConfig(), keepOn = true))
     }
 
     @Test

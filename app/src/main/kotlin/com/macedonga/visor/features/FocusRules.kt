@@ -35,7 +35,9 @@ data class KeepView(
     val soundAt: Long,
     /** When this phone last asked them to stop it: its Stop button, or "stop conversation focus". */
     val stoppedAt: Long,
-    /** When the touchpad was last tapped or held. */
+    /** When someone last asked for it to be on: the wearer by voice, or a button. */
+    val askedAt: Long,
+    /** When the touchpad was last tapped, or held where a hold is for focus. */
     val touchedAt: Long,
     val standing: Standing,
     val configRead: Boolean,
@@ -48,41 +50,56 @@ data class KeepView(
     val streaming: Boolean,
 )
 
+/** A wearing under way when the app last ran: whether focus was stopped by hand, and when they were last seen worn. */
+data class Wearing(val heldOff: Boolean, val at: Long)
+
 /**
  * Keeps conversation focus on while the glasses are worn. It starts focus when they go on, and brings it back after the
  * glasses end it for a call, sound, video, heat or a while unused, waiting longer each time it ends again soon. Stopped
- * by hand, from the touchpad or the phone, it stays off until the glasses come off. One caller only.
+ * by hand, from the touchpad or the phone, it stays off until the glasses come off or someone asks for it. A wearing
+ * [kept] from before the app restarted goes on, so what the wearer turned down or off stays so. One caller only.
  */
-class FocusRules {
+class FocusRules(kept: Wearing? = null) {
     var note = KeepNote.NO_LINK
         private set
 
+    /** Focus is on for the first time since the glasses went on, so its sound is due: true once per wearing. */
+    fun soundDue(): Boolean = (soundOwed && note == KeepNote.ON).also { if (it) soundOwed = false }
+
+    private var soundOwed = false
     private var ready = false
     private var readyAt = 0L
-    private var lostAt = 0L
+    private var lostAt = kept?.at ?: 0L
 
     // How long the link was down before the one now up.
     private var gap = Long.MAX_VALUE
 
     // From the glasses going on until they come off; off counts once the sensor has said so for a few seconds.
-    private var wearing = false
+    var wearing = kept != null
+        private set
     private var offSince = 0L
     private var unsureSince = 0L
-    private var heldOff = false
+    var heldOff = kept?.heldOff ?: false
+        private set
     private var gaveUp = false
 
     // The hearing app, as last taken in.
     private var heardAt = 0L
-    private var stoppedAt = 0L
+    private var stoppedAt = kept?.at ?: 0L
+    private var askedAt = kept?.at ?: 0L
     private var wasOn = false
     private var onAt = 0L
     private var offAt = 0L
     private var endCause = HearingCause.NONE
+    // Whether the assistant was listening or answering when it ended, and when it last was.
+    private var endTalking = false
+    private var talkedAt = 0L
     private var refusal: HearingRefusal? = null
     private var refusalFor = 0L
 
     // Counts for this wearing: runs that ended soon after starting, refusals.
     private var bounces = 0
+    private var bouncesBefore = 0
     private var refusals = 0
 
     // Not before: the link or the wearer settling, the glasses' own reason for ending it, a start with no answer yet.
@@ -115,7 +132,7 @@ class FocusRules {
             ready = true
             readyAt = now
             gap = if (lostAt == 0L) Long.MAX_VALUE else now - lostAt
-            // Out of touch long enough to have come off unseen: the next time they are worn counts as new.
+            // Out of touch for hours: the next time they are worn counts as new. A walk out of range does not.
             if (gap > FORGET_MS) wearing = false
             // Starts sent before the drop are not waited on; the glasses get a moment to say where focus stands.
             sends = 0
@@ -192,7 +209,7 @@ class FocusRules {
         }
 
         // A touch that reached the phone just after focus ended still counts as stopping it by hand.
-        if (offAt != 0L && endCause == HearingCause.NONE && v.touchedAt in (offAt - BY_HAND_MS)..(offAt + LATE_TOUCH_MS)) {
+        if (offAt != 0L && !endTalking && endCause == HearingCause.NONE && v.touchedAt in (offAt - BY_HAND_MS)..(offAt + LATE_TOUCH_MS)) {
             heldOff = true
             return wait(KeepNote.HELD_OFF)
         }
@@ -242,6 +259,28 @@ class FocusRules {
             // Stopped from the phone, by its button or by voice: off for as long as they stay on.
             if (wearing) heldOff = true
         }
+        if (v.askedAt > askedAt) {
+            askedAt = v.askedAt
+            // Asked for since: what stopped it before no longer counts, nor do the waits.
+            if (askedAt >= stoppedAt) {
+                heldOff = false
+                gaveUp = false
+                refusals = 0
+                bounces = 0
+                bouncesBefore = 0
+                holdUntil = 0L
+                offAt = 0L
+            }
+        }
+        if (v.talking) {
+            talkedAt = now
+            // The assistant's own state can come just after the end it caused.
+            if (offAt != 0L && !endTalking && now - offAt < TALK_MS) {
+                endTalking = true
+                bounces = bouncesBefore
+                holdUntil = offAt + afterEnd(endCause)
+            }
+        }
         if (v.heardAt <= heardAt) return
         heardAt = v.heardAt
         val on = v.run == HearingRun.ON && v.mode in FOCUS
@@ -254,18 +293,22 @@ class FocusRules {
             if (!wasOn) onAt = now
             // On again by hand or by voice, unless it is the glasses catching up on a stop asked just now.
             if (now - stoppedAt > STOP_HOLD_MS) heldOff = false
+            gaveUp = false
             endCause = HearingCause.NONE
             offAt = 0L
         } else if (wasOn) {
             offAt = now
             endCause = v.cause
+            endTalking = talkedAt != 0L && now - talkedAt < TALK_MS
             // Ended with no reason of the glasses' own, just after a touch or a stop asked here: by hand.
             val byHand = v.run == HearingRun.PAUSED_BY_USER ||
-                (v.cause == HearingCause.NONE && (now - v.touchedAt < BY_HAND_MS || now - stoppedAt < BY_HAND_MS))
+                (v.cause == HearingCause.NONE && ((now - v.touchedAt < BY_HAND_MS && !endTalking) || now - stoppedAt < BY_HAND_MS))
             if (byHand && wearing) heldOff = true
             // Ending again soon after each start, for any reason of the glasses' own: wait longer each time, so it never loops.
-            if (!byHand) bounces = if (now - onAt < SHORT_RUN_MS) bounces + 1 else 0
-            val bounce = if (bounces > 0) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
+            bouncesBefore = bounces
+            // One the assistant ended to take a question is no bounce, or a few questions in a row would leave it off for minutes.
+            if (!byHand && !endTalking) bounces = if (now - onAt < SHORT_RUN_MS) bounces + 1 else 0
+            val bounce = if (bounces > 0 && !endTalking) BOUNCE_MS[minOf(bounces, BOUNCE_MS.size) - 1] else 0L
             holdUntil = maxOf(holdUntil, now + maxOf(afterEnd(v.cause), bounce))
             sends = 0
             retryAt = 0L
@@ -276,9 +319,11 @@ class FocusRules {
 
     private fun newWearing(now: Long) {
         wearing = true
+        soundOwed = true
         heldOff = false
         gaveUp = false
         bounces = 0
+        bouncesBefore = 0
         refusals = 0
         sends = 0
         retryAt = 0L
@@ -356,7 +401,7 @@ class FocusRules {
         private val SOUND = setOf(HearingCause.PHONE_CALL, HearingCause.MUSIC, HearingCause.STREAMING_AUDIO)
         private val VIDEO = setOf(HearingCause.LIVE_STREAMING, HearingCause.CAPTURING_VIDEO)
 
-        const val FORGET_MS = 10 * 60_000L
+        const val FORGET_MS = 4 * 60 * 60_000L
         const val SHORT_GAP_MS = 2 * 60_000L
         const val STALE_TRUST_MS = 60_000L
         const val SOUND_MS = 3_000L
@@ -369,6 +414,7 @@ class FocusRules {
         const val MAX_BUSY_MS = 2 * 60 * 60_000L
         const val BY_HAND_MS = 10_000L
         const val LATE_TOUCH_MS = 5_000L
+        const val TALK_MS = 3_000L
         const val STOP_HOLD_MS = 30_000L
         const val SHORT_RUN_MS = 60_000L
         const val ALLOW_EVERY_MS = 10 * 60_000L

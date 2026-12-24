@@ -6,6 +6,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.CancellationSignal
 import android.os.Looper
 import com.macedonga.visor.ui.allows
@@ -14,7 +15,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -82,15 +85,36 @@ class PhonePosition @Inject constructor(@ApplicationContext private val context:
     /** A fix taken now, for when none is known yet; null without one in [timeoutMs]. */
     suspend fun fresh(timeoutMs: Long = FRESH_MS): LatLng? = freshFix(timeoutMs)?.let { LatLng(it.latitude, it.longitude) }
 
-    /** [fresh], with its accuracy and time. */
+    /**
+     * [fresh], with its accuracy and time. The satellites are asked too: away from known Wi-Fi the fused provider alone
+     * can come back with nothing.
+     */
     @SuppressLint("MissingPermission")
     suspend fun freshFix(timeoutMs: Long = FRESH_MS): Location? {
         if (manager == null || !granted()) return null
+        // On the main thread, where the answers come too: none can come, and cancel the rest, before all are asked.
         return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                val cancel = CancellationSignal()
-                cont.invokeOnCancellation { cancel.cancel() }
-                manager.getCurrentLocation(provider(manager), cancel, context.mainExecutor) { fix -> cont.resume(fix) }
+            withContext(Dispatchers.Main) {
+                suspendCancellableCoroutine { cont ->
+                    val cancel = CancellationSignal()
+                    cont.invokeOnCancellation { cancel.cancel() }
+                    val request = LocationRequest.Builder(0).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
+                    val asked = buildSet {
+                        add(provider(manager))
+                        val precise = context.allows(Manifest.permission.ACCESS_FINE_LOCATION)
+                        if (precise && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
+                    }
+                    var left = asked.size
+                    asked.forEach { name ->
+                        manager.getCurrentLocation(name, request, cancel, context.mainExecutor) { fix ->
+                            left--
+                            if (cont.isActive && (fix != null || left == 0)) {
+                                cont.resume(fix)
+                                cancel.cancel()
+                            }
+                        }
+                    }
+                }
             }
         }
     }

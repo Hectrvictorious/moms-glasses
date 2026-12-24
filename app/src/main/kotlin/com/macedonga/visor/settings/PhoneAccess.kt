@@ -1,6 +1,7 @@
 package com.macedonga.visor.settings
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,12 +9,14 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -134,6 +137,7 @@ fun PhoneAccessScreen(model: PhoneAccessModel = hiltViewModel()) {
     var tick by remember { mutableIntStateOf(0) }
     var asked by remember { mutableStateOf<Need?>(null) }
     var sheet by remember { mutableStateOf<String?>(null) }
+    val round = remember { AskRound(context) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Refused for good: only Android's own page can grant it now.
         val need = asked
@@ -141,14 +145,33 @@ fun PhoneAccessScreen(model: PhoneAccessModel = hiltViewModel()) {
             it.keys.all { p -> activity?.shouldShowRequestPermissionRationale(p) == false }
         ) openAppPage(context)
         tick++
+        round.on()
     }
-    val companion = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { tick++ }
+    val companion = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        tick++
+        round.on()
+    }
+    val battery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { round.on() }
+    round.permissions = { launcher.launch(it) }
+    round.companion = {
+        associateCompanion(context, model.address(), { companion.launch(IntentSenderRequest.Builder(it).build()) }, { round.on() })
+    }
+    round.battery = { runCatching { battery.launch(it) }.onFailure { round.on() } }
     LifecycleResumeEffect(Unit) {
         tick++
         onPauseOrDispose { }
     }
 
     SettingsPage(stringResource(R.string.topic_phone), light = 0.35f) {
+        item(key = "all") {
+            val left = remember(tick) { missingNeeds(context).isNotEmpty() || !unrestricted(context) }
+            if (left) {
+                WidePill(stringResource(R.string.access_all), {
+                    asked = null
+                    round.start()
+                }, Modifier.fillMaxWidth())
+            }
+        }
         item(key = "needs") {
             Rows(
                 *Need.entries.map { need ->
@@ -203,6 +226,55 @@ fun PhoneAccessScreen(model: PhoneAccessModel = hiltViewModel()) {
         )
     }
 }
+
+/**
+ * Everything still missing, asked for one Android dialog after another from a single tap: the permissions together, then
+ * those Android wants asked alone, and last the notification switch, which has a page of its own.
+ */
+private class AskRound(private val context: Context) {
+    lateinit var permissions: (Array<String>) -> Unit
+    lateinit var companion: () -> Unit
+    lateinit var battery: (Intent) -> Unit
+
+    // What this round has yet to ask; null when none runs.
+    private var left: MutableList<() -> Boolean>? = null
+
+    fun start() {
+        val alone = setOf(Need.LOCATION_ALWAYS, Need.SMS)
+        left = mutableListOf(
+            { ask(missingNeeds(context).filter { it !in alone }) },
+            { ask(listOf(Need.LOCATION_ALWAYS).filter { !it.granted(context) && Need.LOCATION.granted(context) }) },
+            { ask(listOf(Need.SMS).filter { !it.granted(context) }) },
+            { (!Need.COMPANION.granted(context)).also { if (it) companion() } },
+            { (!unrestricted(context)).also { if (it) battery(unrestrictedAsk(context)) } },
+            { (!Need.LISTENER.granted(context)).also { if (it) openListenerPage(context) } },
+            // Refused for good, Android shows no dialog: only its own page can give it now.
+            { missingNeeds(context).any { it.ask(context).isNotEmpty() }.also { if (it) openAppPage(context) } },
+        )
+        on()
+    }
+
+    /** The next that still asks something; called again when Android's dialog closes. */
+    fun on() {
+        val steps = left ?: return
+        while (steps.isNotEmpty()) if (steps.removeAt(0)()) return
+        left = null
+    }
+
+    private fun ask(needs: List<Need>): Boolean {
+        val all = needs.flatMap { it.ask(context).toList() }.distinct()
+        if (all.isNotEmpty()) permissions(all.toTypedArray())
+        return all.isNotEmpty()
+    }
+}
+
+/** Android lets Super Twila run in the background, whatever its battery saver thinks. */
+private fun unrestricted(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) != false
+
+@SuppressLint("BatteryLife")
+private fun unrestrictedAsk(context: Context) =
+    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", context.packageName, null))
 
 internal fun openAppPage(context: Context, packageName: String = context.packageName) {
     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

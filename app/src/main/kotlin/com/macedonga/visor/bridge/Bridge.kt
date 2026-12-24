@@ -14,6 +14,7 @@ import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.listModels
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.phone.CallHealth
+import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.update.SelfInstall
 import com.macedonga.visor.update.Updates
 import com.macedonga.visor.update.newerThan
@@ -64,6 +65,7 @@ class Bridge @Inject constructor(
     private val installer: SelfInstall,
     private val screenHelper: ScreenHelperClient,
     private val calls: CallHealth,
+    private val voice: VoiceHealth,
     private val assistant: AssistantConfigStore,
 ) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
@@ -120,6 +122,11 @@ class Bridge @Inject constructor(
             log.add("Bridge: this build carries no key for Josh's page, so the bridge stays quiet")
             return
         }
+        // Nobody should have to go looking for these: set once on their own, then left as Josh leaves them.
+        if (!prefs.getBoolean(READIED, false)) {
+            prefs.edit().putBoolean(READIED, true).apply()
+            putRight()
+        }
         job = scope.launch(Dispatchers.IO) {
             bridgeScope = this
             launch { listen() }
@@ -169,15 +176,21 @@ class Bridge @Inject constructor(
     private fun status(now: Long): Report {
         val g = glasses.now()
         val trouble = calls.trouble()
+        if (g.linked && now - prefs.getLong(LINKED_AT, 0) >= LINKED_EVERY_MS) prefs.edit().putLong(LINKED_AT, now).apply()
         return Report(
             kind = Report.STATUS,
             t = now,
             app = BuildConfig.VERSION_NAME,
             link = g.link,
+            linkedAt = if (g.linked) null else prefs.getLong(LINKED_AT, 0).takeIf { it > 0 },
+            bluetooth = g.bluetooth,
             worn = g.worn,
             focus = g.focus,
             keep = g.keep,
             boost = g.boost,
+            model = g.model?.take(MODEL_CHARS),
+            style = g.style,
+            allAround = g.allAround,
             battery = g.battery,
             charging = g.charging,
             phone = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
@@ -190,6 +203,10 @@ class Bridge @Inject constructor(
             callTroubleAt = trouble?.second,
             ai = if (assistant.config.value.hasModel) "ready" else "none",
             background = background(),
+            voice = voice.today(now),
+            wake = VoiceHealth.phrases(context).joinToString(", ").take(WAKE_CHARS).ifEmpty { null },
+            settings = Readiness.settings(assistant.config.value, keepOn = g.keepOn).joinToString(","),
+            needs = Readiness.needs(context).joinToString(","),
             lines = BridgeRules.shared(log.lines.value).takeLast(STATUS_LINES).map { it.take(LINE_CHARS) },
         )
     }
@@ -374,6 +391,8 @@ class Bridge @Inject constructor(
             Acts.RECONNECT -> {
                 if (g.linked) {
                     done(ask, true, "The glasses are already connected.")
+                } else if (!g.bluetooth) {
+                    done(ask, false, "Bluetooth is off on her phone, so nothing can connect until it is on.")
                 } else {
                     glasses.reconnect()
                     done(ask, true, "Asked her phone to try the glasses again.")
@@ -425,6 +444,8 @@ class Bridge @Inject constructor(
             Acts.SCREEN_STILL -> if (visit.active) visit.heard()
             Acts.SCREEN_TAP, Acts.SCREEN_SWIPE, Acts.SCREEN_KEY, Acts.SCREEN_TYPE -> hands(ask)
             Acts.AI_KEY -> aiKey(ask)
+            Acts.GET_READY -> getReady(ask)
+            Acts.SCREEN_OPEN -> openPage(ask)
         }
     }
 
@@ -455,6 +476,7 @@ class Bridge @Inject constructor(
         if (before.provider != Provider.CLAUDE) assistant.switchProvider(Provider.CLAUDE)
         val old = before.apiKey.takeIf { before.provider == Provider.CLAUDE && it.isNotBlank() }
         assistant.update { it.copy(apiKey = key) }
+        voice.keyTook()
         log.add("Bridge: Josh set a new Claude key, ending ${key.takeLast(4)}")
         val report = status(System.currentTimeMillis())
         if (send(report)) reporter.sent(report, report.t)
@@ -463,6 +485,53 @@ class Bridge @Inject constructor(
             "Her phone took the key ending ${key.takeLast(4)}, and Claude answered with it." +
                 (old?.let { " It replaced the key ending ${it.takeLast(4)}." } ?: ""),
         )
+    }
+
+    /** Her settings as she needs them; what was wrong before. */
+    private fun putRight(): List<String> {
+        val wrong = Readiness.settings(assistant.config.value, keepOn = glasses.now().keepOn)
+        if (wrong.isEmpty()) return wrong
+        assistant.update(Readiness::ready)
+        if ("keep" in wrong) glasses.hearingReady()
+        log.add("Bridge: set her settings right (${wrong.joinToString()})")
+        return wrong
+    }
+
+    /** Every setting as she needs it, and what is left that only a tap on her phone can allow. */
+    private suspend fun getReady(ask: Ask) {
+        val softer = glasses.now().let { it.boost < Hearing.MAX_VOLUME || it.style == "standard" }
+        val wrong = putRight()
+        if (softer) glasses.hearingReady()
+        // Louder than she may have left it, so it comes with the way back.
+        if (softer) tell(glasses.now(), Spoken.LOUDER) else if (wrong.isNotEmpty()) tell(glasses.now(), Spoken.READY)
+        val report = status(System.currentTimeMillis())
+        if (send(report)) reporter.sent(report, report.t)
+        val left = Readiness.needs(context).size
+        done(
+            ask, true,
+            (if (wrong.isEmpty() && !softer) "Her settings were already right." else "Her settings are right now.") +
+                (if (softer) " Hearing help is all the way up." else "") +
+                if (left == 0) "" else " $left ${if (left == 1) "thing" else "things"} still to allow on her phone.",
+        )
+    }
+
+    /** One of [Acts.PAGES] on her screen, opened by the helper so that Josh doesn't have to find the way there. */
+    private suspend fun openPage(ask: Ask) {
+        val page = ask.text.orEmpty()
+        val why = when {
+            page !in Acts.PAGES -> "Her phone doesn't know that page."
+            !visit.active -> "You're not looking at her screen right now. Press See her screen first."
+            else -> {
+                val answer = screenHelper.call("open", page)
+                visit.touched()
+                when {
+                    answer?.getBoolean("ok") == true -> null
+                    answer?.getString("error")?.startsWith("unknown") == true -> "Her screen helper is older than her app and can't open pages yet. It updates by itself."
+                    else -> "That page didn't open on her phone."
+                }
+            }
+        }
+        done(ask, why == null, why ?: "Opened it on her screen.")
     }
 
     /** A tap, swipe, key or typing on her screen. Only a failure is answered: the next picture shows the rest. */
@@ -531,6 +600,33 @@ class Bridge @Inject constructor(
     internal fun useGlasses(port: GlassesPort) {
         check(BuildConfig.DEBUG)
         glasses = port
+        pretending = true
+    }
+
+    /** Debug builds: the glasses are pretend ones. */
+    @Volatile
+    var pretending = false
+        private set
+
+    // Her home screen reads the glasses and asks things of them as Josh's buttons do.
+    fun glassesNow(): GlassesNow = glasses.now()
+
+    fun startFocus() = glasses.startFocus()
+
+    fun reconnect() = glasses.reconnect()
+
+    /** She opened Get help from Josh: he gets the glasses as they are now, for the call that follows. */
+    fun freshen() {
+        val scope = bridgeScope ?: return
+        scope.launch {
+            val now = System.currentTimeMillis()
+            if (now - _state.value.sentAt < FRESH_MS) return@launch
+            val report = status(now)
+            if (allowed(report) && send(report)) {
+                reporter.sent(report, now)
+                counted()
+            }
+        }
     }
 
     private fun remember(id: String) {
@@ -600,6 +696,8 @@ class Bridge @Inject constructor(
         Acts.SCREEN_KEY -> "press a button on her screen"
         Acts.SCREEN_TYPE -> "type on her screen"
         Acts.AI_KEY -> "set a new Claude key"
+        Acts.GET_READY -> "get her settings right"
+        Acts.SCREEN_OPEN -> "open a page on her screen"
         else -> act
     }
 
@@ -616,6 +714,12 @@ class Bridge @Inject constructor(
         const val STATUS_LINES = 8
         const val LINE_CHARS = 200
         const val LOG_LINES = 300
+        const val WAKE_CHARS = 60
+        const val MODEL_CHARS = 40
+        const val FRESH_MS = 60_000L
+        const val LINKED_AT = "linked_at"
+        const val LINKED_EVERY_MS = 60_000L
+        const val READIED = "readied"
         const val SEEN_KEPT = 100
         const val CODE = "code"
         const val SEEN = "seen"
@@ -648,5 +752,7 @@ internal object Spoken {
     const val BOOST_UP = "Josh turned up the voice boost."
     const val BOOST_DOWN = "Josh turned down the voice boost."
     const val UPDATE = "Josh is updating your glasses app. Your hearing help will be back in about a minute."
+    const val READY = "Josh put your glasses app's settings right."
+    const val LOUDER = "Josh turned your hearing help all the way up. If it's too loud, just ask me to turn it down."
     const val SCREEN = "Josh is looking at your phone screen, to help."
 }

@@ -1,10 +1,14 @@
 package com.macedonga.visor.bridge
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import com.macedonga.visor.connection.GlassesService
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.assistant.HearingRun
 import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.connection.parseBuild
+import com.macedonga.visor.core.connection.productId
+import com.macedonga.visor.core.connection.productName
 import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.features.Features
 import com.macedonga.visor.features.FocusKeeper
@@ -27,6 +31,16 @@ data class GlassesNow(
     val boost: Int,
     val battery: Int?,
     val charging: Boolean?,
+    /** The glasses' model as they name it: "Ray-Ban Meta (Gen 2)", else their own code name; null before they have said. */
+    val model: String? = null,
+    /** Conversation focus's style now, "standard" or "boosted". */
+    val style: String? = null,
+    /** Whether they could run Meta's all-around hearing, an [AllAround] in lower case. */
+    val allAround: String? = null,
+    /** The Keep it on switch, which [keep] can't tell while the glasses are away. */
+    val keepOn: Boolean = true,
+    /** Bluetooth is on in the phone. */
+    val bluetooth: Boolean = true,
 ) {
     val linked: Boolean get() = link == LINKED
     val wearing: Boolean get() = linked && worn == true
@@ -45,6 +59,9 @@ interface GlassesPort {
 
     /** The voice boost, -2 to 2; glasses that are away take it when they connect. */
     fun setBoost(boost: Int)
+
+    /** Hearing help comes on by itself from now on, as strong as the glasses go. */
+    fun hearingReady()
 
     /** Try the glasses again now, starting the glasses service if it stopped. */
     fun reconnect()
@@ -67,10 +84,13 @@ class RealGlasses @Inject constructor(
     override fun now(): GlassesNow {
         val s = connection.state.value
         val battery = s.device?.battery
+        val linked = s.link == LinkState.READY
+        // What the glasses say, since a swipe or a word to them changes it; away, what they get when next put on.
+        val sound = hearing.state.value.takeIf { linked }
         return GlassesNow(
             link = when {
                 s.noGlasses -> "none"
-                s.link == LinkState.READY -> GlassesNow.LINKED
+                linked -> GlassesNow.LINKED
                 s.link == LinkState.DISCONNECTED || s.link == LinkState.LOST -> "off"
                 else -> "connecting"
             },
@@ -82,20 +102,22 @@ class RealGlasses @Inject constructor(
                 HearingRun.UNKNOWN -> null
             },
             keep = keeper.note.value.name.lowercase(),
-            boost = features.focus.value.second,
+            boost = sound?.volume ?: features.focus.value.second,
             battery = battery?.percent?.toInt(),
             charging = battery?.charging,
+            model = productName(productId(s.info?.build)) ?: s.info?.model?.ifEmpty { null } ?: parseBuild(s.info?.build)?.device,
+            style = (sound?.style ?: features.focus.value.first).name.lowercase(),
+            allAround = features.allAround(productId(s.info?.build)).name.lowercase(),
+            keepOn = features.keepOn.value,
+            bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled != false,
         )
     }
 
-    override fun startFocus() {
-        features.startFocus()
-    }
+    override fun startFocus() = features.askFocus()
 
-    override fun setBoost(boost: Int) {
-        val (style, _) = features.focus.value
-        features.tuneFocus(style, boost.coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME))
-    }
+    override fun setBoost(boost: Int) = features.boostFocus(boost)
+
+    override fun hearingReady() = features.hearingReady()
 
     override fun reconnect() = GlassesService.reconnect(context)
 

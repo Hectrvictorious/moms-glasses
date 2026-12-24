@@ -14,7 +14,10 @@ import android.telephony.PhoneNumberUtils
 import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.R
+import com.macedonga.visor.core.assistant.StoredText
+import com.macedonga.visor.core.assistant.appName
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.isDisplayBuild
 import com.macedonga.visor.core.protocol.Wire
@@ -213,7 +216,7 @@ class PhoneMessages @Inject constructor(
         val error = when {
             viaApp -> replies.reply(context, thread, text)
             text.isBlank() -> "Empty message"
-            !context.allows(Manifest.permission.SEND_SMS) -> "SMS not allowed in Visor"
+            !context.allows(Manifest.permission.SEND_SMS) -> "${appName(JOSH)} may not send texts yet"
             to.isEmpty() -> "No recipient"
             to.size > 1 -> "Group texts are not supported"
             else -> deliver(to.single(), text)
@@ -237,7 +240,7 @@ class PhoneMessages @Inject constructor(
         val id = requests.start("${if (viaApp) "messages" else "sms"}://send/$number", RequestSource.SMS)
         val error = when {
             viaApp -> replies.reply(context, thread, text)
-            !context.allows(Manifest.permission.SEND_SMS) -> "SMS not allowed in Visor"
+            !context.allows(Manifest.permission.SEND_SMS) -> "${appName(JOSH)} may not send texts yet"
             else -> deliver(number, text)
         }
         requests.finish(id, error ?: "sent", failed = error != null, bytes = text.encodeToByteArray().size.toLong())
@@ -324,6 +327,26 @@ class PhoneMessages @Inject constructor(
             val head = ByteBuffer.allocate(CHUNK_HEAD).putInt(type).put(ByteArray(36)).putInt(i).putInt(CHUNK).putInt(total).array()
             mux.send(reply, head + body.copyOfRange(i * CHUNK, minOf((i + 1) * CHUNK, body.size)), messageType = MT_CHUNK)
         }
+    }
+
+    /**
+     * The newest [count] texts in the phone's store, newest first, both ways; with [from], only those with one of its
+     * [numbers] or with a contact or number that has it in its name.
+     */
+    fun latest(from: String, numbers: List<String>, count: Int): List<StoredText> {
+        val out = mutableListOf<StoredText>()
+        val names = HashMap<String, String>()
+        val since = System.currentTimeMillis() - LATEST_MS
+        val types = "${Telephony.Sms.MESSAGE_TYPE_INBOX}, ${Telephony.Sms.MESSAGE_TYPE_SENT}"
+        // With no one named, only what came in: that is what "read my messages" asks for.
+        val which = if (from.isEmpty()) "${Telephony.Sms.MESSAGE_TYPE_INBOX}" else types
+        read("${Telephony.Sms.TYPE} IN ($which) AND ${Telephony.Sms.DATE} > ?", arrayOf(since.toString())) { sms ->
+            val who = names.getOrPut(sms.address) { nameOf(sms.address) }
+            val theirs = from.isEmpty() || numbers.any { RecentChats.sameNumber(it, sms.address) } || who.contains(from, ignoreCase = true)
+            if (theirs && sms.body.isNotBlank()) out += StoredText(who, sms.body, sms.date, sms.box == Telephony.Sms.MESSAGE_TYPE_SENT)
+            out.size < count
+        }
+        return out
     }
 
     /** The numbers of a thread's other side. */
@@ -483,6 +506,8 @@ class PhoneMessages @Inject constructor(
         private const val DEFAULT_THREADS = 10
         private const val DEFAULT_MESSAGES = 25
         private const val MAX_MESSAGES = 100
+        // How far back "read my messages" looks in the texts already seen.
+        const val LATEST_MS = 14 * 24 * 60 * 60_000L
         private const val SERVICE_SMS = 1L
         private const val SERVICE_MMS = 2L
         private const val THREAD_GROUP = 1L

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Landing",
+  "description": "Opens your Landing list on the Display.",
+  "appearance": {
+    "theme_color": "#F4F1E6",
+    "icon": { "src": "../icon.png", "type": "monochrome" },
+    "icon_background": {
+      "colors": ["#3F8F74", "#2A6B56", "#1F4F40"],
+      "stops": [0.0, 0.55, 1.0],
+      "inner_glow_color": "#9FDCC2"
+    }
+  }
+}
