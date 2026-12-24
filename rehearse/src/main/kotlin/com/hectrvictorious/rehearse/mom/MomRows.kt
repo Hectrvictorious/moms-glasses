@@ -16,7 +16,8 @@ fun rows(r: MomReport, now: Long): List<Row> {
         "none" -> "No glasses set up" to Tone.BAD
         else -> "Unknown" to Tone.PLAIN
     }
-    out += Row("Glasses", link.first, link.second)
+    val away = r.linkedAt?.let { "Last connected ${ago(it, now)}." }
+    out += Row("Glasses", link.first, link.second, listOfNotNull(if (r.bluetooth == false) "Bluetooth is off on her phone." else null, away).joinToString(" "))
     r.worn?.let { out += Row("Wearing them", if (it) "Yes" else "No") }
     val focus = when (r.focus) {
         "on" -> "On" to Tone.GOOD
@@ -25,7 +26,8 @@ fun rows(r: MomReport, now: Long): List<Row> {
         else -> "Unknown" to Tone.PLAIN
     }
     out += Row("Hearing help", focus.first, if (r.keep in KEEP_TROUBLE) Tone.BAD else focus.second, KEEP[r.keep].orEmpty())
-    r.boost?.let { out += Row("Voice boost", if (it > 0) "+$it" else "$it") }
+    r.boost?.let { out += Row("Voice boost", if (it > 0) "+$it" else "$it", note = STYLES[r.style].orEmpty()) }
+    r.model?.let { out += Row("Her glasses", it, note = ALL_AROUND[r.allAround].orEmpty()) }
     r.battery?.let {
         out += Row("Glasses battery", "$it%" + if (r.charging == true) ", charging" else "", if (it <= 15 && r.charging != true) Tone.BAD else Tone.PLAIN)
     }
@@ -74,6 +76,25 @@ private fun callRows(r: MomReport, now: Long): List<Row> {
         null -> {}
         else -> out += Row("AI answers", "Not set up", Tone.WARN, "Her wake word places calls only. Anything else gets \"I can't answer questions yet.\"")
     }
+    r.voice?.let { v ->
+        val asked = v.answered + v.failed
+        if (v.woke + asked > 0) {
+            val note = listOfNotNull(
+                if (v.woke > 0) "Her glasses woke ${times(v.woke)}${if (v.silent > 0) ", ${times(v.silent)} with no question after it" else ""}." else null,
+                v.seconds?.let { "The AI usually takes $it s." },
+                v.trouble?.let { "The last one failed ${ago(v.troubleAt ?: r.t, now)}: ${VOICE_TROUBLE[it] ?: "the reason is not known."}" },
+            ).joinToString(" ")
+            out += Row("Questions in the last day", if (asked > 0) "${v.answered} of $asked answered" else "None", if (v.trouble != null) Tone.BAD else Tone.PLAIN, note)
+        }
+    }
+    r.wake?.let { out += Row("Wake word on her glasses", it) }
+    r.settings?.takeIf { it.isNotEmpty() }?.let { s ->
+        out += Row("Settings", "Not as she needs them", Tone.WARN, "${s.split(',').joinToString(". ") { SETTINGS[it] ?: it }}.")
+    }
+    r.needs?.let { n ->
+        out += if (n.isEmpty()) Row("Allowed on her phone", "Everything", Tone.GOOD)
+        else Row("Allowed on her phone", "Not everything", Tone.WARN, "On her phone: Super Twila > Settings > Phone access, turn on ${n.split(',').joinToString(", ") { NEEDS[it] ?: it }}.")
+    }
     when (r.background) {
         "free" -> out += Row("Runs in the background", "Yes", Tone.GOOD, SAMSUNG_SLEEP)
         "optimized" -> out += Row("Runs in the background", "Battery saver may stop it", Tone.WARN,
@@ -83,6 +104,8 @@ private fun callRows(r: MomReport, now: Long): List<Row> {
     }
     return out
 }
+
+private fun times(n: Int) = when (n) { 1 -> "once"; 2 -> "twice"; else -> "$n times" }
 
 /** "just now", "5 min ago", "3 h ago", or the day. */
 fun ago(t: Long, now: Long): String {
@@ -95,7 +118,16 @@ fun ago(t: Long, now: Long): String {
     }
 }
 
-private val KEEP = mapOf(
+private val STYLES = mapOf("boosted" to "Boosted style, the strongest.", "standard" to "Standard style, softer than Boosted.")
+
+// Whether her pair could run Meta's own all-around hearing.
+private val ALL_AROUND = mapOf(
+    "chip" to "This pair can't do all-around hearing: its sound chip doesn't allow it.",
+    "off" to "Meta leaves all-around hearing off for this pair.",
+    "offered" to "Meta offers all-around hearing on this pair, as a paid feature.",
+)
+
+internal val KEEP = mapOf(
     "switched_off" to "Keep it on is switched off.",
     "no_link" to "Waiting for the glasses to connect.",
     "not_worn" to "Starts by itself when the glasses go on.",
@@ -113,6 +145,31 @@ private val KEEP = mapOf(
     "gave_up" to "The glasses refused it. It tries again the next time they go on.",
 )
 private val KEEP_TROUBLE = setOf("bouncing", "retrying", "refused", "gave_up")
+
+// Why her last question got no answer.
+internal val VOICE_TROUBLE = mapOf(
+    "key" to "Claude refused her key. Send her a new one.",
+    "credit" to "the Claude account is out of credit. Add some at platform.claude.com.",
+    "busy" to "Claude was too busy.",
+    "offline" to "her phone had no internet.",
+    "slow" to "the answer took too long.",
+    "no_model" to "no AI key is set.",
+    "other" to "the reason is not known.",
+)
+
+private val SETTINGS = mapOf(
+    "assistant" to "Her assistant is switched off",
+    "voice" to "Answers use the glasses' own voice, which is slow",
+    "search" to "Web search is off, so no news or store hours",
+    "keep" to "Keep it on is switched off",
+)
+
+// What Android asks for, as Super Twila's Settings > Phone access names it.
+internal val NEEDS = mapOf(
+    "nearby" to "Nearby devices", "listener" to "Notification access", "notify" to "Notifications", "mic" to "Microphone",
+    "contacts" to "Contacts", "sms" to "Text messages", "calls" to "Call history", "call_control" to "Place and answer calls",
+    "calendar" to "Calendar", "location" to "Location", "location_always" to "Location, all the time", "companion" to "Companion device",
+)
 
 // What Super Twila needs for calls by voice, as its Settings > Phone access names them.
 private val CALL_NEEDS = mapOf("calls" to "Place and answer calls", "contacts" to "Contacts", "history" to "Call history (for \"call them back\")")

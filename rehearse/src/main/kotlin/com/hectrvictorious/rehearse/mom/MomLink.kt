@@ -68,6 +68,7 @@ class MomLink(
     @Volatile private var quickUntil = 0L
     private var stillAt = 0L
     private val pictures = Channel<String>(Channel.CONFLATED)
+    @Volatile private var opening: String? = null
 
     init {
         // Only the newest picture is fetched: any that came while one was on its way wait for the next round.
@@ -116,11 +117,12 @@ class MomLink(
 
     /**
      * Starts a look at her screen; the ask's id, or null when one is open. Her phone's first answer, and then her
-     * pictures, come on the stream.
+     * pictures, come on the stream. With the first picture, [page] is opened on her screen.
      */
-    suspend fun startLook(): String? {
+    suspend fun startLook(page: String? = null): String? {
         if (_state.value.look != null) return null
         val id = newId()
+        opening = page
         _state.update { it.copy(look = Look(id, now(), words = "Asking her phone…")) }
         stillAt = now()
         return ask(Act.SCREEN_START, id = id)
@@ -244,6 +246,11 @@ class MomLink(
             // Another look's picture, or an older one than shown.
             if (look == null || look.key != key || picture.note.v != key || (look.note != null && picture.note.n < look.note.n)) s
             else s.copy(look = look.copy(note = picture.note, jpeg = picture.jpeg, words = ""))
+        }
+        // Only now is her helper known to answer, and her screen to say that he is looking.
+        opening?.let { page ->
+            opening = null
+            ask(Act.SCREEN_OPEN, text = page)
         }
     }
 

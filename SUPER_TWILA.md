@@ -97,7 +97,10 @@ shares this repository, the build and the release key, nothing else. It works be
   (`glasses/Tools.kt`).
 - **Rehearse, the sermon reader.** As before: paste, open or share a manuscript in; press Listen and read; the place
   keeps up. **On glasses** puts it on the Display's teleprompter, which scrolls as he reads (Visor's own follow-voice).
-- **Mom.** The Mom tab: her status in the page's words, the page's buttons, and her screen with taps, swipes, keys and
+- **Mom.** The Mom tab opens on one line, "All set" or what is wrong with its one button (`mom/Verdict.kt`), and with the
+  app closed serious trouble comes as a notification, once a day for each kind (`MomWatch.kt`); with this phone's
+  notifications off, the tab has a button for that. Glasses that can't connect are never "All set": it says since when,
+  or that Bluetooth is off. Under Everything else: her status in the page's words, the page's buttons, and her screen with taps, swipes, keys and
   typing (`mom/`, `Mom.kt`, `ui/MomScreens.kt`). Paired once with her code from his page, or by sharing that text to the
   app. The code is sealed with an Android Keystore key and never shown or backed up. A look ends when he leaves the
   tab or the app.

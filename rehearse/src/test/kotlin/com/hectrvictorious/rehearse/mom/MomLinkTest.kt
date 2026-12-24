@@ -176,6 +176,23 @@ class MomLinkTest {
     }
 
     @Test
+    fun aLookForAPageOpensItOnceHerScreenShows() = runTest {
+        val ntfy = PretendNtfy()
+        val link = link(ntfy)
+        link.startLook("access")
+        runCurrent()
+        assertEquals(listOf(Act.SCREEN_START), ntfy.asks().map { it.act })
+        repeat(2) { n ->
+            val note = FrameNote("a1", n + 1, 40, T0, 320, 640, "home")
+            ntfy.files["u$n"] = Sealing.sealBytes(code.key, Sealing.FRAME, Picture.plain(note, byteArrayOf(1)))
+            ntfy.live.emit(NtfyEvent("p$n", T0 / 1000, "message", null, "f${n + 1}.bin", "u$n"))
+            runCurrent()
+        }
+        assertEquals(MomAsk("a2", T0, Act.SCREEN_OPEN, text = "access"), ntfy.asks().last())
+        assertEquals(2, ntfy.sent.size)
+    }
+
+    @Test
     fun aLookHerPhoneCantStartEnds() = runTest {
         val ntfy = PretendNtfy()
         val link = link(ntfy)

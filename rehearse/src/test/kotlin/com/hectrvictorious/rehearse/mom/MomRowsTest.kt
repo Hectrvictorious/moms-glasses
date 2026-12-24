@@ -45,4 +45,11 @@ class MomRowsTest {
         // With her glasses away, call sound on the phone is no trouble.
         assertEquals(Tone.PLAIN, row(rows(r.copy(link = "off"), now), "Call sound").tone)
     }
+
+    @Test
+    fun saysWhichGlassesSheHas() {
+        val rows = rows(MomReport.read("""{"kind":"status","t":1,"boost":2,"model":"Ray-Ban Meta (Gen 2)","style":"boosted","allAround":"chip"}""")!!, 1)
+        assertEquals("Boosted style, the strongest.", row(rows, "Voice boost").note)
+        assertEquals(Row("Her glasses", "Ray-Ban Meta (Gen 2)", note = "This pair can't do all-around hearing: its sound chip doesn't allow it."), row(rows, "Her glasses"))
+    }
 }
