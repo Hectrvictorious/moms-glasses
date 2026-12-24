@@ -129,8 +129,6 @@ class Glasses(context: Context) {
     fun embed(inside: Source) {
         source = inside
         connect(true)
-        // On unless turned off by hand.
-        if (!prefs.contains(NUDGE)) _nudging.value = true
     }
 
     /** Part of the glasses app: no service or start at boot of its own. */
@@ -306,7 +304,7 @@ class Glasses(context: Context) {
 
     private val _nudging = MutableStateFlow(prefs.getBoolean(NUDGE, false))
 
-    /** Whether timed lines and planned boats come up on the Display by themselves. Off until turned on, except inside the glasses app. */
+    /** Whether timed lines and planned boats come up on the Display by themselves. Off until turned on. */
     val nudging: StateFlow<Boolean> = _nudging.asStateFlow()
 
     fun nudge(on: Boolean) {
