@@ -13,7 +13,7 @@ import com.macedonga.visor.kit.protocol.LayoutNode
 import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.testing.FakeVisor
 import java.time.LocalDate
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +36,7 @@ import org.junit.Test
 @OptIn(KitInternal::class)
 class BoatOnDisplayTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val said: MutableList<String> = CopyOnWriteArrayList()
     private val fake = FakeVisor()
     private var visor: Visor? = null
 

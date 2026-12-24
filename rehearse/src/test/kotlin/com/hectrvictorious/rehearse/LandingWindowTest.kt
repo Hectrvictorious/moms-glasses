@@ -11,7 +11,7 @@ import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.LayoutNode
 import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.testing.FakeVisor
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +35,7 @@ import org.junit.Test
 @OptIn(KitInternal::class)
 class LandingWindowTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val said: MutableList<String> = CopyOnWriteArrayList()
     private val fake = FakeVisor()
     private var visor: Visor? = null
     @Volatile private var now = 1_000_000_000L
@@ -54,7 +54,7 @@ class LandingWindowTest {
         asOf = "",
     )
     private val days = MutableStateFlow<ListDay?>(ListDay(today, 0))
-    private val ticks: MutableList<Pair<String, Boolean>> = Collections.synchronizedList(mutableListOf())
+    private val ticks: MutableList<Pair<String, Boolean>> = CopyOnWriteArrayList()
 
     // As the book does it: the tap shows on the page a moment later.
     private val window = LandingWindow({ visor }, days, { key, done ->

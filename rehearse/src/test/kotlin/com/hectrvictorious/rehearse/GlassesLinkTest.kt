@@ -18,7 +18,7 @@ import com.macedonga.visor.kit.protocol.Scope
 import com.macedonga.visor.kit.protocol.problem
 import com.macedonga.visor.kit.protocol.ToolAnswer
 import com.macedonga.visor.kit.testing.FakeVisor
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,8 +43,8 @@ import org.junit.Test
 @OptIn(KitInternal::class)
 class GlassesLinkTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val reports: MutableList<Link> = Collections.synchronizedList(mutableListOf())
+    private val said: MutableList<String> = CopyOnWriteArrayList()
+    private val reports: MutableList<Link> = CopyOnWriteArrayList()
     private val net = FakeNet().apply { pages[Ends.LIVE.edition] = LandingFixture.edition().toString() }
     private val fake = FakeVisor()
     private var visor: Visor? = null

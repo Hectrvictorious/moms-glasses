@@ -8,7 +8,7 @@ import com.macedonga.visor.kit.protocol.KitInternal
 import com.macedonga.visor.kit.protocol.LayoutNode
 import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.testing.FakeVisor
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +26,7 @@ import org.junit.Test
 @OptIn(KitInternal::class)
 class ClaudeOnDisplayTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val said: MutableList<String> = CopyOnWriteArrayList()
     private val fake = FakeVisor()
     private var visor: Visor? = null
     private val window = ClaudeOnDisplay({ visor }, { p -> "data:image/jpeg;base64,AAAA".takeIf { "broken" !in p.url } }, scope) { said += it }

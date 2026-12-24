@@ -9,7 +9,7 @@ import com.macedonga.visor.kit.protocol.LayoutNode
 import com.macedonga.visor.kit.protocol.LayoutType
 import com.macedonga.visor.kit.protocol.Scope
 import com.macedonga.visor.kit.testing.FakeVisor
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +32,7 @@ import org.junit.Test
 @OptIn(KitInternal::class)
 class OwnPrompterTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val said: MutableList<String> = CopyOnWriteArrayList()
     private val fake = FakeVisor()
     private var visor: Visor? = null
     @Volatile private var now = 1_000_000_000L
