@@ -1519,7 +1519,7 @@ class Assistant(
     private suspend fun hearingAsked(l: Link, interaction: String, transcript: String, turn: String): Boolean {
         if (interaction in l.partnerTurns || spoken(l).language != "en") return false
         val h = hearing.state.value
-        val running = h.run != HearingRun.OFF && h.cause != HearingCause.MUSIC && h.cause != HearingCause.STREAMING_AUDIO
+        val running = hearsHelp(h.run, h.cause, hearing.offAt, hearing.stoppedAt, System.currentTimeMillis())
         val ask = HearingAsks.parse(transcript, runCatching(wakePhrases).getOrDefault(emptyList()), running) ?: return false
         val words = hearing.carryOut(ask)
         say("Hearing help asked for by voice: ${ask.name.lowercase(Locale.ROOT)}")

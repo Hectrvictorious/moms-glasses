@@ -123,11 +123,11 @@ object CallAsks {
 
     private fun read(s: String): CallAsk? {
         if (s.isEmpty()) return null
-        if (BACK.any { it.matches(s) }) return CallAsk("", back = true)
         EMERGENCY.matchEntire(s)?.let { m ->
             val spoken = m.groupValues[1]
             return CallAsk(if (spoken.any(Char::isDigit) || spoken.startsWith("nine")) "911" else "", emergency = true)
         }
+        if (BACK.any { it.matches(s) }) return CallAsk("", back = true)
         GIVE.matchEntire(s)?.let { return person(it.groupValues[1], false) }
         MAKE.matchEntire(s)?.let { return person(it.groupValues[2], it.groupValues[1].startsWith("whatsapp")) }
         TALK.matchEntire(s)?.let { return person(it.groupValues[1].ifEmpty { it.groupValues[2] }, false) }
@@ -263,7 +263,10 @@ object CallAsks {
     /** The name at the start of [who] when a sentence follows it: "josh i fell" is "josh". Null when none does. */
     fun nameOnly(who: String): String? {
         val words = who.split(' ')
-        val at = words.withIndex().firstOrNull { (i, w) -> i > 0 && w in SENTENCE_START }?.index ?: return null
+        // "Uncle Will" is a name; "Josh will you come" goes on after it.
+        val at = words.withIndex().firstOrNull { (i, w) ->
+            i > 0 && (w in SENTENCE_START || (w == "will" && words.getOrNull(i + 1) == "you") || (w == "help" && words.getOrNull(i + 1) == "me"))
+        }?.index ?: return null
         return words.take(at).joinToString(" ")
     }
 
@@ -365,8 +368,8 @@ object CallAsks {
     // Only for those she means to talk to: "I need milk" is no call.
     private val GET_ME = Regex("^(?:get me|get|i need|i want|i'd like) (${HELPER.lowercase(Locale.ROOT)}|my (?:son|daughter|husband|wife|brother|sister))$")
     private val SENTENCE_START = setOf(
-        "i", "i'm", "i've", "i'd", "i'll", "it's", "he", "he's", "she", "she's", "we", "we're", "would", "could", "can", "will",
-        "for", "please", "my", "help", "there's", "something", "something's", "because", "hurry", "quick", "quickly", "right", "is", "are",
+        "i", "i'm", "i've", "i'd", "i'll", "it's", "he", "he's", "she", "she's", "we", "we're", "would", "could", "can",
+        "for", "please", "there's", "something", "something's", "because", "hurry", "quickly", "is", "are",
     )
     private val TALK = Regex(
         "^(?:(?:talk|speak) (?:to|with)|get (?:a )?hold of|put me through to|get me through to) (.+)$|^get (.+) on the (?:phone|line)$",
@@ -401,9 +404,12 @@ object CallAsks {
         Regex("^(?:call|ring|phone) (?:back )?(?:whoever|the person who|the one who) (?:just )?called(?: me)?$"),
         Regex("^return (?:the|that|my|this|his|her|their) (?:last |missed )?(?:phone )?call$"),
     )
+    // With whatever she says after it: "call an ambulance, I fell". Not the police station, nor her emergency contact.
     private val EMERGENCY = Regex(
-        "^(?:call|phone|ring|dial|get(?: me)?) (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
-            "fire service|paramedics|emergency services|emergency|emergency number|9-1-1|9 1 1|nine one one|nine eleven)$",
+        "^(?:(?:help(?: me)?|please|quick|quickly|i fell(?: down)?|i've fallen(?: down)?|i'm hurt) )*" +
+            "(?:call|phone|ring|dial|get(?: me)?) (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
+            "fire service|paramedics|emergency services|emergency|emergency number|911|9-1-1|9 1 1|nine one one|nine eleven)" +
+            "(?! (?:station|department|contacts?|room|number|vet|non|chief|officer|\\d)\\b)(?: .*)?$",
     )
     private val WHATSAPP = Regex(" (?:on|with|using|via|over|through|in) whatsapp$")
     private val OTHER_APP = Regex(

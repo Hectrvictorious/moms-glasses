@@ -108,6 +108,11 @@ class Hearing(private val connection: GlassesConnection) : Responder {
     var stoppedAt = 0L
         private set
 
+    /** When the glasses last said it went from on or paused to off; 0 when they haven't. */
+    @Volatile
+    var offAt = 0L
+        private set
+
     /** When someone last asked for it to be on: a button, or a voice command. */
     @Volatile
     var askedAt = 0L
@@ -134,6 +139,7 @@ class Hearing(private val connection: GlassesConnection) : Responder {
         val f = runCatching { Wire.parse(message.payload) }.getOrNull() ?: return
         when (message.info.messageType) {
             MT_APP_STATE -> {
+                if (HearingRun.of(f.varint(1)) == HearingRun.OFF && _state.value.run.let { it == HearingRun.ON || it.paused }) offAt = System.currentTimeMillis()
                 val setting = if (f.has(5)) Wire.parse(f.bytes(5)) else null
                 val tone = if (f.has(4)) Wire.parse(f.bytes(4)) else null
                 val profile = if (f.has(8)) Wire.parse(f.bytes(8)) else null

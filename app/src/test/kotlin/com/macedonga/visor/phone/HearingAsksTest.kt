@@ -4,9 +4,13 @@ import com.macedonga.visor.core.assistant.CallAsks
 import com.macedonga.visor.core.assistant.FocusStyle
 import com.macedonga.visor.core.assistant.HearingAsk
 import com.macedonga.visor.core.assistant.HearingAsks
+import com.macedonga.visor.core.assistant.HearingCause
+import com.macedonga.visor.core.assistant.HearingRun
 import com.macedonga.visor.core.assistant.hearingChange
+import com.macedonga.visor.core.assistant.hearsHelp
 import com.macedonga.visor.core.assistant.keptAfterBoost
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +58,33 @@ class HearingAsksTest {
             assertNull(said, HearingAsks.parse(said, wake, running = false))
         }
         assertEquals(HearingAsk.SOFTER, HearingAsks.parse("My hearing help is too loud", wake, running = false))
+    }
+
+    @Test
+    fun allTheWayAndLouderWords() {
+        all(HearingAsk.LOWEST, "turn it all the way down", "turn my hearing down all the way")
+        all(HearingAsk.FULL, "turn it all the way up")
+        all(HearingAsk.SOFTER, "it's loud", "volume down", "it's hurting my ears", "oh my, it's too loud", "that hurts my ears", "it's very loud")
+        all(HearingAsk.LITTLE_SOFTER, "that's a bit loud")
+        assertEquals(FocusStyle.STANDARD to -2, hearingChange(HearingAsk.LOWEST, FocusStyle.BOOSTED, 2).let { it.style to it.volume })
+    }
+
+    @Test
+    fun smallTalkAboutQuietIsNoAsk() = all(
+        null, "It's so quiet today", "it is very quiet", "everyone is so quiet", "it's so low", "it's quiet",
+    )
+
+    @Test
+    fun aQuestionThatStopsHearingHelpStillMeansIt() {
+        val now = 1_797_400_000_000L
+        fun hears(run: HearingRun, offAt: Long = 0, stoppedAt: Long = 0, cause: HearingCause = HearingCause.NONE) = hearsHelp(run, cause, offAt, stoppedAt, now)
+        assertTrue(hears(HearingRun.ON))
+        assertTrue(hears(HearingRun.PAUSED))
+        assertTrue("off since the wake word", hears(HearingRun.OFF, offAt = now - 5_000))
+        assertFalse("off long before", hears(HearingRun.OFF, offAt = now - 10 * 60_000))
+        assertFalse("never on", hears(HearingRun.OFF))
+        assertFalse("stopped on purpose", hears(HearingRun.OFF, offAt = now - 5_000, stoppedAt = now - 6_000))
+        assertFalse("music", hears(HearingRun.PAUSED, cause = HearingCause.MUSIC))
     }
 
     @Test

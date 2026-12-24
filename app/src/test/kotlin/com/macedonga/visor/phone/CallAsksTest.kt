@@ -158,6 +158,9 @@ class CallAsksTest {
             assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
         }
         assertNull(CallAsks.nameOnly("josh greene"))
+        for (name in listOf("uncle will", "dr quick", "will smith", "mary help", "dr right")) assertNull(name, CallAsks.nameOnly(name))
+        assertEquals("josh", CallAsks.nameOnly("josh will you come over"))
+        assertEquals("josh", CallAsks.nameOnly("josh help me"))
         for (said in listOf("I need milk", "get me a glass of water", "I need help with my glasses", "Call Josh and tell him I'm running late")) {
             assertNull(said, CallAsks.parse(said, wake))
         }
@@ -181,7 +184,7 @@ class CallAsksTest {
         assertEquals(CallAsk("5551234"), parsed("Call 555-1234"))
         assertEquals(CallAsk("+12075551234"), parsed("Dial +1 207 555 1234"))
         assertEquals(CallAsk("5551234"), parsed("call five five five one two three four"))
-        assertEquals(CallAsk("911"), parsed("Call 911!"))
+        assertEquals(CallAsk("911", emergency = true), parsed("Call 911!"))
     }
 
     @Test
@@ -206,6 +209,15 @@ class CallAsksTest {
         assertEquals(CallAsk("", emergency = true), parsed("Hey Meta, call the police!"))
         assertEquals(CallAsk("911", emergency = true), parsed("call nine one one"))
         assertEquals(CallAsk("", emergency = true), parsed("get me an ambulance"))
+        // With more after it, or before.
+        for (said in listOf("Call an ambulance, I fell", "call the police someone is at the door", "help, call an ambulance", "I fell, call an ambulance please")) {
+            assertEquals(said, CallAsk("", emergency = true), parsed(said))
+        }
+        assertEquals(CallAsk("911", emergency = true), parsed("Call 911, my husband fell"))
+        assertEquals(CallAsk("911", emergency = true), parsed("call nine one one I can't get up"))
+        for (said in listOf("Call the police station", "call my emergency contact", "call the police department")) {
+            assertFalse(said, parsed(said)?.emergency == true)
+        }
     }
 
     @Test

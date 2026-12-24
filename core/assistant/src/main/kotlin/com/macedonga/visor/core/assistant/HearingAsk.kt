@@ -3,7 +3,10 @@ package com.macedonga.visor.core.assistant
 /** What the wearer wants of their hearing help. */
 enum class HearingAsk {
     /** As strong as the glasses go. */
-    FULL, LOUDER, LITTLE_LOUDER, SOFTER, LITTLE_SOFTER, ON, OFF,
+    FULL, LOUDER, LITTLE_LOUDER, SOFTER, LITTLE_SOFTER,
+
+    /** As low as it goes, still on. */
+    LOWEST, ON, OFF,
 }
 
 /** Hearing help's sound after an ask, and what the glasses say about it. */
@@ -16,6 +19,19 @@ private val STEPS = listOf(
 )
 private val PLAIN = FocusStyle.STANDARD to 0
 private val ORDER = compareBy<Pair<FocusStyle, Int>>({ it.first.ordinal }, { it.second })
+
+/** Meta's assistant may stop hearing help to listen: off this short a time, it is still what she hears. */
+private const val JUST_OFF_MS = 60_000L
+
+/**
+ * Whether hearing help is what she hears as she speaks at [now]: running or paused, or off only since [offAt], which a
+ * question itself can cause. Not when it was stopped on purpose ([stoppedAt]), or while it makes way for music.
+ */
+fun hearsHelp(run: HearingRun, cause: HearingCause, offAt: Long, stoppedAt: Long, now: Long): Boolean = when {
+    cause == HearingCause.MUSIC || cause == HearingCause.STREAMING_AUDIO -> false
+    run != HearingRun.OFF -> true
+    else -> offAt > 0 && now - offAt < JUST_OFF_MS && now - stoppedAt >= JUST_OFF_MS
+}
 
 /** [ask] carried out on hearing help as it sounds now. It follows the face, so the words for the strongest say so. */
 fun hearingChange(ask: HearingAsk, style: FocusStyle, volume: Int): HearingChange {
@@ -40,6 +56,7 @@ fun hearingChange(ask: HearingAsk, style: FocusStyle, volume: Int): HearingChang
             if (next == null) at(now, "Hearing help is as low as it goes. To turn it off, say: stop hearing help.")
             else at(next, "Okay, I turned hearing help down. If it's still too loud, tell me again.")
         }
+        HearingAsk.LOWEST -> at(STEPS.first(), "Hearing help is as low as it goes. To turn it off, say: stop hearing help.")
         HearingAsk.ON -> at(now, "Turning hearing help on.")
         HearingAsk.OFF -> at(now, "Okay, hearing help is off. It comes back the next time you put your glasses on.")
     }
@@ -72,7 +89,8 @@ object HearingAsks {
         if (s.isEmpty()) return null
         val little = BIT.containsMatchIn(s)
         return when {
-            SUPER_ON.matches(s) || FULL.matches(s) || CANT_HEAR.matches(s) -> HearingAsk.FULL
+            SUPER_ON.matches(s) || FULL.matches(s) || CANT_HEAR.matches(s) || (running && FULL_IT.matches(s)) -> HearingAsk.FULL
+            LOWEST.matches(s) || (running && LOWEST_IT.matches(s)) -> HearingAsk.LOWEST
             SUPER_OFF.matches(s) || DOWN.matches(s) || (running && DOWN_IT.matches(s)) -> if (little) HearingAsk.LITTLE_SOFTER else HearingAsk.SOFTER
             UP.matches(s) || (running && UP_IT.matches(s)) -> if (little) HearingAsk.LITTLE_LOUDER else HearingAsk.LOUDER
             HELP_ON.matches(s) -> HearingAsk.ON
@@ -82,7 +100,7 @@ object HearingAsks {
     }
 
     private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
-    private val LEAD = Regex("^(?:(?:hey|hi|hello|ok|okay|please|now|oh|no|ouch|sorry|just|i think|i m afraid|i feel like|i find) )+")
+    private val LEAD = Regex("^(?:(?:hey|hi|hello|ok|okay|please|now|oh my|oh|my(?= (?:it|that|this|everything|they|too) )|no|ouch|sorry|just|i think|i m afraid|i feel like|i find) )+")
     private val TAIL = Regex("(?: (?:please|now|again|for me|thank you|thanks|today|in here|dear))+$")
     private val BIT = Regex("\\b(?:little|bit|tad|touch|notch|slightly|smidge|smidgen)\\b")
 
@@ -103,21 +121,25 @@ object HearingAsks {
     private const val LOUD = "(?:louder|stronger|higher)"
 
     private fun down(x: String) = "turn(?: back)? down $x$SOME|turn $x$SOME(?: back)? down$SOME|lower $x$SOME|make $x$SOME $QUIET|bring $x down$SOME|" +
-        "$x$IS$VERY (?:too|so|very|awfully|terribly) (?:loud|strong|noisy)|$WANT $x (?:turned )?(?:down|lower|quieter|softer)$SOME"
+        "$x down$SOME|$x$IS$VERY (?:(?:too|so|very|awfully|terribly) (?:loud|strong|noisy)|(?:pretty |quite )?loud)|$WANT $x (?:turned )?(?:down|lower|quieter|softer)$SOME"
 
     private fun up(x: String) = "turn(?: back)? up $x$SOME|turn $x$SOME(?: back)? up$SOME|raise $x$SOME|make $x$SOME $LOUD|bring $x up$SOME|" +
-        "$x$IS$VERY (?:too|so|very) (?:quiet|soft|low|faint)|$WANT $x (?:turned )?(?:up|higher|louder)$SOME"
+        "$x up$SOME|$x$IS$VERY too (?:quiet|soft|low|faint)|$WANT $x (?:turned )?(?:up|higher|louder)$SOME"
 
     private val SUPER_ON = Regex("(?:(?:turn on|start|switch on|use|give me|i need) )?$SUPER(?: on)?|(?:turn|switch|put) $SUPER(?: back)? on|turn(?: up)? $SUPER$FULLY?(?: up)?")
     private val SUPER_OFF = Regex("(?:turn off|stop|switch off|end|turn down|no more) $SUPER|(?:turn|switch) $SUPER (?:off|down)|$SUPER off")
-    private val FULL = Regex("turn up $HELP$FULLY|turn $HELP$FULLY up|turn $HELP up$FULLY")
+    private fun fully(x: String, way: String) = Regex("turn $way $x$FULLY|turn $x$FULLY $way|turn $x $way$FULLY")
+    private val FULL = fully(HELP, "up")
+    private val FULL_IT = fully(IT, "up")
+    private val LOWEST = fully(HELP, "down")
+    private val LOWEST_IT = fully(IT, "down")
     private val CANT_HEAR = Regex(
         "(?:i|i still|i really) (?:can t|cant|cannot|can hardly|can barely|couldn t|could hardly|can t seem to) hear" +
             "(?: (?:you|him|her|them|people|anyone|anybody|anything|a thing|a word|everyone|what (?:he|she|they)(?: is| are| s| re) saying))?(?: (?:very |so |too )?(?:well|good|clearly))?|" +
             "(?:i m |i am )?having (?:a hard time|trouble|a lot of trouble) hearing(?: (?:you|him|her|them|people|anyone|everyone))?",
     )
     private val DOWN = Regex(down(HELP))
-    private val DOWN_IT = Regex("${down(IT)}|(?:a little |a bit |much |way |far |just )*too (?:loud|strong|noisy)|not so loud|(?:a little |a bit |much )*(?:quieter|softer)|$IT hurts? my ears?")
+    private val DOWN_IT = Regex("${down(IT)}|(?:a little |a bit |much |way |far |just )*too (?:loud|strong|noisy)|not so loud|(?:a little |a bit |much )*(?:quieter|softer)|$IT(?: ?(?:is|are|s|re))? (?:hurts?|hurting) my ears?")
     private val UP = Regex(up(HELP))
     private val UP_IT = Regex("${up(IT)}|(?:a little |a bit |much )*louder")
     private val HELP_ON = Regex(
