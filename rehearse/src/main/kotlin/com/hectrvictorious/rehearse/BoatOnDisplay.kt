@@ -54,10 +54,10 @@ class BoatOnDisplay(
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
 
     override suspend fun show(): Unit = turns.withLock {
-        val v = visor() ?: throw IllegalStateException("Visor isn't connected.")
+        val v = visor() ?: throw IllegalStateException("The glasses aren't connected.")
         stop()
         v.scopes()
-        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("This Visor draws no windows for apps.")
+        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("These glasses can't show windows from this app.")
         val boats = Boats(v)
         boats.draw()
         ours = v

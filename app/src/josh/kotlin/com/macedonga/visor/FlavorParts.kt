@@ -93,6 +93,18 @@ private const val JOSH_INSTRUCTIONS = "You are Claude, talking with Josh through
     "small speakers, so answer in one or two short, clear sentences in plain words. Say numbers, dates and times the way " +
     "a person would say them aloud."
 
+/** What works by voice, as the home card shows it. */
+private val SAYINGS = listOf(
+    "What's next on my list?",
+    "Show my Landing list.",
+    "Put my sermon on the display.",
+    "Read my notifications.",
+    "When is the next boat?",
+    "Show my phone on the glasses.",
+    "How do you say my love in Portuguese? Put it on the screen.",
+    "Open Duet.",
+)
+
 /** One for the whole app, made at its start. */
 private var claudeStatus: ClaudeStatus? = null
 
@@ -147,6 +159,7 @@ fun FlavorHomeCard(modifier: Modifier) {
     val working = phase == AssistantPhase.THINKING || phase == AssistantPhase.SPEAKING
     val scope = rememberCoroutineScope()
     var setup by rememberSaveable { mutableStateOf(false) }
+    var saying by rememberSaveable { mutableStateOf(false) }
     var screenNote by remember { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(CARD_RADIUS)
     Column(
@@ -181,20 +194,6 @@ fun FlavorHomeCard(modifier: Modifier) {
                 color = Visor.colors.textSecondary,
             )
         }
-        WidePill("Talk to Duet", { PhoneClaude.openDuet(context) }, Modifier.fillMaxWidth())
-        Text(
-            "Opens Duet on your phone. Tap its sound wave button, then talk.",
-            style = Visor.type.label,
-            color = Visor.colors.textSecondary,
-        )
-        WidePill("Talk to Claude on the phone", { PhoneClaude.open(context) }, Modifier.fillMaxWidth())
-        if (PhoneClaude.installed(context) && !PhoneClaude.isAssistant(context)) {
-            Text(
-                "To open Claude listening, make it the phone's assistant: Settings, Apps, Default apps, Digital assistant app.",
-                style = Visor.type.label,
-                color = Visor.colors.textSecondary,
-            )
-        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionPill("Today", { openParts(context, 0) })
             ActionPill("Sermons", { openParts(context, 1) })
@@ -208,7 +207,6 @@ fun FlavorHomeCard(modifier: Modifier) {
                 }
             })
         }
-        WidePill("Send log to Claude", { SendLog.open(context, entry.log()) }, Modifier.fillMaxWidth(), quiet = true)
         screenNote?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
         // Once, when he first asks for the phone's screen: Android's own switch for it.
         if (setup) {
@@ -227,6 +225,22 @@ fun FlavorHomeCard(modifier: Modifier) {
                 style = Visor.type.label,
                 color = Visor.colors.textSecondary,
             )
+        }
+        // Below what is used every day: Claude on the phone, what to say, and the log when something went wrong.
+        WidePill("Talk to Duet", { PhoneClaude.openDuet(context) }, Modifier.fillMaxWidth())
+        Text(
+            "Opens Duet on your phone. Tap its sound wave button, then talk.",
+            style = Visor.type.label,
+            color = Visor.colors.textSecondary,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionPill("What can I say?", { saying = !saying })
+            ActionPill("Talk to Claude on the phone", { PhoneClaude.open(context) })
+            ActionPill("Send log to Claude", { SendLog.open(context, entry.log()) })
+        }
+        if (saying) {
+            Text("Say ${phrase ?: "Hey Meta"}, then:", style = Visor.type.label, color = Visor.colors.textPrimary)
+            SAYINGS.forEach { Text("“$it”", style = Visor.type.label, color = Visor.colors.textSecondary) }
         }
     }
 }

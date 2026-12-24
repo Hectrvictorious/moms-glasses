@@ -34,6 +34,18 @@
     <string name="toolkit_body">%1$s wants to show things on your glasses\' screen. This app sets your glasses up for it once.</string>
     <string name="toolkit_step_manifest">Adding this app to your glasses</string>
     <string name="toolkit_point_trust">Adds this app to the devices your glasses trust</string>
+    <string name="home_place_meta_ai">Claude</string>
+    <string name="meta_ai_title">Claude</string>
+    <string name="topic_meta_ai">Claude</string>
+    <string name="access_contacts_why">So the glasses can say who a message is from, and Claude can call or text the people you name.</string>
+    <string name="access_sms_why">So the glasses can show your texts and send one, and Claude can text for you.</string>
+    <string name="access_calls_why">So the glasses can show your recent calls, and Claude can tell you who called.</string>
+    <string name="access_call_control_why">So the glasses and Claude can place and answer calls on this phone.</string>
+    <string name="access_location_why">To note where the glasses took each photo, and so Claude can answer questions about where you are.</string>
+    <string name="access_calendar_why">So Claude can tell you what is on your calendar.</string>
+    <string name="group_meta_ai">Claude</string>
+    <string name="lesson_assistant">Claude</string>
+    <string name="ai_phase_listening">Listening for your wake phrase…</string>
     <string name="josh_card" translatable="false">Josh\'s Glasses</string>
     <string name="phone_screen_label" translatable="false">Phone screen on glasses</string>
     <string name="phone_screen_description" translatable="false">Puts this phone\'s screen on your Display glasses and taps what you pick with the band, only while the phone screen window is open. What it sees goes nowhere but your glasses.</string>

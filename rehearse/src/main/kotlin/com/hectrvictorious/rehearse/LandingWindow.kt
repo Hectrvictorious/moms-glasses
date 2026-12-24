@@ -58,11 +58,11 @@ class LandingWindow(
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
 
     override suspend fun show(): Unit = turns.withLock {
-        val v = visor() ?: throw IllegalStateException("Visor isn't connected.")
+        val v = visor() ?: throw IllegalStateException("The glasses aren't connected.")
         stop()
         // Asking for the scopes opens the connection, which also says what this Visor can do.
         v.scopes()
-        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("This Visor draws no windows for apps.")
+        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("These glasses can't show windows from this app.")
         val day = days.first() ?: throw IllegalStateException("The Landing isn't linked yet.")
         val lister = Lister(v, ListWindow.view(day, key = null, was = -1))
         lister.draw()

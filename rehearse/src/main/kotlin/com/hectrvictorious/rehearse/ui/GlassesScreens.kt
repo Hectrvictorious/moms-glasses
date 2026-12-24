@@ -143,6 +143,7 @@ private fun Day(glasses: Glasses, book: LandingBook, notice: (String) -> Unit) {
         } else {
             lines(today) { item -> glasses.tick(item.key, !item.done) }
         }
+        if (glasses.embedded) item { NudgeSwitch(glasses) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { glasses.syncNow() }) { Text("Check for updates") }
@@ -432,12 +433,12 @@ fun GlassesTab(glasses: Glasses, notice: (String) -> Unit) {
             Panel {
                 Text("Try saying", style = MaterialTheme.typography.titleMedium)
                 listOf(
-                    "Hey Meta, what's next on my list?",
-                    "Hey Meta, show my Landing list.",
-                    "Hey Meta, check off walking the dog.",
-                    "Hey Meta, add call Sam about the retreat to The Landing.",
-                    "Hey Meta, put my sermon on the display.",
-                    "Hey Meta, take the sermon off.",
+                    "Hey Claude, what's next on my list?",
+                    "Hey Claude, show my Landing list.",
+                    "Hey Claude, check off walking the dog.",
+                    "Hey Claude, add call Sam about the retreat to The Landing.",
+                    "Hey Claude, put my sermon on the display.",
+                    "Hey Claude, take the sermon off.",
                 ).forEach { Text("“$it”", style = MaterialTheme.typography.bodyLarge) }
                 Text(
                     "Claude answers through Visor with your own Anthropic key. Visor picks when to use the tools from " +

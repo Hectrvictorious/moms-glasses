@@ -125,7 +125,7 @@ class GlassesLink(
 /** The Display's teleprompter through the Visor connection of the moment. */
 class VisorPrompter(private val visor: () -> Visor?, private val say: (String) -> Unit) : Teleprompter {
     override suspend fun show(title: String, text: String) {
-        val v = visor() ?: throw IllegalStateException("Visor isn't connected")
+        val v = visor() ?: throw IllegalStateException("The glasses aren't connected")
         v.display.prompter.show(text, STYLE)
         say("prompter shows $title")
     }

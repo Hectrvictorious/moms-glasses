@@ -111,7 +111,7 @@ class ClaudeOnDisplayTest {
     @Test
     fun withoutTheGlassesItSaysWhy() = runBlocking {
         val x = runCatching { window.words("", "Hola") }.exceptionOrNull()
-        assertEquals("Visor isn't connected", x?.message)
+        assertEquals("The glasses aren't connected", x?.message)
         assertFalse(window.showing.value)
     }
 }

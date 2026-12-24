@@ -61,12 +61,12 @@ class PhoneOnDisplay(
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
 
     override suspend fun show(): Unit = turns.withLock {
-        val v = visor() ?: throw IllegalStateException("Visor isn't connected.")
+        val v = visor() ?: throw IllegalStateException("The glasses aren't connected.")
         val phone = screen() ?: throw IllegalStateException("This app can't see the phone's screen.")
         phone.missing()?.let { throw IllegalStateException(it) }
         stop()
         v.scopes()
-        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("This Visor draws no windows for apps.")
+        if (!v.supports(Methods.DISPLAY_LAYOUT_SHOW)) throw IllegalStateException("These glasses can't show windows from this app.")
         phone.keep(true)
         held = phone
         val viewer = try {

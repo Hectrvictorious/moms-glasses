@@ -73,7 +73,7 @@ class OwnPrompter(
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
 
     override suspend fun show(title: String, text: String) = turns.withLock {
-        val v = visor() ?: throw IllegalStateException("Visor isn't connected")
+        val v = visor() ?: throw IllegalStateException("The glasses aren't connected")
         stop()
         val manuscript = Manuscript.parse(text)
         val lines = PrompterLines.of(manuscript)
@@ -165,8 +165,8 @@ class OwnPrompter(
             return "Visor didn't say what it allows (${x.message})"
         }
         return when {
-            !v.supports(Methods.DISPLAY_LAYOUT_SHOW) -> "this Visor draws no windows for apps"
-            !v.supports(Topics.VOICE_TRANSCRIPTS) -> "this Visor hears nothing for apps"
+            !v.supports(Methods.DISPLAY_LAYOUT_SHOW) -> "these glasses can't show windows from this app"
+            !v.supports(Topics.VOICE_TRANSCRIPTS) -> "these glasses don't share what they hear"
             Scope.MICROPHONE !in scopes -> "hearing him isn't allowed"
             else -> null
         }

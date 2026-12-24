@@ -125,12 +125,10 @@ class Glasses(context: Context) {
     @Volatile private var source: Source? = null
     private var insideJob: Job? = null
 
-    /** Inside the glasses app: connects through [inside] from now on, with no service of its own, and is on unless turned off. */
+    /** Inside the glasses app: connects through [inside] from now on, always, with no service or switch of its own. */
     fun embed(inside: Source) {
         source = inside
-        if (!prefs.contains(CONNECT)) prefs.edit().putBoolean(CONNECT, true).apply()
-        _connecting.value = prefs.getBoolean(CONNECT, true)
-        if (_connecting.value) connect(true)
+        connect(true)
     }
 
     /** Part of the glasses app: no service or start at boot of its own. */

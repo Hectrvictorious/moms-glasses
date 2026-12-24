@@ -103,19 +103,22 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
         if (model.tab != MOM_TAB) mom.act { stopLook() }
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        PrimaryTabRow(selectedTabIndex = model.tab) {
-            // Five names across a narrow phone: no padding beside them, and never on two lines.
-            TABS.forEachIndexed { i, name ->
-                Tab(selected = model.tab == i, onClick = { model.tab = i }) {
-                    Text(name, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+        // Inside the glasses app there is no connection of its own to look after.
+        val tabs = TABS.indices.filter { it != GLASSES_TAB || !glasses.embedded }
+        val tab = model.tab.takeIf { it in tabs } ?: 0
+        PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab)) {
+            // Up to five names across a narrow phone: no padding beside them, and never on two lines.
+            tabs.forEach { i ->
+                Tab(selected = tab == i, onClick = { model.tab = i }) {
+                    Text(TABS[i], Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
                 }
             }
         }
         Box(Modifier.weight(1f)) {
-            when (model.tab) {
+            when (tab) {
                 0 -> TodayTab(glasses) { model.notice = it }
                 1 -> Shelf(model)
-                2 -> GlassesTab(glasses) { model.notice = it }
+                GLASSES_TAB -> GlassesTab(glasses) { model.notice = it }
                 MOM_TAB -> MomTab(mom) { model.notice = it }
                 else -> BoatTab(glasses) { model.notice = it }
             }
@@ -124,6 +127,8 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
 }
 
 private val TABS = listOf("Today", "Sermons", "Glasses", "Mom", "Boat")
+
+private const val GLASSES_TAB = 2
 
 /** The Mom tab's place in [TABS]. */
 const val MOM_TAB = 3
@@ -152,10 +157,10 @@ private fun Shelf(model: Rehearsal) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Rehearse", style = MaterialTheme.typography.headlineSmall)
+            Text("Sermons", style = MaterialTheme.typography.headlineSmall)
             Text(
                 "Your sermon in big type. Read it aloud and the page keeps your place. With your glasses connected, " +
-                    "it can go on the Display's teleprompter too.",
+                    "it goes on the Display too: say \"put my sermon on the display\".",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
