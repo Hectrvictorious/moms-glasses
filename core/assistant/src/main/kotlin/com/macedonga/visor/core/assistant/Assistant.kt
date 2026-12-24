@@ -410,6 +410,8 @@ class Assistant(
         val answered: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Interactions the glasses have closed: an answer that comes later would talk over the next one.
         val closed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+        // The newest question.
+        @Volatile var latest = ""
         // Interactions an answer path has claimed: no other path answers them.
         val claimed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Questions asked with the wake word rather than as a follow-up: they continue a conversation only right after it.
@@ -1047,6 +1049,7 @@ class Assistant(
         }
         val transcript = m[2].asStruct()[1].asStruct()[1].asText()
         if (interaction.isEmpty() || !l.claimed.add(interaction)) return
+        l.latest = interaction
         if (m[11] !in FOLLOW_UP_INVOCATIONS) l.fresh.add(interaction)
         // In a session the request has its own id; the microphone's is the session's, and it is the same turn.
         if (interaction !in l.partnerTurns) {
@@ -1348,6 +1351,7 @@ class Assistant(
         if (!awaitPartnerWake(l, interaction)) return
         if (callsFirst && callAsked(l, interaction, transcript, visual, glasses, turn)) return
         val started = System.currentTimeMillis()
+        l.latest = interaction
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (interaction in l.partnerTurns) {
             try {
@@ -1437,7 +1441,9 @@ class Assistant(
                 speakOnGlasses(l, interaction, transcript, "")
                 0L
             } else {
-                deliver(l, interaction, transcript, text, listen = !reply.ends)
+                // What was asked for is on the Display now: the answer makes way for it, and nothing listens over it.
+                val shown = display() && reply.actions.any { it.ok && it.what.endsWith("_show") }
+                deliver(l, interaction, transcript, text, listen = !reply.ends && !shown)
             }
             l.answered.add(interaction)
             l.sessionOf[interaction]?.let { l.answered.add(it) }
@@ -1653,12 +1659,29 @@ class Assistant(
         val packets = synthesise(text, spoken(l))
         say("Timing: speech made in ${System.currentTimeMillis() - voiced} ms")
         // A session turn ends on the VARM; there, and in Live AI, ev60 would end the whole session. A typed one ends on its card.
-        val card = if (written && display() && text.isNotEmpty()) answerCard(text) else null
-        stream(
-            l, interaction, transcript, text, packets,
-            complete = written || (!l.sessionTurn && !live && !partner), listen = listen, card = card,
-        )
+        val session = l.sessionTurn && !written
+        val complete = written || (!session && !live && !partner)
+        // On a Display the card says when the answer goes away; without one it stays until the wearer goes back.
+        val card = if (complete && display() && text.isNotEmpty()) answerCard(text) else null
+        stream(l, interaction, transcript, text, packets, complete = complete, listen = listen, card = card)
+        if (session && !live && !partner && display()) leaveSession(l, interaction, text, listen)
         return packets.sumOf { it.durationUs } / 1000
+    }
+
+    /**
+     * A session keeps its last answer on the Display, and the microphone, until the wearer goes back: it is ended once
+     * the answer has had its time, unless the answer asks something or another question came.
+     */
+    private fun leaveSession(l: Link, interaction: String, text: String, listen: Boolean) {
+        if (listen && ASKS.containsMatchIn(text)) return
+        scope.launch {
+            delay(if (listen) cardMs(text) else SHOWN_MS)
+            val m0 = l.m0
+            if (m0 == null || link !== l || interaction in l.closed || l.sessionOf[interaction]?.let { it in l.closed } == true || (l.latest.isNotEmpty() && l.latest != interaction)) return@launch
+            runCatching { sendNetEvent(l, m0, voiceComplete(interaction, text, listen = false, card = null, streamed = true)) }
+                .onSuccess { say("Ended the session: its answer was on the Display long enough") }
+                .onFailure { say("The answer may stay on the Display: ${it.message}") }
+        }
     }
 
     /** The answer as audio: the cloud voice when chosen, and the phone's engine when it fails, never silence. */
@@ -2019,6 +2042,8 @@ class Assistant(
         const val PHOTO_WAIT_MS = 8_000L
         // How soon after an answer the glasses' request for a voice is that answer's.
         const val TTS_REQUEST_MS = 10_000L
+        // How long an answer stays once spoken when what it speaks of is on the Display itself.
+        const val SHOWN_MS = 1_000L
         // Then the phone's engine speaks instead.
         const val CLOUD_SPEECH_WAIT_MS = 20_000L
         const val PHOTO_MAX_BYTES = 20_000_000L
