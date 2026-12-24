@@ -30,7 +30,7 @@ import kotlinx.serialization.json.JsonObject
  * his GitHub Pages site, with the icon file the Display reads beside it) that asks this app through the Display's
  * Bluetooth scans to open its window, as Claude's landing_show and boat_show do. The entries go on the glasses once for
  * each pair, once the pages are online; the pages' origin gets to scan, which is their only way to the phone. Entries he
- * removes stay removed. Trap Stack is there too: a game that is all page and needs nothing of the phone.
+ * removes stay removed. Trap Stack and Emberdeep are there too: games that are all page and need nothing of the phone.
  */
 class Launchers(
     private val context: Context,
@@ -54,6 +54,7 @@ class Launchers(
         Entry("landing", "Landing", "$SITE/glasses/landing/", "$SITE/glasses/landing/icon.png", "$SITE/glasses/landing.html", GlassesTools.LANDING_SHOW, "Your Landing list is open."),
         Entry("boat", "Boat", "$SITE/glasses/boat/", "$SITE/glasses/boat/icon.png", "$SITE/glasses/boat.html", GlassesTools.BOAT_SHOW, "The boat is open."),
         Entry("traps", "Trap Stack", "$SITE/glasses/traps/", "$SITE/glasses/traps/icon.png"),
+        Entry("emberdeep", "Emberdeep", "$SITE/glasses/emberdeep/", "$SITE/glasses/emberdeep/icon.png"),
     )
 
     // When each window last went off the Display, as far as the phone knows.
