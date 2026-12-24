@@ -13,6 +13,7 @@ import com.macedonga.visor.core.assistant.AppClaim
 import com.macedonga.visor.core.assistant.AppTool
 import com.macedonga.visor.core.assistant.AppTools
 import com.macedonga.visor.core.assistant.AppVoices
+import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.mcp.ToolResult
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.isDisplayBuild
@@ -37,12 +38,18 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -233,7 +240,11 @@ class KitTools @Inject constructor(private val grants: KitGrants) : AppTools {
 
 /** VDK apps' notifications on the Display; glasses without a display show none of an app's. */
 @Singleton
-class KitNotices @Inject constructor(private val connection: GlassesConnection, private val grants: KitGrants) {
+class KitNotices @Inject constructor(
+    private val connection: GlassesConnection, private val grants: KitGrants, private val assistant: Provider<Assistant>,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     // What each shown notification was sent with, which its removal must name.
     private val shown = ConcurrentHashMap<String, String>()
 
@@ -252,7 +263,13 @@ class KitNotices @Inject constructor(private val connection: GlassesConnection, 
         )
         shown[key] = note.uuid
         val envelope = note.envelope()
-        connection.submit { it.sendOnService(GlassesNotification.SVC, GlassesNotification.MT_UPSERT_CHUNK, envelope) }
+        scope.launch {
+            // Never over an answer: the glasses can read a notification out.
+            withTimeoutOrNull(HOLD_MS) { while (assistant.get().talking) delay(500) }
+            // Taken back, or posted anew, meanwhile.
+            if (shown[key] != note.uuid) return@launch
+            connection.submit { it.sendOnService(GlassesNotification.SVC, GlassesNotification.MT_UPSERT_CHUNK, envelope) }
+        }
     }
 
     fun remove(app: String, id: String) {
@@ -270,6 +287,10 @@ class KitNotices @Inject constructor(private val connection: GlassesConnection, 
     }
 
     private fun keyOf(app: String, id: String) = "kit:$app:$id"
+
+    private companion object {
+        const val HOLD_MS = 60_000L
+    }
 }
 
 private fun expired(what: String, id: String) =

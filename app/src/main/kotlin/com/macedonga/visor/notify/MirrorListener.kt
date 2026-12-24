@@ -19,10 +19,8 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import com.macedonga.visor.core.assistant.Assistant
-import com.macedonga.visor.core.assistant.AssistantPhase
 import com.macedonga.visor.core.assistant.ChatLine
 import com.macedonga.visor.core.assistant.Conversation
-import com.macedonga.visor.core.assistant.LiveAiPhase
 import com.macedonga.visor.core.assistant.Messaging
 import com.macedonga.visor.core.assistant.Notice
 import com.macedonga.visor.core.assistant.PhoneChat
@@ -187,7 +185,7 @@ class MirrorListener : NotificationListenerService(), Messaging {
 
     /** To the glasses now, or once the conversation with the assistant is over. */
     private fun deliver(note: GlassesNotification) {
-        if (talking()) {
+        if (assistant.talking) {
             if (held.isEmpty()) heldSince = System.currentTimeMillis()
             held.remove(note.key)
             held[note.key] = note
@@ -224,19 +222,13 @@ class MirrorListener : NotificationListenerService(), Messaging {
         getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true ||
             getSystemService(PowerManager::class.java)?.isInteractive == false
 
-    /** The glasses listening, thinking or answering, Visor's model at work, or a Live AI session. */
-    private fun talking(): Boolean =
-        assistant.phase.value == AssistantPhase.THINKING || assistant.phase.value == AssistantPhase.SPEAKING ||
-            assistant.liveAiPhase.value != LiveAiPhase.OFF ||
-            connection.state.value.device?.assistantAttention in ATTENTIVE
-
     /** Lets the held ones go a moment after the conversation ends, or after a long wait whatever happens. */
     private suspend fun release() {
         while (held.isNotEmpty()) {
             delay(RELEASE_CHECK_MS)
-            if (talking() && System.currentTimeMillis() - heldSince < MAX_HOLD_MS) continue
+            if (assistant.talking && System.currentTimeMillis() - heldSince < MAX_HOLD_MS) continue
             delay(QUIET_MS)
-            if (talking() && System.currentTimeMillis() - heldSince < MAX_HOLD_MS) continue
+            if (assistant.talking && System.currentTimeMillis() - heldSince < MAX_HOLD_MS) continue
             val out = held.values.toList()
             held.clear()
             out.forEach(::send)
@@ -485,8 +477,6 @@ class MirrorListener : NotificationListenerService(), Messaging {
     }
 }
 
-/** The glasses' assistant attention states in which a notification would talk over the conversation. */
-private val ATTENTIVE = setOf("WAKE", "LISTENING", "PROCESSING", "RESPONDING", "LONG_RUNNING_SESSION_ACTIVATED")
 private const val RELEASE_CHECK_MS = 500L
 private const val QUIET_MS = 1_500L
 private const val MAX_HOLD_MS = 120_000L

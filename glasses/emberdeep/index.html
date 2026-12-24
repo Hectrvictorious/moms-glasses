@@ -825,7 +825,7 @@ const SCREENS = {
       const p = COMPANIONS[k], own = S.owned.includes(k), inParty = S.party.includes(k);
       const full = !inParty && S.party.length >= PARTY_LIMIT;
       return {
-        label: p.short, sub: inParty ? "With you" : own ? "Ready" : p.price + " gold", about: p.about,
+        label: p.short, sub: inParty ? "Joined" : own ? "Ready" : p.price + " gold", about: p.about,
         off: full || (!own && S.gold < p.price), why: full ? "Two is the limit. Leave one first" : "Not enough gold",
         run() {
           if (inParty) { S.party = S.party.filter(x => x !== k); ui.say = p.name + " stays at the tavern"; sfx("pick"); }
