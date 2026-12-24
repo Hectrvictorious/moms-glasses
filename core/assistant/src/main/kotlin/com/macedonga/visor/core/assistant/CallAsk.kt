@@ -360,6 +360,7 @@ object CallAsks {
             "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay|well|oh|dear|maybe|can i|could i|may i|" +
             "i think|i think i'd like to|i'd love to|i was hoping to|i was hoping you could|i was wondering if you could|" +
             "i wonder if you could|i was wondering if i could|do you think you could|do you suppose you could|would you mind|" +
+            "help|i fell(?: down)?|i've fallen(?: down)?|" +
             "be able to|are you able to|are you there|try to|try and|help me) ",
     )
     private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
@@ -407,7 +408,7 @@ object CallAsks {
     // With whatever she says after it: "call an ambulance, I fell". Not the police station, nor her emergency contact.
     private val EMERGENCY = Regex(
         "^(?:(?:help(?: me)?|please|quick|quickly|i fell(?: down)?|i've fallen(?: down)?|i'm hurt) )*" +
-            "(?:call|phone|ring|dial|get(?: me)?) (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
+            "(?:call|phone|ring|dial|send|get|i need|i want|we need)(?: me| us| for)? (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
             "fire service|paramedics|emergency services|emergency|emergency number|911|9-1-1|9 1 1|nine one one|nine eleven)" +
             "(?! (?:station|department|contacts?|room|number|vet|non|chief|officer|\\d)\\b)(?: .*)?$",
     )

@@ -153,7 +153,7 @@ class CallAsksTest {
             assertEquals(said, name, ask?.let { CallAsks.nameOnly(it.who) ?: it.who })
         }
         for (said in listOf(
-            "hey ring Josh", "hello, ring Josh", "get me Josh", "I should call Josh", "I need Josh", "ring ring Josh", "Super Twila, I better call Josh",
+            "hey ring Josh", "hello, ring Josh", "get me Josh", "I should call Josh", "I need Josh", "ring ring Josh", "I fell, call Josh", "help, ring Josh", "Super Twila, I better call Josh",
         )) {
             assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
         }
@@ -210,12 +210,13 @@ class CallAsksTest {
         assertEquals(CallAsk("911", emergency = true), parsed("call nine one one"))
         assertEquals(CallAsk("", emergency = true), parsed("get me an ambulance"))
         // With more after it, or before.
-        for (said in listOf("Call an ambulance, I fell", "call the police someone is at the door", "help, call an ambulance", "I fell, call an ambulance please")) {
+        for (said in listOf("Call an ambulance, I fell", "call the police someone is at the door", "help, call an ambulance", "I fell, call an ambulance please",
+            "I need an ambulance", "send an ambulance", "Send me an ambulance please", "we need the police")) {
             assertEquals(said, CallAsk("", emergency = true), parsed(said))
         }
         assertEquals(CallAsk("911", emergency = true), parsed("Call 911, my husband fell"))
         assertEquals(CallAsk("911", emergency = true), parsed("call nine one one I can't get up"))
-        for (said in listOf("Call the police station", "call my emergency contact", "call the police department")) {
+        for (said in listOf("I need the police station", "I need help", "I fell yesterday", "Call the police station", "call my emergency contact", "call the police department")) {
             assertFalse(said, parsed(said)?.emergency == true)
         }
     }
