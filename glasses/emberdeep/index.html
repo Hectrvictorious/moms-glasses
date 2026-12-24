@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mrbd-web-app-capable" content="yes">
+<meta name="description" content="A small first-person dungeon crawler for the glasses and the browser.">
+<title>Emberdeep</title>
+<link rel="icon" href="icon.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { width: min(100vw, 100vh); height: min(100vw, 100vh); display: block; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="application" aria-label="Emberdeep, a dungeon crawler"></canvas>
+<script>
+"use strict";
+/* =====================================================================
+   EMBERDEEP - a tiny first-person dungeon crawler
+
+   This one file is both the browser game and the app on the glasses.
+
+   CONTROLS (only four actions, everywhere)
+               KEYBOARD       PHONE         GLASSES
+     left      Left arrow     swipe left    swipe left    turn left / previous choice
+     right     Right arrow    swipe right   swipe right   turn right / next choice
+     confirm   Enter          tap           pinch         step forward / pick
+     back      Escape, Down   swipe down    swipe down    open menu / cancel
+     The glasses' own Back works too. Twice in a row leaves the game.
+
+   WHERE TO CHANGE THINGS
+     Section 1  the map, enemies, spells, items, companions, hero stats
+     Section 2  saving and loading
+     Section 3  sound
+     Section 4  drawing helpers and the shared menu row
+     Section 5  first-person view and minimap
+     Section 6  sprites (enemies, companions, chest, stairs)
+     Section 7  battle rules
+     Section 8  screens (title, town, inn, shop, tavern, dungeon, win)
+     Section 9  input and main loop
+
+   DESIGN CHOICES (the simpler option was picked each time)
+     - Nothing needs Back, since on the glasses it can also leave the app:
+       Confirm while facing a wall opens the menu, and menus list Back.
+     - Black is see-through on the glasses, so backgrounds stay dark.
+     - Companions cannot be hurt. Enemies only target the hero.
+     - Companions are paid once, then swapped freely. Two come along.
+     - Hero stats are worked out from the level, so edits apply to old saves.
+     - Falling in battle costs half your gold. XP and items are kept.
+     - Battle messages move on by themselves. Confirm hurries them along.
+   ===================================================================== */
+
+/* =====================================================================
+   SECTION 1 - CONTENT. This is the part to tweak.
+   ===================================================================== */
+
+/* MAP FORMAT
+   Each line is one row, north at the top. One character is one tile.
+     #  wall
+     .  floor
+     S  start, also the stairs back to town (exactly one)
+     B  boss (exactly one)
+     T  treasure chest (as many as you like, each opens once)
+   The map can be any size. Anything outside it counts as wall.
+   Keep a solid # border so it reads well on the minimap. */
+const MAP = [
+  "############",
+  "#S...#....T#",
+  "#.##.#.##.##",
+  "#.#..#.#...#",
+  "#.#.##.#.#.#",
+  "#...#..#.#.#",
+  "###.#.##.#.#",
+  "#T#...#..#.#",
+  "#.###.#.##.#",
+  "#.....#.#..#",
+  "#.##.T#.T#B#",
+  "############",
+];
+const START_FACING = 1;          // 0 north, 1 east, 2 south, 3 west
+
+/* CHESTS. Opened in this order. Extra chests reuse the last entry. */
+const CHESTS = [
+  { gold: 25, items: { potion: 1 } },
+  { gold: 10, items: { ether: 1 } },
+  { gold: 40, items: { potion: 1 } },
+  { gold: 20, items: { potion: 1, ether: 1 } },
+];
+
+/* ENEMIES. To add one:
+     1. copy a line here and give it a new key
+     2. set draw to a name from SPRITES in section 6 (reuse one or add one)
+     3. put its key in ENCOUNTERS below
+   atk is damage before the hero's defence, def is taken off hits on it.
+   special (optional): every so many rounds it hits harder. */
+const ENEMIES = {
+  slime:    { name: "Slime",    hp: 13, atk: 8,  def: 0, xp: 6,  gold: 6,  draw: "slime",    color: "#5fe08a" },
+  bat:      { name: "Bat",      hp: 10, atk: 9,  def: 0, xp: 6,  gold: 5,  draw: "bat",      color: "#c58bff" },
+  skeleton: { name: "Skeleton", hp: 22, atk: 12, def: 2, xp: 12, gold: 11, draw: "skeleton", color: "#f2ead2" },
+  wraith:   { name: "Wraith",   hp: 20, atk: 14, def: 1, xp: 15, gold: 14, draw: "wraith",   color: "#7fd6ff" },
+  warden:   { name: "Ember Warden", hp: 210, atk: 22, def: 3, xp: 100, gold: 150, draw: "warden", color: "#ff7a3c",
+              boss: true, special: { every: 3, name: "Ember Breath", mult: 1.6 } },
+};
+const BOSS = "warden";
+
+/* ENCOUNTERS. One list per third of the dungeon, from the stairs to the
+   boss. One group is picked at random. Groups hold 1 to 3 enemies. */
+const ENCOUNTERS = [
+  [["slime"], ["bat"], ["slime", "bat"]],
+  [["slime", "slime"], ["skeleton"], ["bat", "bat"], ["skeleton", "bat"]],
+  [["wraith"], ["skeleton", "slime"], ["skeleton", "skeleton"], ["bat", "wraith", "bat"]],
+];
+const SAFE_STEPS = 2;            // steps after a fight with no new fight
+const ENCOUNTER_RISE = 0.10;     // chance added by each step after that
+const RUN_CHANCE = 0.65;
+
+/* SPELLS. kind is "damage" (one enemy) or "heal" (the hero).
+   Strength = power + the hero's magic. Two fit the menu best. */
+const SPELLS = {
+  fire: { name: "Fire", cost: 4, kind: "damage", power: 8 },
+  heal: { name: "Heal", cost: 4, kind: "heal",   power: 14 },
+};
+
+/* ITEMS. hp or mp is how much it restores. price is the shop price. */
+const ITEMS = {
+  potion: { name: "Potion", price: 12, hp: 35, about: "Restores 35 HP" },
+  ether:  { name: "Ether",  price: 18, mp: 15, about: "Restores 15 MP" },
+};
+
+/* COMPANIONS. They act on their own, right after the hero.
+   Their strength = power + 1.5 for each hero level.
+   What each role does is in companionTurn() in section 7. */
+const COMPANIONS = {
+  healer: { name: "Healer",      short: "Healer", price: 40, power: 5, color: "#ffffff", trim: "#ffd45e", about: "Mends you when you are hurt" },
+  archer: { name: "Archer",      short: "Archer", price: 40, power: 6, color: "#5fd07a", trim: "#d9a35a", about: "Hits hard, never misses" },
+  thief:  { name: "Thief",       short: "Thief",  price: 30, power: 3, color: "#f0a04b", trim: "#8f5bd6", about: "Quick stabs, steals gold" },
+  necro:  { name: "Necromancer", short: "Necro",  price: 50, power: 4, color: "#a678ff", trim: "#8dff9b", about: "Raises a shade to block hits" },
+};
+const PARTY_LIMIT = 2;
+
+/* HERO. Stats at level 1, plus the gain for each level after. */
+const HERO_BASE = { hp: 34, mp: 12, atk: 9, def: 2, mag: 5 };
+const HERO_GAIN = { hp: 8,  mp: 3,  atk: 2, def: 1, mag: 2 };
+const START_GOLD = 50;
+const START_ITEMS = { potion: 2, ether: 0 };
+const MAX_LEVEL = 20;
+const INN_PRICE = 10;
+function xpForNext(level) { return 12 + level * 10; }
+
+/* FEEL */
+const MESSAGE_MS = 850;          // how long each battle message stays
+const STEP_MS = 230;
+const TURN_MS = 200;
+/* What hints call Confirm. The glasses are known by their exact 600 x 600 page. */
+function confirmName() {
+  if (innerWidth === 600 && innerHeight === 600) return "Pinch";
+  return matchMedia("(pointer: coarse)").matches ? "Tap" : "Enter";
+}
+const GAME_TITLE = "EMBERDEEP";
+
+/* =====================================================================
+   SECTION 2 - STATE, SAVE, LOAD
+   S is everything that matters and is plain data. It is changed first,
+   saved at once, and only then animated, so quitting loses nothing.
+   ui is throwaway: cursor, animations, messages.
+   ===================================================================== */
+const SAVE_KEY = "emberdeep-save-1";
+let S = null;
+let saveWorks = true;
+const ui = {
+  title: true, sel: 0, menu: null, anim: null, play: null, notices: [], drawUntil: 0,
+  queued: null, townSel: 0, shown: "", fadeAt: 0, fadeKind: "fade", say: "",
+};
+
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const tileAt = (x, y) => (MAP[y] && MAP[y][x]) || "#";
+const isWall = (x, y) => tileAt(x, y) === "#";
+function findTiles(ch) {
+  const out = [];
+  MAP.forEach((row, y) => [...row].forEach((c, x) => { if (c === ch) out.push({ x, y }); }));
+  return out;
+}
+const START = findTiles("S")[0], BOSS_AT = findTiles("B")[0], CHEST_AT = findTiles("T");
+
+/* Walking distance from the start, used to pick the encounter list. */
+const DEPTH = {};
+if (START) {
+  const todo = [START];
+  DEPTH[START.x + "," + START.y] = 0;
+  while (todo.length) {
+    const p = todo.shift();
+    for (const [dx, dy] of DIRS) {
+      const x = p.x + dx, y = p.y + dy, k = x + "," + y;
+      if (!isWall(x, y) && !(k in DEPTH)) { DEPTH[k] = DEPTH[p.x + "," + p.y] + 1; todo.push({ x, y }); }
+    }
+  }
+}
+function mapProblem() {
+  if (findTiles("S").length !== 1) return "The map needs exactly one S.";
+  if (findTiles("B").length !== 1) return "The map needs exactly one B.";
+  if (!((BOSS_AT.x + "," + BOSS_AT.y) in DEPTH)) return "The boss cannot be reached.";
+  return "";
+}
+
+function stats(level = S.level) {
+  const o = {};
+  for (const k in HERO_BASE) o[k] = HERO_BASE[k] + HERO_GAIN[k] * (level - 1);
+  return o;
+}
+function newGame() {
+  S = {
+    screen: "town", level: 1, xp: 0, gold: START_GOLD, hp: HERO_BASE.hp, mp: HERO_BASE.mp,
+    items: { ...START_ITEMS }, owned: [], party: [],
+    x: START.x, y: START.y, dir: START_FACING, seen: [], opened: [],
+    sinceFight: 0, map: true, battle: null, sound: S ? S.sound : true,
+    count: { steps: 0, fights: 0, falls: 0 },
+  };
+  save();
+}
+function save() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); saveWorks = true; }
+  catch (e) { saveWorks = false; }
+}
+function load() {
+  let text = null;
+  try { text = localStorage.getItem(SAVE_KEY); } catch (e) { saveWorks = false; }
+  if (!text) return false;
+  try {
+    const d = JSON.parse(text);
+    if (!d || typeof d.level !== "number" || !d.count) return false;
+    S = d;
+  } catch (e) { return false; }
+  // Tidy anything that no longer fits after the content was edited.
+  for (const k in ITEMS) if (!(k in S.items)) S.items[k] = 0;
+  S.owned = S.owned.filter(k => COMPANIONS[k]);
+  S.party = S.party.filter(k => COMPANIONS[k]).slice(0, PARTY_LIMIT);
+  if (S.battle && !S.battle.foes.every(f => ENEMIES[f.key])) { S.battle = null; S.screen = "dungeon"; }
+  if (isWall(S.x, S.y)) { S.x = START.x; S.y = START.y; S.seen = []; }
+  S.hp = Math.min(S.hp, stats().hp); S.mp = Math.min(S.mp, stats().mp);
+  return true;
+}
+
+/* =====================================================================
+   SECTION 3 - SOUND. Short beeps, no files.
+   Each sound is a list of notes: [frequency, seconds, wave shape].
+   ===================================================================== */
+const SOUNDS = {
+  move:    [[330, 0.04, "square"]],
+  pick:    [[520, 0.05, "square"], [780, 0.06, "square"]],
+  no:      [[160, 0.12, "square"]],
+  step:    [[90, 0.06, "triangle"]],
+  hit:     [[220, 0.05, "sawtooth"], [120, 0.08, "sawtooth"]],
+  hurt:    [[140, 0.08, "square"], [80, 0.12, "square"]],
+  fire:    [[300, 0.06, "sawtooth"], [500, 0.06, "sawtooth"], [240, 0.12, "sawtooth"]],
+  heal:    [[523, 0.08, "sine"], [659, 0.08, "sine"], [784, 0.14, "sine"]],
+  coin:    [[988, 0.06, "square"], [1319, 0.12, "square"]],
+  fight:   [[196, 0.09, "square"], [233, 0.09, "square"], [196, 0.09, "square"], [311, 0.18, "square"]],
+  level:   [[392, 0.09, "square"], [523, 0.09, "square"], [659, 0.09, "square"], [784, 0.22, "square"]],
+  fall:    [[330, 0.16, "triangle"], [262, 0.16, "triangle"], [196, 0.32, "triangle"]],
+  win:     [[523, 0.12, "square"], [523, 0.12, "square"], [659, 0.12, "square"], [784, 0.24, "square"], [659, 0.12, "square"], [1047, 0.4, "square"]],
+};
+let audio = null;
+function sfx(name) {
+  if (!S || !S.sound || !SOUNDS[name]) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    let t = audio.currentTime + 0.01;
+    for (const [freq, len, wave] of SOUNDS[name]) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = wave; o.frequency.value = freq;
+      g.gain.setValueAtTime(wave === "sine" || wave === "triangle" ? 0.16 : 0.06, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + len);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t + len);
+      t += len * 0.9;
+    }
+  } catch (e) { /* no sound here, play on in silence */ }
+}
+
+let now = 0;                     // the time of the frame being drawn, in milliseconds
+
+/* =====================================================================
+   SECTION 4 - DRAWING HELPERS AND THE MENU ROW
+   Everything is drawn in a fixed 600 x 600 space.
+   ===================================================================== */
+const W = 600;
+const canvas = document.getElementById("c");
+const g = canvas.getContext("2d");
+function fitCanvas() {
+  const css = Math.min(innerWidth, innerHeight) || W;
+  const scale = Math.max(1, Math.min(2, css * (devicePixelRatio || 1) / W));
+  canvas.width = canvas.height = Math.round(W * scale);
+  g.setTransform(canvas.width / W, 0, 0, canvas.width / W, 0, 0);
+  ui.drawUntil = now + 500;
+}
+addEventListener("resize", fitCanvas);
+
+const INK = "#ffffff", GOLD = "#ffd45e", DIM = "#b9b4d0", RED = "#ff6b6b", GREEN = "#6be38b", BLUE = "#6bb8ff";
+const FONT = "system-ui, 'Segoe UI', Roboto, Arial, sans-serif";
+function setFont(size, weight = 700) { g.font = weight + " " + size + "px " + FONT; }
+/* Text shrinks to fit maxW rather than running off the screen. */
+function text(str, x, y, size = 28, color = INK, align = "center", maxW = 570) {
+  setFont(size);
+  const w = g.measureText(str).width;
+  if (w > maxW) setFont(Math.floor(size * maxW / w));
+  g.textAlign = align; g.textBaseline = "middle";
+  g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = "#000";
+  g.strokeText(str, x, y);
+  g.fillStyle = color; g.fillText(str, x, y);
+}
+function box(x, y, w, h, fill, line, lw = 3, r = 12) {
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (line) { g.strokeStyle = line; g.lineWidth = lw; g.stroke(); }
+}
+function bar(x, y, w, h, part, color) {
+  box(x, y, w, h, "#1d1930", null, 0, h / 2);
+  const p = Math.max(0, Math.min(1, part));
+  if (p > 0) box(x, y, Math.max(h, w * p), h, color, null, 0, h / 2);
+  box(x, y, w, h, null, "#ffffff", 2, h / 2);
+}
+function poly(points, fill, line, lw = 4) {
+  g.beginPath();
+  points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  g.closePath();
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (line) { g.strokeStyle = line; g.lineWidth = lw; g.lineJoin = "round"; g.stroke(); }
+}
+function disc(x, y, rx, ry, fill, line, lw = 4) {
+  g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (line) { g.strokeStyle = line; g.lineWidth = lw; g.stroke(); }
+}
+const mix = (a, b, t) => "rgb(" + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",") + ")";
+
+/* The one menu used on every screen: a row of up to 5 choices.
+   An item is { label, sub, about, off, run }. off = shown but not usable. */
+const ROW_Y = 500, ROW_H = 88;
+function rowBox(i, n) {
+  const gap = 8, w = (W - 20 - gap * (n - 1)) / n;
+  return { x: 10 + i * (w + gap), w };
+}
+function drawRow(items, sel) {
+  items.forEach((it, i) => {
+    const { x, w } = rowBox(i, items.length), on = i === sel;
+    box(x, ROW_Y, w, ROW_H, on ? GOLD : "#15122a", on ? "#fff" : "#7d74ab", on ? 4 : 2);
+    const color = on ? "#000" : it.off ? "#8b85a6" : INK;
+    const plain = (str, y, size) => {
+      setFont(size);
+      const tw = g.measureText(str).width;
+      if (tw > w - 10) setFont(Math.floor(size * (w - 10) / tw));
+      g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = color;
+      g.fillText(str, x + w / 2, y);
+    };
+    plain(it.label, ROW_Y + (it.sub ? 32 : 46), 28);
+    if (it.sub) plain(it.sub, ROW_Y + 64, 23);
+  });
+}
+function heroBars(y, hp, mp, st = stats()) {
+  text("HP " + hp + "/" + st.hp, 14, y, 26, hp <= st.hp * 0.3 ? RED : INK, "left");
+  bar(14, y + 18, 200, 16, hp / st.hp, hp <= st.hp * 0.3 ? RED : GREEN);
+  text("MP " + mp + "/" + st.mp, 232, y, 26, INK, "left");
+  bar(232, y + 18, 130, 16, mp / st.mp, BLUE);
+}
+
+/* =====================================================================
+   SECTION 5 - FIRST-PERSON VIEW AND MINIMAP
+   Each wall face is a flat polygon. Far faces are drawn first.
+   ===================================================================== */
+const SIGHT = 7;                 // how many tiles you can see
+const FOCAL = 330;               // bigger = narrower view
+const HORIZON = 262;
+const EYE_BACK = 0.36;           // camera sits a little behind the middle of the tile
+const NEAR = 0.06;
+const COLORS = {                 // [close, far] as red, green, blue
+  wall:  [[205, 158, 104], [40, 30, 70]],
+  side:  [[158, 114, 84],  [30, 23, 56]],
+  floor: [[92, 76, 92],    [16, 12, 30]],
+  floor2:[[72, 58, 78],    [12, 9, 24]],
+  roof:  [[38, 30, 54],    [5, 4, 12]],
+  line:  [[92, 62, 44],    [22, 16, 42]],
+};
+function drawDungeon(cx, cy, angle) {
+  const fx = Math.sin(angle), fy = -Math.cos(angle), rx = -fy, ry = fx;
+  const ex = cx + 0.5 - fx * EYE_BACK, ey = cy + 0.5 - fy * EYE_BACK;
+  const toCam = p => { const dx = p[0] - ex, dy = p[1] - ey; return [dx * rx + dy * ry, p[2], dx * fx + dy * fy]; };
+  const toScreen = p => [W / 2 + p[0] / p[2] * FOCAL, HORIZON - (p[1] - 0.5) / p[2] * FOCAL];
+  const project = pts => {       // cut off whatever is behind the camera
+    const c = pts.map(toCam), out = [];
+    c.forEach((a, i) => {
+      const b = c[(i + 1) % c.length], ain = a[2] >= NEAR, bin = b[2] >= NEAR;
+      if (ain) out.push(a);
+      if (ain !== bin) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]); }
+    });
+    return out.length > 2 ? out.map(toScreen) : null;
+  };
+  const shade = (name, d) => mix(COLORS[name][0], COLORS[name][1], Math.min(1, Math.max(0, (d - 0.5) / (SIGHT - 1.5))));
+
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
+  const tx = Math.floor(ex), ty = Math.floor(ey), things = [];
+  for (let y = ty - SIGHT; y <= ty + SIGHT; y++) for (let x = tx - SIGHT; x <= tx + SIGHT; x++) {
+    if (isWall(x, y)) continue;
+    const dx = x + 0.5 - ex, dy = y + 0.5 - ey, dist = Math.hypot(dx, dy);
+    if (dist > SIGHT || dx * fx + dy * fy < -1) continue;
+    for (const h of [0, 1]) {
+      const q = project([[x, y, h], [x + 1, y, h], [x + 1, y + 1, h], [x, y + 1, h]]);
+      if (q) { const c = shade(h ? "roof" : (x + y) % 2 ? "floor" : "floor2", dist); poly(q, c, c, 1); }
+    }
+    DIRS.forEach(([wx, wy], d) => {
+      if (!isWall(x + wx, y + wy)) return;
+      const mx = x + 0.5 + wx / 2, my = y + 0.5 + wy / 2;
+      if ((mx - ex) * wx + (my - ey) * wy <= 0) return;      // facing away
+      const px = -wy / 2, py = wx / 2;
+      things.push({ dist: Math.hypot(mx - ex, my - ey), a: [mx - px, my - py], b: [mx + px, my + py], side: d % 2 });
+    });
+    const t = tileAt(x, y), depth = dx * fx + dy * fy;
+    let sprite = null;
+    if (t === "T") sprite = S.opened.includes(x + "," + y) ? "chestOpen" : "chest";
+    if (t === "S") sprite = "stairs";
+    if (t === "B") sprite = ENEMIES[BOSS].draw;
+    if (sprite && depth > 0.7) things.push({ dist, sprite, x: x + 0.5, y: y + 0.5, boss: t === "B" });
+  }
+  things.sort((a, b) => b.dist - a.dist);
+  for (const o of things) {
+    if (o.sprite) {
+      const c = toCam([o.x, o.y, 0]), [sx, sy] = toScreen(c), size = FOCAL / c[2] * (o.boss ? 0.95 : 0.6);
+      g.save(); g.translate(sx, sy - size * 0.5); g.scale(size / 200, size / 200);
+      g.globalAlpha = Math.max(0.35, 1 - c[2] / (SIGHT + 2));
+      SPRITES[o.sprite](o.boss ? ENEMIES[BOSS].color : GOLD, 0);
+      g.restore();
+      continue;
+    }
+    const [ax, ay] = o.a, [bx, by] = o.b;
+    const q = project([[ax, ay, 0], [bx, by, 0], [bx, by, 1], [ax, ay, 1]]);
+    if (!q) continue;
+    poly(q, shade(o.side ? "side" : "wall", o.dist), shade("line", o.dist), 3);
+    if (o.dist > 4.5) continue;
+    const at = (u, h) => [ax + (bx - ax) * u, ay + (by - ay) * u, h];       // stone courses
+    const seam = (u0, h0, u1, h1) => {
+      const l = project([at(u0, h0), at(u1, h1), at(u1, h1)]);
+      if (l) { g.beginPath(); g.moveTo(...l[0]); l.slice(1).forEach(p => g.lineTo(...p)); g.stroke(); }
+    };
+    g.strokeStyle = shade("line", o.dist); g.lineWidth = Math.max(1, 3.5 - o.dist * 0.7);
+    for (let r = 1; r < 4; r++) seam(0, r / 4, 1, r / 4);
+    for (let r = 0; r < 4; r++) for (const u of r % 2 ? [0.25, 0.75] : [0.5]) seam(u, r / 4, u, (r + 1) / 4);
+  }
+}
+/* The minimap shows tiles you have stood on or next to. */
+function markSeen() {
+  for (const [dx, dy] of [[0, 0], ...DIRS]) {
+    const k = (S.x + dx) + "," + (S.y + dy);
+    if (!isWall(S.x + dx, S.y + dy) && !S.seen.includes(k)) S.seen.push(k);
+  }
+}
+function drawMinimap() {
+  const cols = Math.max(...MAP.map(r => r.length)), rows = MAP.length;
+  const size = 198 / Math.max(cols, rows), x0 = W - 8 - size * cols, y0 = 8;
+  box(x0, y0, size * cols, size * rows, "rgba(0,0,0,0.8)", "#fff", 2, 6);
+  for (const k of S.seen) {
+    const [x, y] = k.split(",").map(Number), t = tileAt(x, y);
+    if (t === "#") continue;
+    g.fillStyle = t === "S" ? GREEN : t === "B" ? RED : t === "T" && !S.opened.includes(k) ? GOLD : "#8d86bd";
+    g.fillRect(x0 + x * size + 1, y0 + y * size + 1, size - 2, size - 2);
+  }
+  g.save();
+  g.translate(x0 + (S.x + 0.5) * size, y0 + (S.y + 0.5) * size); g.rotate(S.dir * Math.PI / 2);
+  poly([[0, -size * 0.62], [size * 0.5, size * 0.5], [-size * 0.5, size * 0.5]], "#fff", "#000", 3);
+  g.restore();
+}
+
+/* =====================================================================
+   SECTION 6 - SPRITES
+   Each sprite draws itself in a 200 x 200 space centred on 0,0, so the
+   feet are near y = 90. It gets a main color and a time in seconds for
+   idle movement. To add one, add a function here and name it in ENEMIES.
+   ===================================================================== */
+function eyes(x, y, gap, r, color = "#fff") {
+  for (const s of [-1, 1]) { disc(x + s * gap, y, r, r, color); disc(x + s * gap, y + r * 0.2, r * 0.45, r * 0.45, "#000"); }
+}
+const SPRITES = {
+  slime(c, t) {
+    const w = Math.sin(t * 3) * 5;
+    g.beginPath(); g.moveTo(-80 - w, 88);
+    g.bezierCurveTo(-90, 0, -45, -52 + w, 0, -54 + w);
+    g.bezierCurveTo(45, -52 + w, 90, 0, 80 + w, 88); g.closePath();
+    g.fillStyle = c; g.fill(); g.strokeStyle = "#0b3b1e"; g.lineWidth = 5; g.stroke();
+    disc(-34, -8, 13, 20, "rgba(255,255,255,0.55)");
+    eyes(4, 18, 26, 14);
+    g.beginPath(); g.arc(4, 44, 16, 0.2, 2.9); g.strokeStyle = "#0b3b1e"; g.lineWidth = 5; g.stroke();
+  },
+  bat(c, t) {
+    const f = Math.sin(t * 9) * 26;
+    for (const s of [-1, 1]) poly([[s * 18, -8], [s * 58, -50 - f], [s * 98, -18 - f], [s * 80, 4 - f * 0.4], [s * 66, -4], [s * 48, 26], [s * 20, 22]], "#7a46b8", "#2a1247");
+    poly([[-26, -26], [-22, -60], [-4, -38]], c); poly([[26, -26], [22, -60], [4, -38]], c);
+    disc(0, 0, 34, 38, c, "#2a1247");
+    eyes(0, -8, 14, 10, "#ffe45e");
+    poly([[-12, 14], [-6, 30], [0, 14]], "#fff"); poly([[12, 14], [6, 30], [0, 14]], "#fff");
+  },
+  skeleton(c, t) {
+    const b = Math.sin(t * 2.5) * 3, dark = "#3a3324";
+    g.strokeStyle = c; g.lineCap = "round"; g.lineWidth = 10;
+    const line = (...p) => { g.beginPath(); g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); };
+    line(-10, 38, -22, 64, -20, 90); line(10, 38, 22, 64, 20, 90);
+    line(0, -20 + b, 0, 38);
+    g.lineWidth = 7;
+    for (let i = 0; i < 3; i++) line(-28 + i * 5, -12 + i * 15 + b, 28 - i * 5, -12 + i * 15 + b);
+    line(-20, 38, 20, 38);
+    line(-28, -14 + b, -50, 14, -38, 34); line(28, -14 + b, 52, 6, 60, -10 + b);
+    poly([[56, -4 + b], [64, -4 + b], [74, -88 + b], [64, -98 + b], [56, -86 + b]], "#cfe3ff", "#34465e", 3);
+    line(46, -6 + b, 76, -4 + b);
+    disc(0, -56 + b, 32, 30, c, dark); box(-17, -40 + b, 34, 20, c, dark, 3, 5);
+    disc(-12, -56 + b, 9, 10, "#000"); disc(12, -56 + b, 9, 10, "#000");
+    disc(-12, -55 + b, 3.5, 3.5, "#ff5a5a"); disc(12, -55 + b, 3.5, 3.5, "#ff5a5a");
+    g.strokeStyle = dark; g.lineWidth = 3; for (const x of [-8, 0, 8]) line(x, -34 + b, x, -24 + b);
+    g.lineCap = "butt";
+  },
+  wraith(c, t) {
+    const b = Math.sin(t * 2) * 7;
+    const hem = [-56, -34, -12, 12, 34, 56].map((x, i) => [x, (i % 2 ? 62 : 90) + b + Math.sin(t * 4 + i) * 5]);
+    poly([[0, -92 + b], [-34, -66 + b], [-48, 0 + b], ...hem, [48, 0 + b], [34, -66 + b]], c, "#123a55", 5);
+    for (const s of [-1, 1]) poly([[s * 40, -20 + b], [s * 82, 6 + b], [s * 92, 32 + b], [s * 76, 26 + b], [s * 70, 40 + b], [s * 44, 18 + b]], c, "#123a55");
+    disc(0, -46 + b, 24, 28, "#04121d"); disc(-9, -48 + b, 5, 7, "#fff"); disc(9, -48 + b, 5, 7, "#fff");
+  },
+  warden(c, t) {
+    const b = Math.sin(t * 1.6) * 3, fl = Math.sin(t * 7) * 6;
+    poly([[-60, 90], [-54, 30], [-20, 30], [-16, 90]], "#4a3440", "#ffb27a"); poly([[60, 90], [54, 30], [20, 30], [16, 90]], "#4a3440", "#ffb27a");
+    poly([[-74, -34 + b], [74, -34 + b], [56, 44], [0, 58], [-56, 44]], "#5d4150", "#ffb27a", 5);
+    poly([[0, -22 + b], [20, 4 + b], [0, 34 + b], [-20, 4 + b]], c, "#ffe08a");
+    for (const s of [-1, 1]) {
+      disc(s * 76, -26 + b, 24, 22, "#4a3440", "#ffb27a");
+      poly([[s * 70, -8 + b], [s * 94, -6 + b], [s * 98, 48], [s * 72, 52]], "#5d4150", "#ffb27a");
+      poly([[s * 20, -70 + b], [s * 50, -98 + b], [s * 36, -58 + b]], "#ffe9c4", "#5a3a20", 3);
+    }
+    poly([[-26, -36 + b], [-32, -72 + b], [0, -84 + b], [32, -72 + b], [26, -36 + b]], "#3a2834", "#ffb27a", 5);
+    poly([[-22, -60 + b], [-6, -54 + b], [-20, -48 + b]], "#fff07a"); poly([[22, -60 + b], [6, -54 + b], [20, -48 + b]], "#fff07a");
+    poly([[-16, -80 + b], [-10, -100 + b - fl], [0, -86 + b], [8, -104 + b + fl], [16, -80 + b]], c, "#ffe08a", 3);
+  },
+  chest() {
+    box(-60, 20, 120, 68, "#b8672c", "#ffe08a", 6, 6); poly([[-60, 24], [-50, -16], [50, -16], [60, 24]], "#d98440", "#ffe08a", 6);
+    box(-12, 14, 24, 28, "#ffe08a", "#5a3010", 4, 4);
+  },
+  chestOpen() {
+    poly([[-56, 20], [-60, -34], [60, -34], [56, 20]], "#4a2a14", "#a08a5a", 5); box(-60, 20, 120, 68, "#7c4a26", "#a08a5a", 5, 6);
+  },
+  stairs() {
+    for (let i = 0; i < 5; i++) box(-70 + i * 9, 70 - i * 30, 140 - i * 18, 22, mix([70, 150, 100], [190, 255, 210], i / 4), "#0b3b1e", 3, 3);
+  },
+  shade(c, t) {
+    const b = Math.sin(t * 3) * 5;
+    poly([[0, -70 + b], [-36, -30 + b], [-40, 80], [-14, 60], [0, 84], [14, 60], [40, 80], [36, -30 + b]], "rgba(120,255,150,0.45)", "#8dff9b", 5);
+    disc(-12, -24 + b, 6, 8, "#fff"); disc(12, -24 + b, 6, 8, "#fff");
+  },
+};
+/* Companions share one body and differ by color and what they hold. */
+function drawPerson(key, t) {
+  const p = COMPANIONS[key], b = Math.sin(t * 2.2 + p.price) * 2;
+  poly([[-20, -14 + b], [20, -14 + b], [42, 88], [-42, 88]], p.color, "#000", 5);
+  poly([[-26, 30 + b], [26, 30 + b], [29, 44 + b], [-29, 44 + b]], p.trim);
+  disc(0, -42 + b, 27, 27, "#f1c9a0", "#000", 5);
+  g.beginPath(); g.arc(0, -44 + b, 31, Math.PI * 0.95, Math.PI * 2.05); g.closePath(); g.fillStyle = p.color; g.fill(); g.strokeStyle = "#000"; g.lineWidth = 4; g.stroke();
+  if (key === "necro") poly([[-31, -46 + b], [0, -98 + b], [31, -46 + b]], p.color, "#000");
+  if (key === "thief") box(-26, -36 + b, 52, 18, p.trim, "#000", 3, 6);
+  disc(-9, -44 + b, 4, 5, "#000"); disc(9, -44 + b, 4, 5, "#000");
+  g.lineCap = "round";
+  const stick = (x1, y1, x2, y2, c, w) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = c; g.lineWidth = w; g.stroke(); };
+  if (key === "healer") { stick(54, 80, 54, -56, p.trim, 8); stick(38, -36, 70, -36, p.trim, 8); }
+  if (key === "archer") { g.beginPath(); g.arc(34, 10, 52, -1.2, 1.2); g.strokeStyle = p.trim; g.lineWidth = 8; g.stroke(); stick(53, -38, 53, 58, "#fff", 3); }
+  if (key === "thief") { stick(44, 46, 68, -4, "#e6f1ff", 9); stick(38, 34, 56, 44, p.trim, 8); }
+  if (key === "necro") { stick(56, 86, 56, -34, "#7a5a3a", 8); disc(56, -44, 14, 14, p.trim, "#000"); }
+  g.lineCap = "butt";
+}
+function sprite(name, x, y, size, color, t) {
+  g.save(); g.translate(x, y); g.scale(size / 200, size / 200);
+  if (COMPANIONS[name]) drawPerson(name, t); else (SPRITES[name] || SPRITES.slime)(color, t);
+  g.restore();
+}
+
+/* =====================================================================
+   SECTION 7 - BATTLE RULES
+   A whole round is worked out and saved at once. It also leaves a list
+   of events, and the screen plays those back one message at a time.
+   ===================================================================== */
+const rnd = n => Math.floor(Math.random() * n);
+const vary = n => n * (0.85 + Math.random() * 0.3);
+const blow = (atk, def) => Math.max(1, Math.round(vary(atk) - def));
+const companionPower = key => COMPANIONS[key].power + S.level * 1.5;
+
+function startBattle(keys) {
+  S.battle = { foes: keys.map(key => ({ key, hp: ENEMIES[key].hp })), round: 1, shade: false, shadeWait: 0, loot: 0 };
+  S.screen = "battle"; S.sinceFight = 0; S.count.fights++;
+}
+function rollEncounter() {
+  S.sinceFight++;
+  if (Math.random() >= (S.sinceFight - SAFE_STEPS) * ENCOUNTER_RISE) return;
+  const part = DEPTH[S.x + "," + S.y] / (DEPTH[BOSS_AT.x + "," + BOSS_AT.y] + 1);
+  const list = ENCOUNTERS[Math.min(ENCOUNTERS.length - 1, Math.floor(part * ENCOUNTERS.length))];
+  startBattle(list[rnd(list.length)]);
+}
+const living = () => S.battle.foes.map((f, i) => ({ ...f, i })).filter(f => f.hp > 0);
+const foeName = i => ENEMIES[S.battle.foes[i].key].name;
+
+let events = [];
+/* fx is a list of { on: "hero" or an enemy number, n: text, color }. */
+function event(msg, sound, fx = [], by = null) {
+  const b = S.battle;
+  events.push({ msg, sound, fx, by, hp: S.hp, mp: S.mp, max: stats(), shade: b.shade, foes: b.foes.map(f => ({ ...f })) });
+}
+function hitFoe(i, dmg, msg, sound, by) {
+  const f = S.battle.foes[i];
+  f.hp = Math.max(0, f.hp - dmg);
+  event(msg, sound, [{ on: i, n: dmg, color: INK, died: f.hp === 0 }], by);
+}
+function healHero(n, msg, by) {
+  const got = Math.min(n, stats().hp - S.hp);
+  S.hp += got;
+  event(msg, "heal", [{ on: "hero", n: "+" + got, color: GREEN }], by);
+}
+/* What each companion does on its turn. */
+function companionTurn(key) {
+  const p = COMPANIONS[key], b = S.battle, foes = living(), power = companionPower(key);
+  const weakest = foes.reduce((a, f) => f.hp < a.hp ? f : a), any = foes[rnd(foes.length)];
+  const def = f => ENEMIES[f.key].def;
+  if (key === "healer") {
+    if (S.hp < stats().hp * 0.65) healHero(Math.round(vary(power * 1.3)), p.name + " mends you", key);
+    else hitFoe(any.i, blow(power * 0.6, def(any)), p.name + " casts Light", "hit", key);
+  } else if (key === "archer") {
+    hitFoe(weakest.i, blow(power, 0), p.name + " looses an arrow", "hit", key);
+  } else if (key === "thief") {
+    const coins = 1 + rnd(3) + Math.floor(S.level / 2);
+    b.loot += coins;
+    const crit = Math.random() < 0.25;
+    hitFoe(any.i, blow(power * (crit ? 2 : 1), def(any)), crit ? "Thief backstabs, +" + coins + " gold" : "Thief stabs, +" + coins + " gold", "coin", key);
+  } else if (key === "necro") {
+    if (!b.shade && b.shadeWait <= 0) { b.shade = true; b.shadeWait = 3; event(p.name + " raises a shade", "fire", [], key); }
+    else hitFoe(any.i, blow(power, def(any)), p.name + " casts Bone Spike", "fire", key);
+  }
+}
+function foeTurn(i) {
+  const f = S.battle.foes[i], e = ENEMIES[f.key], b = S.battle;
+  const big = e.special && b.round % e.special.every === 0;
+  const act = e.name + (big ? " uses " + e.special.name : " attacks");
+  if (b.shade) { b.shade = false; event("The shade blocks " + e.name, "no", [{ on: "hero", n: "Block", color: GREEN }], i); return; }
+  const dmg = blow(e.atk * (big ? e.special.mult : 1), stats().def);
+  S.hp = Math.max(0, S.hp - dmg);
+  event(act, big ? "fire" : "hurt", [{ on: "hero", n: "-" + dmg, color: RED }], i);
+}
+function useItem(key) {          // true if it did something
+  const it = ITEMS[key], st = stats();
+  const hp = Math.min(it.hp || 0, st.hp - S.hp), mp = Math.min(it.mp || 0, st.mp - S.mp);
+  if (!S.items[key] || hp + mp <= 0) return null;
+  S.items[key]--; S.hp += hp; S.mp += mp;
+  return [hp && "+" + hp + " HP", mp && "+" + mp + " MP"].filter(Boolean).join(" ");
+}
+/* action is { type: "attack" | "spell" | "item" | "run", key, target } */
+function playRound(action) {
+  const b = S.battle, st = stats();
+  events = [];
+  if (action.type === "attack") {
+    const crit = Math.random() < 0.1, e = ENEMIES[b.foes[action.target].key];
+    hitFoe(action.target, blow(st.atk * (crit ? 1.8 : 1), e.def), crit ? "Critical hit!" : "You strike " + e.name, "hit", "hero");
+  } else if (action.type === "spell") {
+    const sp = SPELLS[action.key];
+    S.mp -= sp.cost;
+    if (sp.kind === "heal") healHero(Math.round(vary(sp.power + st.mag)), "You cast " + sp.name, "hero");
+    else hitFoe(action.target, blow(sp.power + st.mag, 0), "You cast " + sp.name, "fire", "hero");
+  } else if (action.type === "item") {
+    const got = useItem(action.key);
+    event("You use " + ITEMS[action.key].name, "heal", [{ on: "hero", n: got, color: GREEN }], "hero");
+  } else if (Math.random() < RUN_CHANCE) {
+    event("You got away", "step");
+    S.gold += b.loot; S.battle = null; S.screen = "dungeon";
+    return finishRound();
+  } else event("You could not get away", "no");
+
+  if (action.type !== "run") for (const key of S.party) if (living().length) companionTurn(key);
+  if (living().length) for (const f of living()) if (S.hp > 0) foeTurn(f.i);
+  b.shadeWait--; b.round++;
+  if (S.hp <= 0) fall(); else if (!living().length) win();
+  finishRound();
+}
+function finishRound() {
+  save();
+  ui.play = { list: events, i: 0, at: now }; ui.menu = null; ui.sel = 0;
+  sfx(events[0].sound);
+}
+function win() {
+  const b = S.battle, boss = b.foes.some(f => ENEMIES[f.key].boss);
+  const xp = b.foes.reduce((n, f) => n + ENEMIES[f.key].xp, 0), gold = b.foes.reduce((n, f) => n + ENEMIES[f.key].gold, 0) + b.loot;
+  S.xp += xp; S.gold += gold;
+  notice("Victory", ["+" + xp + " XP", "+" + gold + " gold"], "coin");
+  while (S.level < MAX_LEVEL && S.xp >= xpForNext(S.level)) {
+    S.xp -= xpForNext(S.level); S.level++;
+    S.hp += HERO_GAIN.hp; S.mp += HERO_GAIN.mp;
+    notice("Level " + S.level, ["HP +" + HERO_GAIN.hp + "   MP +" + HERO_GAIN.mp, "Attack +" + HERO_GAIN.atk + "   Magic +" + HERO_GAIN.mag, "Defence +" + HERO_GAIN.def], "level");
+  }
+  S.battle = null; S.screen = boss ? "win" : "dungeon";
+}
+function fall() {
+  const lost = Math.floor(S.gold / 2);
+  S.gold -= lost; S.count.falls++; S.battle = null; S.screen = "town";
+  S.hp = stats().hp; S.mp = stats().mp;
+  notice("You fell", ["You wake at the inn, rested.", lost ? "Lost " + lost + " gold." : "You had no gold to lose."], "fall");
+}
+
+/* =====================================================================
+   SECTION 8 - SCREENS
+   A screen has items() for its menu row, draw(), and back().
+   The dungeon view has no row until its menu is open.
+   ===================================================================== */
+function notice(title, lines, sound) { ui.notices.push({ title, lines, sound, heard: false }); }
+function openMenu(name) { ui.menu = name; ui.sel = 0; ui.say = ""; }
+function go(screen) { if (S.screen === "town") ui.townSel = ui.sel; S.screen = screen; ui.menu = null; ui.sel = 0; ui.say = ""; save(); }
+const backItem = (run, label = "Back") => ({ label, about: "", run });
+
+function itemRow(use, back) {
+  return [...Object.keys(ITEMS).map(k => ({
+    label: ITEMS[k].name, sub: "x" + S.items[k], about: ITEMS[k].about,
+    off: !S.items[k] || !((ITEMS[k].hp && S.hp < stats().hp) || (ITEMS[k].mp && S.mp < stats().mp)),
+    why: S.items[k] ? "You are already full" : "None left", run: () => use(k),
+  })), backItem(back)];
+}
+function header(title) {
+  text(title, 14, 36, 36, GOLD, "left", 330);
+  text(S.gold + " gold", 586, 36, 30, GOLD, "right", 230);
+}
+function aboutLine(fallback, y = 470) { text(ui.say || fallback || "", 300, y, 28, INK); }
+function townStatus(y) {
+  heroBars(y, S.hp, S.mp);
+  text("Lv " + S.level, 586, y, 28, INK, "right");
+  text("XP " + S.xp + "/" + xpForNext(S.level), 586, y + 28, 24, DIM, "right");
+}
+
+const SCREENS = {
+  title: {
+    items() {
+      const list = [];
+      if (S.fresh) list.push({ label: "Start", about: "A lamp, a sword, and the dark below", run: startNew });
+      else if (ui.menu === "sure") return [
+        { label: "Keep it", about: "This erases your hero. Sure?", run: () => openMenu(null) },
+        { label: "Start over", about: "This erases your hero. Sure?", run: startNew }];
+      else list.push(
+        { label: "Continue", about: "Level " + S.level + ", " + S.gold + " gold", run: () => { ui.title = false; ui.menu = null; ui.sel = 0; } },
+        { label: "New game", about: "Start over with a new hero", run: () => openMenu("sure") });
+      list.push({ label: "Sound", sub: S.sound ? "On" : "Off", about: "Turn beeps on or off", run: () => { S.sound = !S.sound; if (!S.fresh) save(); sfx("pick"); } });
+      return list;
+    },
+    back() { if (ui.menu) openMenu(null); },
+    draw(t, items) {
+      g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
+      for (let i = 0; i < 5; i++) {                       // an archway going down
+        const s = 1 - i * 0.17, w = 190 * s, y = 445 - i * 14;
+        g.beginPath(); g.moveTo(300 - w, y); g.lineTo(300 - w, y - 150 * s); g.arc(300, y - 150 * s, w, Math.PI, 0); g.lineTo(300 + w, y); g.closePath();
+        g.fillStyle = i === 4 ? mix([255, 120, 50], [255, 160, 70], (Math.sin(t * 2.5) + 1) / 2) : mix([120, 88, 80], [44, 30, 62], i / 4); g.fill();
+        g.strokeStyle = "#000"; g.lineWidth = 4; g.stroke();
+      }
+      text(GAME_TITLE, 300, 62, 72, GOLD);
+      if (!saveWorks) text("Saving is blocked in this browser", 300, 425, 24, RED);
+      aboutLine(items[ui.sel] && items[ui.sel].about);
+    },
+  },
+
+  town: {
+    items: () => [
+      { label: "Inn", sub: innPrice() + " gold", about: "Rest and restore HP and MP", run: sleep },
+      { label: "Shop", about: "Buy potions", run: () => go("shop") },
+      { label: "Tavern", about: "Find companions", run: () => go("tavern") },
+      { label: "Dungeon", about: "Go down the stairs", run: enterDungeon },
+    ],
+    back() { ui.title = true; ui.sel = 0; ui.menu = null; },
+    draw(t, items) {
+      g.fillStyle = "#07051a"; g.fillRect(0, 0, W, W);
+      for (let i = 0; i < 26; i++) { g.fillStyle = i % 3 ? "#7f7ab0" : "#fff"; g.fillRect((i * 137) % 600, 70 + (i * 53) % 130, 3, 3); }
+      disc(520, 110, 26, 26, "#fff3c4"); disc(509, 102, 22, 22, "#07051a");
+      g.fillStyle = "#1c2a24"; g.fillRect(0, 345, W, 45);
+      items.forEach((it, i) => {
+        const { x, w } = rowBox(i, 4), on = i === ui.sel, cx = x + w / 2, lit = on ? GOLD : "#8a6a3a", line = on ? "#fff" : "#4b4470";
+        if (i < 3) {
+          const h = [120, 96, 108][i], wall = ["#5a4468", "#3f5570", "#6a4a40"][i];
+          box(x + 8, 355 - h, w - 16, h, wall, line, 3, 2);
+          poly([[x - 2, 358 - h], [cx, 300 - h], [x + w + 2, 358 - h]], "#7a3f3f", line, 3);
+          box(cx - 15, 355 - 48, 30, 48, "#1b1226", line, 2, 3);
+          for (const s of [-1, 1]) box(cx + s * 38 - 12, 372 - h, 24, 26, lit, "#000", 2, 2);
+        } else {
+          g.beginPath(); g.moveTo(cx - 58, 355); g.lineTo(cx - 58, 290); g.arc(cx, 290, 58, Math.PI, 0); g.lineTo(cx + 58, 355); g.closePath();
+          g.fillStyle = "#6f6a80"; g.fill(); g.strokeStyle = line; g.lineWidth = 3; g.stroke();
+          g.beginPath(); g.moveTo(cx - 36, 355); g.lineTo(cx - 36, 294); g.arc(cx, 294, 36, Math.PI, 0); g.lineTo(cx + 36, 355); g.closePath();
+          g.fillStyle = on ? "#ff7a3c" : "#2a1420"; g.fill();
+        }
+      });
+      header("Town"); townStatus(400);
+      aboutLine(items[ui.sel].about);
+    },
+  },
+
+  shop: {
+    items: () => [...Object.keys(ITEMS).map(k => ({
+      label: ITEMS[k].name, sub: ITEMS[k].price + " gold", about: ITEMS[k].about + ". You have " + S.items[k],
+      off: S.gold < ITEMS[k].price, why: "Not enough gold",
+      run: () => { S.gold -= ITEMS[k].price; S.items[k]++; save(); sfx("coin"); },
+    })), backItem(() => go("town"))],
+    back() { go("town"); },
+    draw(t, items) {
+      g.fillStyle = "#0a0714"; g.fillRect(0, 0, W, W);
+      box(30, 350, 540, 40, "#7a4a2a", "#d9a35a", 3, 4); box(30, 120, 540, 14, "#7a4a2a", "#d9a35a", 2, 3);
+      const n = items.length;
+      items.slice(0, -1).forEach((it, i) => {
+        const { x, w } = rowBox(i, n), cx = x + w / 2, on = i === ui.sel, key = Object.keys(ITEMS)[i], c = ITEMS[key].hp ? "#ff5a6e" : "#5aa8ff";
+        const k = on ? 1.2 : 1;
+        g.save(); g.translate(cx, 350); g.scale(k, k);
+        box(-15, -140, 30, 54, "#cfe3ff", "#fff", 4, 4); box(-19, -156, 38, 20, "#a5713f", "#fff", 3, 4);
+        disc(0, -52, 50, 48, c, on ? "#fff" : "#b9b4d0", 5); disc(-18, -68, 9, 14, "rgba(255,255,255,0.7)");
+        g.restore();
+      });
+      header("Shop");
+      text("Fresh from the still", 300, 90, 26, DIM);
+      aboutLine(items[ui.sel].about, 440);
+    },
+  },
+
+  tavern: {
+    items: () => [...Object.keys(COMPANIONS).map(k => {
+      const p = COMPANIONS[k], own = S.owned.includes(k), inParty = S.party.includes(k);
+      const full = !inParty && S.party.length >= PARTY_LIMIT;
+      return {
+        label: p.short, sub: inParty ? "Joined" : own ? "Ready" : p.price + " gold", about: p.about,
+        off: full || (!own && S.gold < p.price), why: full ? "Two is the limit. Leave one first" : "Not enough gold",
+        run() {
+          if (inParty) { S.party = S.party.filter(x => x !== k); ui.say = p.name + " stays at the tavern"; sfx("pick"); }
+          else { if (!own) { S.gold -= p.price; S.owned.push(k); } S.party.push(k); ui.say = p.name + " joins you"; sfx("coin"); }
+          save();
+        },
+      };
+    }), backItem(() => go("town"))],
+    back() { go("town"); },
+    draw(t, items) {
+      g.fillStyle = "#120912"; g.fillRect(0, 0, W, W);
+      g.fillStyle = "#3a2230"; g.fillRect(0, 330, W, 60);
+      const keys = Object.keys(COMPANIONS);
+      keys.forEach((k, i) => {
+        const { x, w } = rowBox(i, items.length), cx = x + w / 2, on = i === ui.sel;
+        if (S.party.includes(k)) { disc(cx, 352, 50, 14, null, GREEN, 5); }
+        sprite(k, cx, on ? 268 : 280, on ? 185 : 150, null, on ? t : 0);
+      });
+      header("Tavern");
+      const p = COMPANIONS[keys[ui.sel]];
+      text(p ? p.name : "Party " + S.party.length + " of " + PARTY_LIMIT, 300, 120, 38, INK);
+      aboutLine(items[ui.sel].about, 440);
+    },
+  },
+
+  dungeon: {
+    items() {
+      if (ui.menu === "main") {
+        const heal = Object.keys(SPELLS).find(k => SPELLS[k].kind === "heal"), sp = SPELLS[heal], full = S.hp >= stats().hp;
+        const list = [
+          { label: "Map", sub: S.map ? "On" : "Off", about: "Show or hide the minimap", run: () => { S.map = !S.map; save(); } },
+          { label: "Items", about: "Use a potion", run: () => openMenu("items") }];
+        if (sp) list.push({ label: sp.name, sub: sp.cost + " MP", about: "Cast " + sp.name + " on yourself", off: full || S.mp < sp.cost, why: full ? "You are already full" : "Not enough MP",
+          run: () => { const got = Math.min(stats().hp - S.hp, Math.round(vary(sp.power + stats().mag))); S.mp -= sp.cost; S.hp += got; ui.say = "+" + got + " HP"; save(); sfx("heal"); } });
+        if (tileAt(S.x, S.y) === "S") list.push({ label: "Leave", about: "Climb back to town", run: leaveDungeon });
+        list.push(backItem(() => openMenu(null), "Close"));
+        return list;
+      }
+      if (ui.menu === "items") return itemRow(k => { ui.say = useItem(k); save(); sfx("heal"); }, () => openMenu("main"));
+      if (ui.menu === "stairs") return [
+        { label: "Stay", about: "The stairs lead back to town", run: () => openMenu(null) },
+        { label: "Leave", about: "The stairs lead back to town", run: leaveDungeon }];
+      return [];
+    },
+    back() { if (ui.menu === "items") openMenu("main"); else openMenu(ui.menu ? null : "main"); },
+    draw(t, items) {
+      let x = S.x, y = S.y, a = S.dir * Math.PI / 2;
+      if (ui.anim) {
+        const m = ui.anim, p = Math.min(1, (now - m.at) / m.ms), e = p * p * (3 - 2 * p);
+        x = m.x + (S.x - m.x) * e; y = m.y + (S.y - m.y) * e; a = m.a + m.turn * e;
+      }
+      drawDungeon(x, y, a);
+      box(6, 8, 106, 48, "rgba(0,0,0,0.85)", null, 0, 10);    // dark, so the word reads over a lit wall
+      text(["North", "East", "South", "West"][S.dir], 14, 32, 32, GOLD, "left");
+      if (S.map) drawMinimap();
+      if (items.length) {
+        box(0, 390, W, 210, "rgba(0,0,0,0.82)", null, 0, 0);
+        heroBars(412, S.hp, S.mp); text(S.gold + " gold", 586, 412, 26, GOLD, "right");
+        aboutLine(items[ui.sel].about);
+      } else {
+        box(0, 522, W, 78, "rgba(0,0,0,0.72)", null, 0, 0);
+        heroBars(544, S.hp, S.mp);
+        text(confirmName() + (blocked() ? ": menu" : ": step"), 586, 562, 28, GOLD, "right", 210);
+      }
+    },
+  },
+
+  battle: {
+    items() {
+      if (ui.play || !S.battle) return [];
+      const foes = living();
+      const aim = (type, key) => { if (foes.length === 1) playRound({ type, key, target: foes[0].i }); else { ui.aim = { type, key }; openMenu("aim"); } };
+      if (ui.menu === "aim") return [...foes.map(f => ({ label: foeName(f.i), target: f.i, about: "Choose a target", run: () => playRound({ ...ui.aim, target: f.i }) })), backItem(() => openMenu(null))];
+      if (ui.menu === "spells") return [...Object.keys(SPELLS).map(k => {
+        const sp = SPELLS[k], full = sp.kind === "heal" && S.hp >= stats().hp;
+        return { label: sp.name, sub: sp.cost + " MP", about: sp.kind === "heal" ? "Restore about " + (sp.power + stats().mag) + " HP" : "About " + (sp.power + stats().mag) + " damage to one enemy",
+          off: S.mp < sp.cost || full, why: full ? "You are already full" : "Not enough MP", run: () => sp.kind === "heal" ? playRound({ type: "spell", key: k }) : aim("spell", k) };
+      }), backItem(() => openMenu(null))];
+      if (ui.menu === "items") return itemRow(k => playRound({ type: "item", key: k }), () => openMenu(null));
+      const boss = S.battle.foes.some(f => ENEMIES[f.key].boss);
+      return [
+        { label: "Attack", about: "What will you do?", run: () => aim("attack") },
+        { label: "Spell", about: "Cast a spell", run: () => openMenu("spells") },
+        { label: "Item", about: "Use a potion", run: () => openMenu("items") },
+        { label: "Run", about: boss ? "There is no way out" : "Try to get away", off: boss, why: "There is no way out", run: () => playRound({ type: "run" }) }];
+    },
+    back() { openMenu(null); },
+    draw(t, items) {
+      const ev = ui.play && ui.play.list[ui.play.i], v = ev || { hp: S.hp, mp: S.mp, shade: S.battle.shade, foes: S.battle.foes, fx: [], by: null };
+      const p = ev ? Math.min(1, (now - ui.play.at) / MESSAGE_MS) : 1, pop = Math.sin(Math.min(1, p * 3) * Math.PI);
+      const hurt = v.fx.some(f => f.on === "hero" && f.color === RED);
+      g.save();
+      if (hurt) g.translate(Math.sin(p * 40) * 9 * Math.max(0, 1 - p * 2.5), 0);
+      drawDungeon(S.x, S.y, S.dir * Math.PI / 2);
+      g.fillStyle = "rgba(0,0,0,0.62)"; g.fillRect(-20, 0, 640, W);
+      const n = v.foes.length, aimed = items[ui.sel] && items[ui.sel].target;
+      const place = v.foes.map((f, i) => {
+        const boss = ENEMIES[f.key].boss;
+        return { x: n === 1 ? 300 : n === 2 ? 175 + i * 250 : 108 + i * 192, y: 185, size: boss ? 300 : n === 3 ? 170 : 205 };
+      });
+      v.foes.forEach((f, i) => {
+        const e = ENEMIES[f.key], fx = v.fx.find(q => q.on === i), dying = fx && fx.died, at = place[i];
+        if (f.hp <= 0 && !dying) return;
+        g.save();
+        g.globalAlpha = dying ? Math.max(0, 1 - p * 1.4) : fx && p < 0.35 && Math.floor(p * 24) % 2 ? 0.3 : 1;
+        sprite(e.draw, at.x, at.y + (v.by === i ? pop * 26 : 0), at.size * (v.by === i ? 1 + pop * 0.12 : 1), e.color, t + i);
+        g.restore();
+        if (dying) return;
+        bar(at.x - 62, 322, 124, 14, f.hp / e.hp, e.boss ? "#ff7a3c" : RED);
+        if (aimed === i) poly([[at.x - 20, 30], [at.x + 20, 30], [at.x, 62]], GOLD, "#000");
+      });
+      g.restore();
+      if (v.shade) sprite("shade", 395, 350, 90, null, t);
+      if (hurt) { g.strokeStyle = "rgba(255,70,70," + Math.max(0, 1 - p * 1.6) + ")"; g.lineWidth = 18; g.strokeRect(0, 0, W, W); }
+      box(0, 396, W, 204, "rgba(0,0,0,0.8)", null, 0, 0);
+      heroBars(416, v.hp, v.mp, v.max);
+      S.party.forEach((k, i) => sprite(k, 445 + i * 90, 414 - (v.by === k ? pop * 16 : 0), 84, null, t));
+      if (ev) {
+        box(10, 486, 580, 100, "#15122a", "#7d74ab", 2); text(ev.msg, 300, 536, 34, INK, "center", 550);
+      } else aboutLine(items[ui.sel] && items[ui.sel].about, 474);
+      for (const f of v.fx) {                              // damage numbers
+        const at = f.on === "hero" ? { x: 130, y: 372 } : place[f.on], q = Math.min(1, p * 2.2);
+        text(String(f.n), at.x, at.y - q * 42 + (f.on === "hero" ? 24 : 0), 56, f.color);
+      }
+    },
+  },
+
+  win: {
+    items: () => [
+      { label: "To town", about: "Keep your hero and play on", run: () => { S.opened = []; S.seen = []; S.hp = stats().hp; S.mp = stats().mp; go("town"); } },
+      { label: "New game", about: "Start over with a new hero", run: startNew }],
+    back() {},
+    draw(t, items) {
+      g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
+      for (let i = 0; i < 12; i++) {                       // rays behind the ember
+        const a = i * Math.PI / 6 + t * 0.15;
+        poly([[300, 215], [300 + Math.cos(a) * 190, 215 + Math.sin(a) * 190], [300 + Math.cos(a + 0.22) * 190, 215 + Math.sin(a + 0.22) * 190]], i % 2 ? "#5a2c12" : "#7a4416");
+      }
+      const s = 1 + Math.sin(t * 2) * 0.05;
+      poly([[300, 215 - 85 * s], [300 + 58 * s, 215], [300, 215 + 85 * s], [300 - 58 * s, 215]], "#ff7a3c", "#ffe08a", 7);
+      poly([[300, 215 - 42 * s], [300 + 26 * s, 215], [300, 215 + 42 * s], [300 - 26 * s, 215]], "#ffe08a");
+      text("YOU WIN", 300, 58, 70, GOLD);
+      text("The " + ENEMIES[BOSS].name + " has fallen", 300, 345, 32, INK);
+      text("Level " + S.level + "   Fights " + S.count.fights + "   Steps " + S.count.steps, 300, 392, 28, DIM);
+      aboutLine(items[ui.sel].about, 455);
+    },
+  },
+};
+
+const innPrice = () => Math.min(INN_PRICE, S.gold);        // never locks out a broke hero
+function sleep() {
+  if (S.hp >= stats().hp && S.mp >= stats().mp) { ui.say = "You are already rested"; sfx("no"); return; }
+  S.gold -= innPrice(); S.hp = stats().hp; S.mp = stats().mp; save();
+  ui.say = "You feel rested"; sfx("heal");
+}
+function startNew() { newGame(); ui.title = false; ui.menu = null; ui.sel = ui.townSel = 0; ui.notices = []; }
+function enterDungeon() {
+  S.x = START.x; S.y = START.y; S.dir = START_FACING; S.sinceFight = 0;
+  markSeen(); go("dungeon");
+}
+function leaveDungeon() { go("town"); }
+function blocked() { const [dx, dy] = DIRS[S.dir]; return isWall(S.x + dx, S.y + dy); }
+function turn(by) {
+  ui.anim = { at: now, ms: TURN_MS, x: S.x, y: S.y, a: S.dir * Math.PI / 2, turn: by * Math.PI / 2 };
+  S.dir = (S.dir + by + 4) % 4; save(); sfx("step");
+}
+function stepForward() {
+  const [dx, dy] = DIRS[S.dir];
+  ui.anim = { at: now, ms: STEP_MS, x: S.x, y: S.y, a: S.dir * Math.PI / 2, turn: 0 };
+  S.x += dx; S.y += dy; S.count.steps++;
+  markSeen(); sfx("step");
+  const t = tileAt(S.x, S.y), k = S.x + "," + S.y;
+  if (t === "B") startBattle([BOSS]);
+  else if (t === "S") openMenu("stairs");
+  else if (t === "T" && !S.opened.includes(k)) {
+    const c = CHESTS[Math.min(S.opened.length, CHESTS.length - 1)], got = ["+" + c.gold + " gold"];
+    S.opened.push(k); S.gold += c.gold;
+    for (const it in c.items) { S.items[it] += c.items[it]; got.push("+" + c.items[it] + " " + ITEMS[it].name); }
+    notice("Treasure", got, "coin");
+  } else rollEncounter();
+  save();
+}
+
+/* =====================================================================
+   SECTION 9 - INPUT AND MAIN LOOP
+   Every input becomes "left", "right", "confirm" or "back".
+   To port, call press() with one of those four words.
+   ===================================================================== */
+const problem = mapProblem();
+/* What is on screen. Animations and battle playback finish first. */
+function shownScreen() { return ui.title ? "title" : ui.play ? "battle" : ui.anim ? "dungeon" : S.screen; }
+
+function press(action) {
+  if (problem) return;
+  ui.drawUntil = now + 500;
+  if (ui.anim) { ui.queued = action; return; }             // remember one press while moving
+  if (ui.play) { if (action === "confirm") nextEvent(); return; }
+  if (shownScreen() !== ui.shown || now - ui.fadeAt < 250) return;   // screen is still opening
+  if (!ui.title && ui.notices.length) { if (action === "confirm" || action === "back") { ui.notices.shift(); sfx("pick"); } return; }
+  const name = shownScreen(), scr = SCREENS[name], items = scr.items();
+  if (!items.length) {                                     // walking
+    if (action === "left") turn(-1);
+    else if (action === "right") turn(1);
+    else if (action === "back" || blocked()) { openMenu("main"); sfx("pick"); }
+    else stepForward();
+    return;
+  }
+  ui.say = "";
+  if (action === "back") { sfx("move"); scr.back(); return; }
+  if (action !== "confirm") { ui.sel = (ui.sel + (action === "left" ? -1 : 1) + items.length) % items.length; sfx("move"); return; }
+  const it = items[ui.sel];
+  if (it.off) { ui.say = it.why || ""; sfx("no"); return; }
+  sfx("pick"); it.run();
+}
+function nextEvent() {
+  const p = ui.play;
+  p.i++; p.at = now;
+  if (p.i < p.list.length) sfx(p.list[p.i].sound); else ui.play = null;
+}
+
+const KEYS = { ArrowLeft: "left", ArrowRight: "right", Enter: "confirm", Escape: "back", ArrowDown: "back" };
+let lastEnter = -1000;
+addEventListener("keydown", e => {
+  if (!KEYS[e.key]) return;
+  e.preventDefault();
+  if (e.key === "Enter") lastEnter = e.timeStamp;
+  if (!e.repeat) { press(KEYS[e.key]); armBack(); }
+});
+/* A pinch may also come as a click on the canvas. A mouse click does nothing. */
+canvas.addEventListener("click", e => {
+  if (e.pointerType === "mouse" || e.timeStamp - lastEnter < 300) return;
+  press("confirm"); armBack();
+});
+
+/* The glasses' Back goes back in the page history. While you play there is one
+   extra entry for it to use up, so the first Back is the game's. The entry is
+   put back by your next swipe or pinch. A second Back with nothing in between
+   finds none and leaves the game, which is already saved. */
+function armBack() {
+  try { if (!ui.title && !(history.state && history.state.playing)) history.pushState({ playing: true }, ""); } catch (e) { /* no history here */ }
+}
+addEventListener("popstate", () => {
+  if (history.state && history.state.playing) return;     // came forward, not back
+  if (ui.title) { history.back(); return; }
+  press("back");
+  ui.say = "Back again leaves. Your game is saved";
+});
+function wake() { ui.drawUntil = now + 500; canvas.focus({ preventScroll: true }); }
+addEventListener("focus", wake);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+
+let touch = null;
+addEventListener("touchstart", e => { touch = e.changedTouches[0]; e.preventDefault(); }, { passive: false });
+addEventListener("touchend", e => {
+  if (!touch) return;
+  const p = e.changedTouches[0], dx = p.clientX - touch.clientX, dy = p.clientY - touch.clientY;
+  touch = null; e.preventDefault();
+  if (Math.abs(dx) < 25 && Math.abs(dy) < 25) press("confirm");
+  else if (Math.abs(dx) > Math.abs(dy)) press(dx < 0 ? "left" : "right");
+  else if (dy > 0) press("back");
+  armBack();
+}, { passive: false });
+
+function drawNotice(n) {
+  if (!n.heard) { n.heard = true; sfx(n.sound); }
+  g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0, 0, W, W);
+  const h = 150 + n.lines.length * 46;
+  box(50, 300 - h / 2, 500, h, "#15122a", GOLD, 5, 18);
+  text(n.title, 300, 300 - h / 2 + 46, 46, GOLD, "center", 460);
+  n.lines.forEach((l, i) => text(l, 300, 300 - h / 2 + 102 + i * 46, 32, INK, "center", 460));
+  text(confirmName(), 300, 300 + h / 2 - 24, 24, DIM);
+}
+function drawOpening(kind, p) {                            // screen transitions
+  if (p >= 1) return;
+  g.fillStyle = "#000";
+  if (kind === "bars") for (let i = 0; i < 10; i++) { const w = 600 * (1 - p); g.fillRect(i % 2 ? 600 - w : 0, i * 60, w, 60); }
+  else { g.globalAlpha = 1 - p; g.fillRect(0, 0, W, W); g.globalAlpha = 1; }
+}
+let lastDraw = 0;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  now = ms;
+  if (ui.anim && now - ui.anim.at >= ui.anim.ms) {
+    ui.anim = null;
+    const q = ui.queued; ui.queued = null;
+    if (q && S.screen === "dungeon" && !ui.menu && !ui.notices.length) press(q);
+  }
+  if (ui.play && now - ui.play.at >= MESSAGE_MS) nextEvent();
+  if (!ui.anim && ms - lastDraw < 30) return;              // about 30 frames a second is plenty
+  // A still screen is not redrawn, which spares the glasses' battery.
+  if (["town", "shop", "dungeon"].includes(ui.shown) && shownScreen() === ui.shown && !ui.anim && now > ui.drawUntil) return;
+  lastDraw = ms;
+  if (problem) { g.fillStyle = "#000"; g.fillRect(0, 0, W, W); text("Map problem", 300, 250, 48, RED); text(problem, 300, 320, 30); return; }
+  const name = shownScreen();
+  if (name !== ui.shown) {
+    ui.shown = name; ui.fadeAt = now; ui.drawUntil = now + 600; ui.fadeKind = name === "battle" ? "bars" : "fade"; ui.sel = name === "town" ? ui.townSel : 0;
+    if (name === "battle") sfx("fight");
+    if (name === "win") sfx("win");
+  }
+  const scr = SCREENS[name], items = scr.items();
+  ui.sel = Math.min(ui.sel, Math.max(0, items.length - 1));
+  scr.draw(ms / 1000, items);
+  if (!ui.anim && items.length) drawRow(items, ui.sel);
+  if (!ui.title && !ui.play && !ui.anim && ui.notices.length) drawNotice(ui.notices[0]);
+  drawOpening(ui.fadeKind, (now - ui.fadeAt) / (ui.fadeKind === "bars" ? 420 : 280));
+}
+
+if (!problem && !load()) S = { fresh: true, sound: true };
+fitCanvas();
+wake();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

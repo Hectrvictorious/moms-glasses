@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Trap Stack",
+  "description": "Stack lobster traps on the wharf; a full row is hauled away.",
+  "appearance": {
+    "theme_color": "#FFF6E0",
+    "icon": { "src": "../icon.png", "type": "monochrome" },
+    "icon_background": {
+      "colors": ["#E08A3C", "#B85A24", "#7A3514"],
+      "stops": [0.0, 0.55, 1.0],
+      "inner_glow_color": "#FFD27A"
+    }
+  }
+}
