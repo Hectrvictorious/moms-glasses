@@ -5,6 +5,9 @@ import com.macedonga.visor.connection.GlassesService
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.assistant.HearingRun
 import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.connection.parseBuild
+import com.macedonga.visor.core.connection.productId
+import com.macedonga.visor.core.connection.productName
 import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.features.Features
 import com.macedonga.visor.features.FocusKeeper
@@ -27,6 +30,12 @@ data class GlassesNow(
     val boost: Int,
     val battery: Int?,
     val charging: Boolean?,
+    /** The glasses' model as they name it: "Ray-Ban Meta (Gen 2)", else their own code name; null before they have said. */
+    val model: String? = null,
+    /** Conversation focus's style now, "standard" or "boosted". */
+    val style: String? = null,
+    /** Whether they could run Meta's all-around hearing, an [AllAround] in lower case. */
+    val allAround: String? = null,
 ) {
     val linked: Boolean get() = link == LINKED
     val wearing: Boolean get() = linked && worn == true
@@ -86,6 +95,9 @@ class RealGlasses @Inject constructor(
             boost = hearing.state.value.volume ?: features.focus.value.second,
             battery = battery?.percent?.toInt(),
             charging = battery?.charging,
+            model = productName(productId(s.info?.build)) ?: s.info?.model?.ifEmpty { null } ?: parseBuild(s.info?.build)?.device,
+            style = (hearing.state.value.style ?: features.focus.value.first).name.lowercase(),
+            allAround = features.allAround(productId(s.info?.build)).name.lowercase(),
         )
     }
 

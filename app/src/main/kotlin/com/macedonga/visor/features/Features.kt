@@ -61,6 +61,17 @@ enum class Standing {
 /** What went wrong last: a table that did not go out, or a read the glasses did not answer. */
 enum class FeatureProblem { NOT_READ, NOT_SENT }
 
+/** Meta's all-around hearing on a pair: its audio chip can't, Meta leaves it off for the pair, Meta offers it, or not known. */
+enum class AllAround { CHIP, OFF, OFFERED, UNKNOWN }
+
+/** From the model and [supported], the glasses' own hc_device_supported as Meta set it, before any change made here. */
+internal fun allAroundFor(product: Int?, supported: Any?): AllAround = when {
+    product in ONE_CHANNEL_HEARING -> AllAround.CHIP
+    supported == null || product == null -> AllAround.UNKNOWN
+    matches(supported, true) -> AllAround.OFFERED
+    else -> AllAround.OFF
+}
+
 /** What the screens read. */
 data class FeaturesState(
     val standings: Map<Feature, Standing> = emptyMap(),
@@ -209,6 +220,11 @@ class Features @Inject constructor(
         return true
     }
 
+    /** Whether [product] could run Meta's all-around hearing (hearing correction). Only read, never switched. */
+    fun allAround(product: Int?): AllAround = config.state.value.let { c ->
+        allAroundFor(product, c.baseline?.get(ALL_AROUND_KEY) ?: c.reported[ALL_AROUND_KEY])
+    }
+
     /** Start conversation focus now, in the chosen style. */
     fun startFocus() = hearing.start(_focus.value.first)
 
@@ -224,6 +240,12 @@ class Features @Inject constructor(
     fun applyFocus() {
         val (style, volume) = _focus.value
         hearing.tune(style, volume)
+    }
+
+    /** Hearing help as it should be for her: kept on, and as strong as the glasses go. Takes hold now, or when they connect. */
+    fun hearingReady() {
+        setKeepOn(true)
+        tuneFocus(FocusStyle.BOOSTED, Hearing.MAX_VOLUME)
     }
 
     fun setKeepOn(on: Boolean) {
@@ -381,6 +403,8 @@ class Features @Inject constructor(
         const val RESTART_BOOT = "restart_boot"
     }
 }
+
+private const val ALL_AROUND_KEY = "hearing_on_sn.hc_device_supported"
 
 /** The touchpad's tap and hold setting. */
 internal const val HOLD_KEY = "tap_and_hold_mapping"

@@ -50,6 +50,7 @@ fun isDisplayProduct(product: Int?): Boolean = product in DISPLAY_PRODUCTS
 fun productName(product: Int?): String? = when {
     product == 257 -> "Ray-Ban Stories"
     isDisplayProduct(product) -> "Meta Ray-Ban Display"
+    product == 258 -> "Ray-Ban Meta (Gen 1)"
     product == 264 -> "Oakley Meta Vanguard"
     product == 265 -> "Oakley Meta HSTN"
     product == 266 -> "Ray-Ban Meta (Gen 2)"
