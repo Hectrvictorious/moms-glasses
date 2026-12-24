@@ -64,6 +64,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -300,6 +302,24 @@ class GlassesService : Service() {
                 if (address != null) keeper.hold(address)
             }
         }
+        // Android can lose a waiting LE connection without a word, as when the glasses restart: with no link of either
+        // kind for a while, it is asked for afresh.
+        scope.launch {
+            combine(connection.state, keeper.connected) { state, held ->
+                (state.target?.link as? GlassesLink.Bluetooth)?.address?.takeIf { !held && state.link != LinkState.READY }
+            }.distinctUntilChanged().collectLatest { address ->
+                if (address == null) return@collectLatest
+                var wait = REHOLD_MS
+                while (true) {
+                    delay(wait)
+                    wait = minOf(wait * 2, REHOLD_MAX_MS)
+                    if (live.usingWifi || media.importing.value) continue
+                    keeper.note("nothing from the glasses for a while, holding them afresh")
+                    keeper.release()
+                    keeper.hold(address)
+                }
+            }
+        }
         // Fast while they are open and talking, relaxed while folded.
         scope.launch {
             connection.state.map { it.link == LinkState.READY && it.device?.hinge == "OPEN" }.distinctUntilChanged().collect(keeper::fast)
@@ -419,6 +439,8 @@ class GlassesService : Service() {
         const val CHANNEL_ID = "connection"
         const val LIVE_CHANNEL_ID = "live"
         const val NOTIFICATION_ID = 1
+        private const val REHOLD_MS = 90_000L
+        private const val REHOLD_MAX_MS = 15 * 60_000L
         const val ACTION_STOP_LIVE = "com.macedonga.visor.action.STOP_LIVE"
         const val ACTION_RECONNECT = "com.macedonga.visor.action.RECONNECT"
 
