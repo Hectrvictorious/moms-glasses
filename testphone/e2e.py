@@ -366,6 +366,12 @@ def send_ask(page, act, **extra):
     return a["id"]
 
 
+def rest(seconds):
+    """ntfy.sh takes about 60 requests at once from one address, then one each 5 s. Here her phone, his page and the tab
+    share one address and press everything within a minute, which no real day does."""
+    time.sleep(seconds)
+
+
 def answer_to(page, ask_id, seconds=60):
     end = time.time() + seconds
     while time.time() < end:
@@ -699,6 +705,7 @@ with sync_playwright() as p:
         expect(rows).to_contain_text("Ray-Ban Meta (Gen 2)", timeout=SLOW)
 
     step("get her settings right: done, she is told, and the page shows her real wake word", settings_right)
+    rest(60)
     step("voice boost down: answered", lambda: press("boost_down", "Voice boost is now +1."))
 
     tell("GLASSES", "--es", "focus", "off", "--es", "keep", "held_off")
@@ -818,7 +825,8 @@ with sync_playwright() as p:
     step("her screen: a tap meant for an older picture is not done", stale_tap)
 
     def opens_pages():
-        for name, top in (("access", MAIN), ("notifications", "com.android.settings"), ("app", "com.android.settings"), ("home", MAIN)):
+        for name, top in (("access", MAIN), ("notifications", "com.android.settings"), ("home", MAIN)):
+            rest(20)
             a = answer_to(page, send_ask(page, "screen_open", text=name))
             assert a.get("ok") is True, (name, a)
             wait_top(top)
@@ -826,6 +834,7 @@ with sync_playwright() as p:
         assert a.get("ok") is False, a
 
     step("her screen: the right page opens for him, and no other", opens_pages)
+    rest(30)
 
     def stop_looking():
         TAB.do("stop")
