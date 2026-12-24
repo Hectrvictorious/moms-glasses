@@ -2,6 +2,7 @@
 
 package com.macedonga.visor.outside
 
+import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.SVC_STATUS
 import com.macedonga.visor.core.connection.SnApp
@@ -18,6 +19,7 @@ import com.macedonga.visor.log.EventLog
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class GlassesMotion @Inject constructor(
     private val connection: GlassesConnection,
     private val log: EventLog,
+    private val assistant: Provider<Assistant>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gate = Mutex()
@@ -73,9 +76,14 @@ class GlassesMotion @Inject constructor(
 
     /**
      * The glasses say [text] in their own voice, unasked. With no motion running, the daemon starts for it with speech
-     * alone and stops after [SPEECH_IDLE_MS] without another line.
+     * alone and stops after [SPEECH_IDLE_MS] without another line. It waits for the assistant to finish, a minute at most.
      */
-    suspend fun say(text: String) = daemon.withLock {
+    suspend fun say(text: String) {
+        withTimeoutOrNull(HOLD_MS) { while (assistant.get().talking) delay(500) }
+        speak(text)
+    }
+
+    private suspend fun speak(text: String) = daemon.withLock {
         if (connection.state.value.link != LinkState.READY) throw KitException(ErrorCode.NOT_CONNECTED, "The glasses are not connected.")
         idle?.cancel()
         if (!speaking) {
@@ -363,6 +371,7 @@ class GlassesMotion @Inject constructor(
         const val PLAY_TTS = 40
         const val PLAYED = 41
         const val SPEECH_IDLE_MS = 60_000L
+        const val HOLD_MS = 60_000L
         const val START_DAEMON = "action.miranda_data_collection_start"
         const val STOP_DAEMON = "action.miranda_data_collection_stop"
         val CHANNELS = listOf("accelerometer", "gyroscope", "magnetometer")
