@@ -10,6 +10,11 @@ on:
     branches-ignore: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only_glasses:
+        description: "Only Josh's app on the phone, not Super Twila's checks"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -116,6 +121,7 @@ jobs:
         env:
           PY: .venv/bin/python
           LANDING: the-landing
+          ONLY_GLASSES: ${{ inputs.only_glasses }}
           # Her phone takes a real key from the Mom tab (e2e.py); without the secret that check is skipped.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:

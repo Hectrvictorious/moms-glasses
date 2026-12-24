@@ -219,7 +219,9 @@ class CallAsksTest {
         for (said in listOf("I need the police station", "I need the police report", "get the fire department calendar", "I need help", "I fell yesterday", "Call the police station", "call my emergency contact", "call the police department")) {
             assertFalse(said, parsed(said)?.emergency == true)
         }
-        assertEquals(CallAsk("", emergency = true), parsed("Call the police, report a break-in"))
+        for (said in listOf("Call the police, report a break-in", "I need the police, report a robbery")) {
+            assertEquals(said, CallAsk("", emergency = true), parsed(said))
+        }
     }
 
     @Test

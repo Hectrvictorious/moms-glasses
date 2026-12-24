@@ -424,10 +424,10 @@ object CallAsks {
             "fire service|paramedics|emergency services|emergency|emergency number|911|9-1-1|9 1 1|nine one one|nine eleven)" +
             "(?! (?:station|department|contacts?|room|number|vet|non|chief|officer|\\d)\\b)(?: .*)?$",
     )
-    // "I need the police report", but not "call the police, report a break-in".
+    // "I need the police report", but not "I need the police, report a break-in".
     private val NOT_EMERGENCY = Regex(
         "^(?:get|i need|i want|we need)(?: me| us| for)? (?:an? |the )?(?:ambulance|police|fire department|fire service|emergency) " +
-            "(?:reports?|records?|calendar|schedule|blotter|scanner|bill|fundraiser|supper|auction)\\b",
+            "(?:reports?(?! an? )|records?|calendar|schedule|blotter|scanner|bill|fundraiser|supper|auction)\\b",
     )
     private val WHATSAPP = Regex(" (?:on|with|using|via|over|through|in) whatsapp$")
     private val OTHER_APP = Regex(

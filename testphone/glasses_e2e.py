@@ -634,10 +634,20 @@ def main():
         tap("text", "‹ Shelf")
     tap("text", "Boat")
     check("the Boat tab shows the next boat each way", shows("Swan's Island Boat", 20) and shows("From Swan's Island", 20) and seek("From Bass Harbor"), texts())
-    bh = text_after("From Bass Harbor") or ""
+    # Both lines from one look at the screen: "in 49m" can be "in 48m" by the next. The second may need bringing up.
+    bh, when = "", ""
+    for i in range(4):
+        t = all_texts()
+        at = t.index("From Bass Harbor") if "From Bass Harbor" in t else len(t)
+        bh, when = (t[at + 1:at + 3] + ["", ""])[:2]
+        if " kt" in when:
+            break
+        if i < 3:
+            w, h = size()
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.6)), str(w // 2), str(int(h * 0.45)), "400")
+            time.sleep(1)
     m = re.match(r"^(\d{1,2}):(\d\d) ([AP]M)( · in .+| tomorrow| [A-Z][a-z]+day)$", bh)
     check("the next boat from Bass Harbor says when it goes", m is not None, bh)
-    when = text_after(bh) or ""
     check("and the ride the site's forecast gives it", "NW 9 kt, gusts 14" in when, when)
     check("and the notice on 511", seek("New England 511, Bass Harbor to Swans Island: The 3:00 PM is running 30 minutes late (made up)."), texts())
     check("before the family link, the tab says how to link it", seek("Link your boat app") and seek("Paste the link"), texts())
