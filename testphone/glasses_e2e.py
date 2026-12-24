@@ -744,6 +744,19 @@ def main():
     broadcast(DRIVE, "test.BACK")
     check("and back closes it", window(lambda w: w is None, 10) is None)
 
+    # Claude reads the phone's notifications, from any app, as the model would be told them.
+    adb("shell", "cmd", "notification", "allow_listener", f"{PKG}/com.macedonga.visor.notify.MirrorListener")
+    adb("shell", "cmd notification post -t 'Ferry notice' ferry 'The two o clock boat is late'")
+    told = ""
+    end = time.time() + 30
+    while "Ferry notice" not in told and time.time() < end:
+        at = mark("Visor")
+        broadcast(UPDATES, "test.TOOL", "--es", "name", "notifications")
+        found = wait_log("Visor", r"Test phone: tool notifications (.*)", 5, at)
+        told = found.group(1) if found else ""
+    check("Claude reads the phone's notifications, whichever app they are from",
+          told.startswith("ok: ") and "Ferry notice: The two o clock boat is late" in told, told or log("Visor")[-800:])
+
     # 10. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)
     time.sleep(5)

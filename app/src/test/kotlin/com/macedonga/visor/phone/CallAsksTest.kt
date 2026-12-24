@@ -32,6 +32,14 @@ class CallAsksTest {
     }
 
     @Test
+    fun herWakeWordAloneIsNoQuestion() {
+        val wake = listOf("Super Twila")
+        for (s in listOf("Super Twila", "super twyla.", "Supertwila!", "Super Tweela")) assertTrue(s, CallAsks.isWake(s, wake))
+        for (s in listOf("", "Super Bowl", "Super Twila, call Josh", "What time is it?", "Twila")) assertFalse(s, CallAsks.isWake(s, wake))
+        assertFalse(CallAsks.isWake("Super Twila", emptyList()))
+    }
+
+    @Test
     fun herOwnWakeWordFirst() {
         // Her glasses wake on "Super Twila", and the phone hears it as the start of what she says.
         val wake = listOf("Super Twila")

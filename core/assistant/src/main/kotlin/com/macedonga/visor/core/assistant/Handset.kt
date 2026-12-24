@@ -60,11 +60,12 @@ interface Handset {
 data class HandsetDone(val text: String, val failed: Boolean = false, val subject: String = "", val asked: Boolean = false)
 
 /** [Handset] and the phone's notifications ([messaging]) as tools for the model. */
-internal class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
+class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
         "text message with send_text, with the newest photos or videos the glasses took when the wearer asks. messages reads the " +
-        "chats in the phone's notifications and reply_message answers one. " +
+        "chats in the phone's notifications and reply_message answers one. notifications reads everything in them, from every app: use it " +
+        "when the wearer asks for their notifications or alerts, then say how many there are and each in a few words. " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, weather " +
         "gives the forecast there or in a town (use it for the weather, not a web search), phone_status gives " +
         "the phone's battery and sound mode, calendar reads the wearer's events."
@@ -108,6 +109,12 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
             "messages",
             "Read the messages waiting in the phone's notifications (texts, WhatsApp, Telegram and other chats), newest first.",
             schema("from" to text("A person, group or app to keep only their conversations; empty for all.")),
+        ),
+        Triple(
+            "notifications",
+            "Read the notifications on the wearer's phone now, from every app (mail, news, deliveries, reminders, chats and the " +
+                "rest), newest first. Use it whenever they ask to read or check their notifications or alerts.",
+            schema("app" to text("The app or sender the wearer named; empty for all.")),
         ),
         Triple(
             "reply_message",
@@ -187,6 +194,7 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
             }
         }
         "messages" -> messages(input.optString("from").trim()) to null
+        "notifications" -> noticesRead(messaging()?.notices(), input.optString("app").trim()) to null
         "location" -> handset.location().let { ToolResult(it.text, it.failed) to null }
         "weather" -> handset.weather(input.optString("town").trim()).let { ToolResult(it.text, it.failed) to null }
         "phone_status" -> handset.status().let { ToolResult(it.text, it.failed) to null }
