@@ -200,6 +200,9 @@ internal fun varm(
     return if (card) Thrift.setBool(quiet, 24, true) else quiet
 }
 
+/** How long an answer's card stays: a line or two ("Your sermon is up") 5 seconds, a longer one the time to read it. */
+internal fun cardMs(text: String): Long = (5_000L + 60L * (text.length - 120).coerceAtLeast(0)).coerceAtMost(30_000L)
+
 /**
  * A simple card for a Display, as ev60's onDeviceUxMessage carries it: base64 of a compact AssistantTemplate
  * (type 0, a SimpleTemplate inside). The Display throws on a template without hideAfterMs.
@@ -207,7 +210,7 @@ internal fun varm(
 internal fun answerCard(text: String): String {
     // The dialog card shows its title only, in a scrolling block: the answer. The Display shows the question itself.
     val simple = ThriftWriter().str(1, text).done()
-    val hideAfterMs = (8_000L + 60L * text.length).coerceAtMost(30_000L)
+    val hideAfterMs = cardMs(text)
     val template = ThriftWriter().i32(1, 0).str(2, simple).str(9, text).i64(10, hideAfterMs).done()
     return java.util.Base64.getEncoder().encodeToString(template)
 }
