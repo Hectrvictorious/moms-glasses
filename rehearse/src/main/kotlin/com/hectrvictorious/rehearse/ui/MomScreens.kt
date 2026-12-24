@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -138,6 +139,7 @@ private fun MomPhone(mom: Mom, link: MomLink) {
             now = System.currentTimeMillis()
         }
     }
+    val uris = LocalUriHandler.current
     val list = rememberLazyListState()
     // A look opens just under the buttons.
     val lookKey = state.look?.key
@@ -174,6 +176,7 @@ private fun MomPhone(mom: Mom, link: MomLink) {
                                 is Fix.Ask -> mom.act { ask(fix.act) }
                                 is Fix.Look -> mom.act { startLook(fix.page) }
                                 is Fix.NewKey -> keying = true
+                                is Fix.Web -> runCatching { uris.openUri(fix.url) }
                             }
                         },
                         enabled = fix !is Fix.Look || state.look == null,

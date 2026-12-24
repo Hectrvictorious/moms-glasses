@@ -28,6 +28,10 @@ class VerdictTest {
         assertEquals(Fix.Ask("Get her phone ready", Act.GET_READY), verdict(all.copy(voice = null, keep = "on"), now).fix)
         assertEquals(Fix.Look("Open it on her phone", "access"), verdict(fine.copy(needs = "sms"), now).fix)
         assertEquals(Act.UPDATE, (verdict(fine.copy(newer = "9.9.9"), now).fix as Fix.Ask).act)
+        // An update goes on by itself, so it doesn't hide what needs a hand.
+        assertEquals(Fix.Look("Open it on her phone", "access"), verdict(fine.copy(newer = "9.9.9", needs = "sms"), now).fix)
+        assertEquals("An update didn't go on", verdict(fine.copy(newer = "9.9.9", install = "No room.", needs = "sms"), now).words)
+        assertTrue(verdict(fine.copy(voice = VoiceDay(trouble = "credit")), now).fix is Fix.Web)
         // Quiet for hours: what it last said no longer counts.
         assertEquals("Her phone has gone quiet", verdict(all, now + 4 * 3_600_000).words)
     }
@@ -37,6 +41,7 @@ class VerdictTest {
         val old = fine.copy(settings = null, needs = null, voice = null)
         assertEquals("All set", verdict(old, now).words)
         assertEquals(Fix.Look("Open it on her phone", null), verdict(old.copy(calls = "contacts"), now).fix)
+        assertEquals("An update is waiting", verdict(old.copy(newer = "9.9.9", background = "optimized"), now).words)
     }
 
     @Test
