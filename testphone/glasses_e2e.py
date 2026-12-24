@@ -5,17 +5,22 @@ Visor (pretendvisor/) answers it over binder with the glasses kit's own server a
 does. In place of The Landing's relay and editions branch, this computer serves the made-up day of landing_check.py,
 published by The Landing's real morning-pass tools, at 10.0.2.2 (the emulator's name for this computer). The test
 links The Landing, turns on Connect to my glasses, says yes on Visor's consent screen, taps the Today card, calls
-Claude's tools as the model would, puts a sermon on the teleprompter, and lets the morning pass collect the taps.
+Claude's tools as the model would, puts a sermon on the Display and reads it aloud, puts the day's list in its own window
+on the Display and checks a line off with the band, links a pretend boat app (boat_world.py) and puts the next boats on
+the Display, opens both windows as their pages in the glasses' app list ask, and lets the morning pass collect the taps. Last, a newer release of the app on a pretend GitHub installs
+itself: once from the notice's Install, and once while the glasses are away.
 
     LANDING=../the-landing OUT=testphone-out python3 testphone/glasses_e2e.py
 
 Real glasses are still the test of what the Display itself draws and of Visor's own handling.
 """
-import base64, datetime, json, os, re, subprocess, sys, tempfile, time
+import base64, datetime, functools, hashlib, html, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile
+import threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from landing_check import ET, World, made_up_export, serve  # noqa: E402  the same pretend world as the desk check
+from boat_world import Family, site as boat_site  # noqa: E402  and a pretend boat app
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = "com.hectrvictorious.glasses"
@@ -25,6 +30,13 @@ EARS = f"{PKG}/com.hectrvictorious.rehearse.TestEarsReceiver"
 VISOR = "com.macedonga.visor"
 DRIVE = f"{VISOR}/com.hectrvictorious.pretendvisor.Drive"
 BRIEFING = f"{VISOR}/com.hectrvictorious.pretendvisor.BriefingActivity"
+MAIN = f"{PKG}/com.macedonga.visor.MainActivity"
+UPDATES = f"{PKG}/com.macedonga.visor.testphone.TestPhoneReceiver"
+# Where his app list pages live: the only site whose pages open his windows.
+PAGES = "https://hectrvictorious.github.io"
+# The app as built for the test phone (9.0.0, on the phone) and the newer one its pretend GitHub offers.
+OLD_APK = Path(os.environ.get("OLD_GLASSES", ROOT / "out" / "glasses.apk"))
+NEW_APK = Path(os.environ.get("NEW_GLASSES", ROOT / "out" / "joshs-glasses-9.0.1.apk"))
 LANDING = Path(os.environ.get("LANDING", ROOT / "the-landing")).resolve()
 OUT = Path(os.environ.get("OUT", ROOT / "testphone-out"))
 OUT.mkdir(parents=True, exist_ok=True)
@@ -105,6 +117,29 @@ def call(tool, **args):
             return a
         time.sleep(0.5)
     return {}
+
+
+def window(ok, seconds):
+    """The app's own window on the pretend Display (its texts and colours, top to bottom), once [ok] holds of it."""
+    end = time.time() + seconds
+    w = state().get("layout")
+    while time.time() < end and not ok(w):
+        time.sleep(0.5)
+        w = state().get("layout")
+    return w
+
+
+def amber(lines):
+    """The line he is on: the amber one."""
+    return next((l.get("text") for l in (lines or []) if l.get("color") == "#F2A541"), None)
+
+
+def hear(text):
+    """He reads [text] aloud: the Display's guess grows two words at a time, then the sentence is final."""
+    words = text.split()
+    for k in range(2, len(words), 2):
+        broadcast(DRIVE, "test.SAY", "--es", "b64", b64(" ".join(words[:k])), "--ez", "partial", "true")
+    broadcast(DRIVE, "test.SAY", "--es", "b64", b64(text), "--ez", "partial", "false")
 
 
 def card_text(card):
@@ -216,9 +251,40 @@ def seek(text, swipes=8):
     return False
 
 
+def seek_where(ok, swipes=8):
+    """Scrolls, down and then back up, until a text on screen satisfies [ok]; that text, or None."""
+    for down in (True, False):
+        for i in range(swipes + 1):
+            hit = next((x for x in all_texts() if ok(x)), None)
+            if hit is not None:
+                return hit
+            if i < swipes:
+                swipe(down)
+    return None
+
+
 def texts():
     """The words on screen, for a failure's report."""
-    return [t for t in re.findall(r' text="([^"]*)"', screen()) if t][:40]
+    return all_texts()[:40]
+
+
+def all_texts():
+    """Every text on screen, top to bottom."""
+    return [html.unescape(t) for t in re.findall(r' text="([^"]*)"', screen()) if t]
+
+
+def text_after(label, nudges=2):
+    """The text on screen right after [label]. When [label] is at the bottom edge, what follows it may be cut off: a
+    short swipe brings it up."""
+    for i in range(nudges + 1):
+        t = all_texts()
+        if label in t and t.index(label) + 1 < len(t):
+            return t[t.index(label) + 1]
+        if i < nudges:
+            w, h = size()
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.6)), str(w // 2), str(int(h * 0.45)), "400")
+            time.sleep(1)
+    return None
 
 
 def screenshot(name):
@@ -228,6 +294,84 @@ def screenshot(name):
 
 def crashed():
     return "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash", check_rc=False)
+
+
+def tap_where(ok, seconds=10):
+    """Taps the first text on screen that satisfies [ok]; False when none shows."""
+    end = time.time() + seconds
+    while time.time() < end:
+        for m in re.finditer(r' text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen()):
+            if ok(html.unescape(m.group(1))):
+                x1, y1, x2, y2 = map(int, m.groups()[1:])
+                adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                return True
+        time.sleep(1)
+    return False
+
+
+def on_top():
+    """The activity the phone shows."""
+    out = adb("shell", "dumpsys", "activity", "activities", check_rc=False)
+    m = re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=].*? ([\w.]+/[\w.$]+)", out)
+    return m.group(1) if m else ""
+
+
+def version():
+    m = re.search(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PKG))
+    return m.group(1) if m else None
+
+
+def becomes(v, seconds):
+    end = time.time() + seconds
+    while time.time() < end and version() != v:
+        time.sleep(3)
+    return version() == v
+
+
+def notice(text, seconds=30):
+    """Whether a notification on the phone says [text], within [seconds]."""
+    end = time.time() + seconds
+    while True:
+        if text in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False):
+            return True
+        if time.time() > end:
+            return False
+        time.sleep(1)
+
+
+def installs_allowed():
+    return "allow" in adb("shell", "appops", "get", PKG, "REQUEST_INSTALL_PACKAGES", check_rc=False).lower()
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def pretend_github(where):
+    """GitHub's list of releases, newest first, as the app reads it: a draft of his, one of Super Twila's, then his
+    9.0.1 with its APK and sum. Served to the phone at 10.0.2.2; the address it is served at."""
+    github = Server(("127.0.0.1", 0), functools.partial(Quiet, directory=str(where)))
+    threading.Thread(target=github.serve_forever, daemon=True).start()
+    base = f"http://10.0.2.2:{github.server_address[1]}"
+    apk = "joshs-glasses-9.0.1.apk"
+    shutil.copy(NEW_APK, where / apk)
+    (where / f"{apk}.sha256").write_text(hashlib.sha256(NEW_APK.read_bytes()).hexdigest() + f"  {apk}\n")
+
+    def asset(n):
+        return {"name": n, "browser_download_url": f"{base}/{n}"}
+
+    (where / "releases.json").write_text(json.dumps([
+        {"tag_name": "glasses-v9.0.2", "draft": True, "html_url": base, "assets": []},
+        {"tag_name": "v9.0.5", "draft": False, "html_url": base, "assets": [asset("super-twila-9.0.5.apk")]},
+        {"tag_name": "glasses-v9.0.1", "draft": False, "prerelease": True, "html_url": base, "assets": [asset(apk), asset(f"{apk}.sha256")]},
+    ]))
+    return github, base
 
 
 def main():
@@ -328,7 +472,10 @@ def main():
     check("the Today card is on the Briefing", card.get("id") == "landing-today" and card.get("name") == "The Landing", json.dumps(card)[:200])
     left = to_go(card)
     check("the card counts what's left", left is not None, " | ".join(card_text(card))[:300])
-    check("Claude has the five tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "sermon_show", "sermon_close"], str(s.get("tools")))
+    # Thirteen inside the glasses app: the Claude app on the phone, and the phone's own screen on the Display.
+    check("Claude has the thirteen tools", s.get("tools") == ["landing_today", "landing_check_off", "landing_add", "landing_show", "landing_close",
+                                                            "sermon_show", "sermon_close", "boat_times", "boat_show", "boat_close",
+                                                            "phone_claude", "phone_screen_show", "phone_screen_close"], str(s.get("tools")))
     walk = row_id(card, "Walk the dog")
     check("the card's detail has a tap for each line", walk is not None and walk.startswith("d-"))
     before = posts()
@@ -359,36 +506,219 @@ def main():
     a = call("landing_check_off", item="zebra")
     check("a line that isn't there is an error that lists the lines", a.get("error") is True and "The lines are:" in (a.get("text") or ""), (a.get("text") or ""))
 
-    # 7. A sermon on the teleprompter, from the reader and from Claude.
+    # 7. A sermon on the Display, in the app's own window, kept at his place by the app's own follower; and by Claude.
     broadcast(EARS, "test.OPEN", "--es", "b64", b64(SERMON))
     check("the manuscript opens in the reader", wait_log("Rehearse", r"opened The Neighbor on the Road", 15) is not None)
     shown = shows("On glasses", 15) and tap("text", "On glasses")
-    end = time.time() + 15
-    while time.time() < end and not (state().get("prompter") or "").startswith("The Neighbor on the Road"):
-        time.sleep(1)
-    s = state()
-    check("On glasses puts it on the teleprompter, following his voice", shown and (s.get("prompter") or "").startswith("The Neighbor on the Road") and s.get("followVoice") is True,
-          f"tapped={shown} prompter={str(s.get('prompter'))[:60]} {texts() if not shown else ''}")
+    lines = window(lambda w: amber(w) is not None, 15)
+    check("On glasses puts it on the Display in the app's own window, its first line in amber",
+          shown and amber(lines) == "The Neighbor on the Road" and len(lines) == 6 and state().get("prompter") is None,
+          f"tapped={shown} window={lines} {texts() if not shown else ''}")
     screenshot("glasses-reader.png")
-    a = call("sermon_close")
-    check("Claude takes it off", a.get("answered") and not a.get("error") and state().get("prompter") is None, (a.get("text") or ""))
+    end = time.time() + 15
+    while time.time() < end and not (state().get("listening") or 0) > 0:
+        time.sleep(0.5)
+    check("and the Display listens for him", (state().get("listening") or 0) > 0)
+    hear("The Neighbor on the Road. A made-up manuscript for the test phone.")
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 15)
+    check("his voice moves it on, a line at a time, the line said dimmed",
+          amber(lines) == "test phone. A lawyer asked who" and any(l.get("text") == "A made-up manuscript for the" and l.get("color") == "#7A808A" for l in lines),
+          str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: amber(w) == "his neighbor was,", 10)
+    check("a swipe on the band moves it a line", amber(lines) == "his neighbor was,", str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 10)
+    check("a swipe back on the touchpad moves it back", amber(lines) == "test phone. A lawyer asked who", str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the reader's button says so", gone and shows("On glasses", 10), f"gone={gone} {texts()}")
     a = call("sermon_show", title="neighbor")
-    check("Claude puts it on by its title", a.get("answered") and not a.get("error") and (state().get("prompter") or "").startswith("The Neighbor on the Road"), (a.get("text") or ""))
+    lines = window(lambda w: amber(w) == "test phone. A lawyer asked who", 10)
+    check("Claude puts it back on by its title, where he was", a.get("answered") and not a.get("error") and amber(lines) == "test phone. A lawyer asked who",
+          f"{a.get('text')} {lines}")
+    a = call("sermon_close")
+    check("Claude takes it off", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    a = call("sermon_show", title="neighbor")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("and on again after that, from the top", a.get("answered") and not a.get("error") and amber(lines) == "The Neighbor on the Road",
+          f"{a.get('text')} {lines}")
     call("sermon_close")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
-    # 8. The Briefing as the Display simulator draws it, with the card as it stands.
+    # 8. The day's list in its own window on the Display: a swipe on the band moves, a pinch checks a line off.
+    adb("shell", "am", "start", "-W", "-n", APP)
+    time.sleep(1)
+    if shows("‹ Shelf", 3):
+        tap("text", "‹ Shelf")
+    tap("text", "Today")
+    at = mark("Glasses")
+    shown = seek("On glasses") and tap("text", "On glasses")
+    lines = window(lambda w: amber(w) is not None, 15)
+    said = [l.get("text") or "" for l in (lines or [])]
+    left = next((int(m.group(1)) for m in (re.match(r"^(\d+) to go · 1 of \d+$", t) for t in said) if m), None)
+    check("On glasses on the Today tab puts the list on the Display, on the first line not done, in amber",
+          shown and amber(lines) == "Draft Sunday's sermon outline" and (said or [""])[0].startswith("Today, ") and left is not None,
+          f"tapped={shown} window={lines} {texts() if not shown else ''}")
+    screenshot("glasses-list.png")
+
+    def hint(lines):
+        """What the line he's on says under it: what a pinch does there."""
+        texts_ = [l.get("text") for l in (lines or [])]
+        i = next((k for k, l in enumerate(lines or []) if l.get("color") == "#F2A541"), None)
+        return texts_[i + 1] if i is not None and i + 1 < len(texts_) else None
+
+    check("the line he's on says a pinch checks it off", hint(lines) == "The one thing · 1:00 PM · Pinch to check off", str(lines))
+    before = posts()
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "select")
+    lines = window(lambda w: hint(w) == "The one thing · 1:00 PM · Done · pinch to undo", 10)
+    ticked = wait_log("Glasses", r"landing window: checked off i/t3", 10, at)
+    check("a pinch checks it off, and the window says so", ticked is not None and hint(lines) == "The one thing · 1:00 PM · Done · pinch to undo" and
+          any(re.match(rf"^{left - 1 if left else 0} to go · 1 of \d+$", l.get("text") or "") for l in (lines or [])), str(lines))
+    end = time.time() + 20
+    while posts() == before and time.time() < end:
+        time.sleep(0.5)
+    check("and the tap goes to The Landing", posts() > before, f"{posts() - before} sent")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: amber(w) == "Return the library books", 10)
+    check("a swipe on the band moves to the next line", amber(lines) == "Return the library books" and hint(lines) == "Reminder · Pinch to check off", str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: amber(w) == "Draft Sunday's sermon outline", 10)
+    check("a swipe back on the touchpad moves back", amber(lines) == "Draft Sunday's sermon outline", str(lines))
+    time.sleep(1)  # two pinches this close would be one pinch heard twice
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "select")
+    lines = window(lambda w: hint(w) == "The one thing · 1:00 PM · Pinch to check off", 10)
+    check("a pinch again puts it back", hint(lines) == "The one thing · 1:00 PM · Pinch to check off" and
+          wait_log("Glasses", r"landing window: put back i/t3", 10, at) is not None, str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the Today tab's button says so", gone and shows("On glasses", 10), f"gone={gone} {texts()}")
+    a = call("landing_show")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("Claude opens it", a.get("answered") and not a.get("error") and (a.get("text") or "").startswith("His Landing list is on the Display now")
+          and amber(lines) == "Draft Sunday's sermon outline", f"{a.get('text')} {lines}")
+    check("and the Today tab's button says it's on", shows("Off glasses", 10), str(texts()))
+    a = call("landing_close")
+    check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+
+    # 8b. From the glasses' app list: the Landing's page there asks the phone for the window (on the Display, through
+    #     its Bluetooth scans; here the test phone hands the ask over). Back in front right after back, the page doesn't
+    #     reopen it, and no other site's page opens anything.
+    at = mark("Visor")
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "landing")
+    lines = window(lambda w: amber(w) is not None, 10)
+    check("Landing in the glasses' app list opens the list's window", amber(lines) == "Draft Sunday's sermon outline" and
+          wait_log("Visor", r"Test phone: web launch landing: ok=true, Your Landing list is open\.", 10, at) is not None, f"{lines} {log('Visor')[-800:]}")
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "landing", "--ez", "again", "true")
+    check("its page, back in front right after back, doesn't reopen it", gone and
+          wait_log("Visor", r"Test phone: web launch landing: ok=false, closed", 10, at) is not None and window(lambda w: w is not None, 3) is None,
+          log("Visor")[-800:])
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", "https://example.com", "--es", "window", "landing")
+    check("another site's page opens nothing", wait_log("Visor", r"Test phone: web launch landing: ok=false, Only Josh's own pages", 10, at) is not None
+          and window(lambda w: w is not None, 3) is None, log("Visor")[-800:])
+
+    # 9. The boat app: its timetable and weather, and with its family link the car reservations and his planned trip; in
+    #    its own window on the Display, a swipe for the later boats; and for Claude.
+    fam = Family()
+    now = datetime.datetime.now(ET)
+    ms = int(now.timestamp() * 1000)
+    boat_dir = str(sim / "boat")
+    saved = [fam.seal("b", {"boat": "philbrook", "src": "auto", "sure": True, "at": ms}, ms)]
+    boat_site(boat_dir, now, fam, saved)
+    broadcast(SETUP, "test.BOAT_ENDS", "--es", "site", phone + "sim/boat/", "--es", "relay", phone + "relay/sibphone")
+    adb("shell", "am", "start", "-W", "-n", APP)
+    time.sleep(1)
+    if shows("‹ Shelf", 3):
+        tap("text", "‹ Shelf")
+    tap("text", "Boat")
+    check("the Boat tab shows the next boat each way", shows("Swan's Island Boat", 20) and shows("From Swan's Island", 20) and seek("From Bass Harbor"), texts())
+    bh = text_after("From Bass Harbor") or ""
+    m = re.match(r"^(\d{1,2}):(\d\d) ([AP]M)( · in .+| tomorrow| [A-Z][a-z]+day)$", bh)
+    check("the next boat from Bass Harbor says when it goes", m is not None, bh)
+    when = text_after(bh) or ""
+    check("and the ride the site's forecast gives it", "NW 9 kt, gusts 14" in when, when)
+    check("and the notice on 511", seek("New England 511, Bass Harbor to Swans Island: The 3:00 PM is running 30 minutes late (made up)."), texts())
+    check("before the family link, the tab says how to link it", seek("Link your boat app") and seek("Paste the link"), texts())
+    # The day's car reservations on that boat and a trip he planned on it, sealed with the family key in the saved copy.
+    if m:
+        t = int(m.group(1)) % 12 * 60 + int(m.group(2)) + (720 if m.group(3) == "PM" else 0)
+        day = now.date() + datetime.timedelta(days=0 if " in " in m.group(4) else 1 if m.group(4) == " tomorrow" else 2)
+        saved += [
+            fam.seal("x", {"date": day.isoformat(), "src": "auto", "at": ms, "rows": [{"sec": "bh", "t": t, "to": "si", "truck": 25, "cars": 2}]}, ms),
+            fam.seal("t", {"tid": "phone1", "date": day.isoformat(), "from": "bh", "t": t, "who": "Josh", "car": True, "at": ms}, ms),
+        ]
+        boat_site(boat_dir, now, fam, saved)
+    at = mark("Glasses")
+    broadcast(SETUP, "test.BOAT_LINK", "--es", "b64", b64("Tap this to link your Swan’s Island Boat app with mine, so planned trips show up on both phones: " + fam.link))
+    check("the boat app links from the family link its Info tab sends", wait_log("Glasses", r"test: boat linked", 15, at) is not None)
+
+    end, cars = time.time() + 30, None
+    while time.time() < end and cars is None:
+        cars = seek_where(lambda x: x.startswith("2/4 cars") and x.endswith("Planned · Josh"), 3)
+    check("with it, the car reservations and his trip on that boat", cars is not None, texts())
+    check("and the boat on the run", seek_where(lambda x: x.endswith(" · the Philbrook")) is not None, texts())
+    screenshot("glasses-boat.png")
+    shown = seek("On glasses") and tap("text", "On glasses")
+
+    def boat_lines(w):
+        return [l.get("text") or "" for l in (w or [])]
+
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"] and any(x.startswith("2/4 cars") for x in boat_lines(w)), 15)
+    said = boat_lines(lines)
+    gone_at = f"{m.group(1)}:{m.group(2)} {m.group(3)}" if m else "?"
+    check("On glasses on the Boat tab puts the next boat each way on the Display, the times in amber, the cars on the boat",
+          shown and said[:1] == ["Swan's Island Boat"] and len([l for l in lines or [] if l.get("color") == "#F2A541"]) == 2 and
+          any(x.startswith(gone_at) for x in said) and any(x.startswith("2/4 cars") and x.endswith("Planned · Josh") for x in said),
+          f"tapped={shown} window={lines}")
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "band", "--es", "action", "nav_down")
+    lines = window(lambda w: "Later boats · swipe back for the next" in boat_lines(w), 10)
+    check("a swipe on the band shows the boats after those", "Later boats · swipe back for the next" in boat_lines(lines) and
+          not any(x.startswith("2/4 cars") for x in boat_lines(lines)), str(lines))
+    broadcast(DRIVE, "test.INPUT", "--es", "source", "touchpad", "--es", "action", "nav_up")
+    lines = window(lambda w: any(x.startswith("2/4 cars") for x in boat_lines(w)), 10)
+    check("a swipe back on the touchpad, the next ones again", any(x.startswith("2/4 cars") for x in boat_lines(lines)), str(lines))
+    broadcast(DRIVE, "test.BACK")
+    gone = window(lambda w: w is None, 10) is None
+    check("back on the glasses closes it, and the Boat tab's button says so", gone and seek("On glasses"), f"gone={gone} {texts()}")
+    a = call("boat_times")
+    t_ = a.get("text") or ""
+    check("Claude reads the next boats, the car reservations and his trip", a.get("answered") and not a.get("error") and
+          f"Next from Bass Harbor: the {gone_at}" in t_ and "2 of 4 car reservations taken" in t_ and "Planned · Josh." in t_ and
+          "The boat running: the Philbrook." in t_, t_[:600])
+    (OUT / "glasses-claude-reads-the-boat.txt").write_text(t_)
+    a = call("boat_show")
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
+    check("Claude opens the boat on the Display", a.get("answered") and not a.get("error") and boat_lines(lines)[:1] == ["Swan's Island Boat"],
+          f"{a.get('text')} {lines}")
+    check("and the Boat tab's button says it's on", seek("Off glasses"), str(texts()))
+    a = call("boat_close")
+    check("Claude closes it", a.get("answered") and not a.get("error") and window(lambda w: w is None, 10) is None, (a.get("text") or ""))
+    # The phone screen switch is off on the test phone: Claude says how to turn it on, and nothing goes on the Display.
+    a = call("phone_screen_show")
+    check("with the phone screen switch off, Claude says how to turn it on", a.get("answered") and a.get("error") and
+          "phone screen switch is off" in (a.get("text") or "") and window(lambda w: w is None, 5) is None, (a.get("text") or ""))
+    at = mark("Visor")
+    broadcast(UPDATES, "test.WEB_LAUNCH", "--es", "origin", PAGES, "--es", "window", "boat")
+    lines = window(lambda w: boat_lines(w)[:1] == ["Swan's Island Boat"], 10)
+    check("Boat in the glasses' app list opens the boat's window", boat_lines(lines)[:1] == ["Swan's Island Boat"] and
+          wait_log("Visor", r"Test phone: web launch boat: ok=true, The boat is open\.", 10, at) is not None, f"{lines} {log('Visor')[-800:]}")
+    broadcast(DRIVE, "test.BACK")
+    check("and back closes it", window(lambda w: w is None, 10) is None)
+
+    # 10. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)
     time.sleep(5)
     screenshot("glasses-briefing.png")
 
-    # 9. The morning pass takes every tap the phone sent, and refuses none.
+    # 11. The morning pass takes every tap the phone sent, and refuses none.
     res = agent("collect", work / "collect")
     check("the morning pass takes every tap from the phone and the glasses, refusing none",
           res.get("ok") is True and res.get("rejected") == 0 and res.get("held") == 0 and res.get("taps") == posts() - published,
           json.dumps(dict({k: res.get(k) for k in ("ok", "taps", "rejected", "held", "notes")}, posted=posts() - published))[:400])
 
-    # 10. Off again: the tools go.
+    # 12. Off again: the tools go.
     adb("shell", "am", "start", "-W", "-n", APP)
     tap("text", "Glasses")
     at = mark("Glasses")
@@ -396,6 +726,12 @@ def main():
     check("turning it off closes the connection", off and wait_log("Glasses", r"visor closed", 20, at) is not None, f"tapped={off} {texts()}")
     time.sleep(1)
     check("and Claude's tools go with it", state().get("tools") == [], str(state().get("tools")))
+
+    # 13. Updates install themselves. A newer release of his on a pretend GitHub pops up a notice; its Install opens
+    # Android's switch for the app, once, and back from it the app is the new version with no other tap. Then, back on
+    # the old version, the same release waits while the glasses are worn and goes on by itself once they've been away.
+    if check("the test phone has the app's 9.0.0 and a 9.0.1 to update to", version() == "9.0.0" and NEW_APK.exists(), f"{version()} {NEW_APK}"):
+        updates(work / "releases")
 
     check("Josh's Glasses and the pretend Visor never crashed", not crashed(), adb("logcat", "-d", "-b", "crash", check_rc=False)[-1500:])
     (OUT / "glasses-logcat.txt").write_text(log("Glasses") + log("PretendVisor"))
@@ -406,6 +742,62 @@ def main():
         print("--- the app's log (made-up data only) ---\n" + log("Glasses")[-6000:] + "\n--- the pretend Visor's ---\n" + log("PretendVisor")[-3000:])
     print(f"Josh's Glasses: {passed}/{len(checks)} passed")
     return 0 if passed == len(checks) else 1
+
+
+def updates(where):
+    where.mkdir()
+    github, base = pretend_github(where)
+    # As on his phone before: the app may not install apps yet, and a test phone's service keeps it running, as the
+    # glasses service does on his.
+    adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "default")
+    adb("shell", "cmd", "deviceidle", "whitelist", f"+{PKG}", check_rc=False)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    at = mark("Visor")
+    # Worn for now: nothing installs by itself in this part. Ticks every 2 s; away counts after 30 s.
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "false")
+    broadcast(UPDATES, "test.UPDATE_TIMING", "--el", "tick", "2000", "--el", "away", "30000")
+    broadcast(UPDATES, "test.RELEASES", "--es", "url", f"{base}/releases.json")
+    check("a newer release of his, past a draft and one of Super Twila's, pops up a notice that says how to install it",
+          notice("Josh's Glasses 9.0.1 is out") and notice("Tap to install it", 2), log("Visor")[-1500:])
+
+    # His tap on the notice, in the shade; if the shade won't show it, what its tap does.
+    adb("shell", "cmd", "statusbar", "expand-notifications", check_rc=False)
+    tapped = tap_where(lambda t: t.endswith("9.0.1 is out"))
+    if not tapped:
+        adb("shell", "cmd", "statusbar", "collapse", check_rc=False)
+        adb("shell", "am", "start", "-n", MAIN, "--es", "open", "update", "-f", str(0x20000000))
+    print(f"    tapped the notice in the shade: {tapped}", flush=True)
+    end = time.time() + 15
+    while "com.android.settings" not in on_top() and time.time() < end:
+        time.sleep(1)
+    asked = "com.android.settings" in on_top()
+    switched = asked and tap("text", "Allow from this source")
+    end = time.time() + 15
+    while not installs_allowed() and time.time() < end:
+        time.sleep(1)
+    check("Install opens Android's switch for the app, and he turns it on", asked and installs_allowed(), f"top={on_top()} switched={switched} {texts()}")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    check("back from it, the update installs itself with no other tap", becomes("9.0.1", 180), f"{version()} {texts()}")
+    check("Android never asked for a tap", wait_log("Visor", r"Update: Android wants a tap", 1, at) is None)
+    check("back on 9.0.1, a quiet notice says it updated itself",
+          notice("Updated to 9.0.1", 60) and notice("It updated itself from 9.0.0", 2), log("Visor")[-1500:])
+    print(f"    on top after the update: {on_top()}", flush=True)
+
+    # Back on 9.0.0, as if he hadn't updated: worn, it waits; away for the while, it installs itself.
+    adb("install", "-r", "-d", "-g", str(OLD_APK), timeout=300)
+    adb("shell", "appops", "set", PKG, "REQUEST_INSTALL_PACKAGES", "allow")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    at = mark("Visor")
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "false")
+    broadcast(UPDATES, "test.START")
+    check("put back on 9.0.0", version() == "9.0.0", version())
+    time.sleep(45)
+    check("while the glasses are worn, it waits", version() == "9.0.0", version())
+    broadcast(UPDATES, "test.UPDATE_GLASSES", "--ez", "away", "true")
+    check("once the glasses have been away a while, it installs itself, with nothing tapped", becomes("9.0.1", 150) and
+          wait_log("Visor", r"Update: the glasses have been away", 1, at) is not None, f"{version()} {log('Visor')[-1500:]}")
+    check("and says so once it's back", wait_log("Visor", r"Update: Josh's Glasses 9\.0\.1 is on, after 9\.0\.0", 60, at) is not None)
+    github.shutdown()
 
 
 if __name__ == "__main__":

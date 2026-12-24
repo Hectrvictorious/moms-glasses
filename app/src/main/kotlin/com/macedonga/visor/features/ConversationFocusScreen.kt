@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.FocusStyle
 import com.macedonga.visor.core.assistant.Hearing
@@ -66,7 +67,8 @@ fun ConversationFocusScreen(model: FeaturesModel = hiltViewModel()) {
             FocusNow(hearing, standing, busy = state.busy, model)
         }
         item(key = "keep") { KeepItOn(model) }
-        item(key = "bridge") { HelpFromJosh(model) }
+        // Super Twila's side of the bridge; on Josh's own phone the Mom tab is the other end.
+        if (!JOSH) item(key = "bridge") { HelpFromJosh(model) }
         if (allowed) item(key = "sound") {
             val host = LocalHost.current
             val locked = !host.ready

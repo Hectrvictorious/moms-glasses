@@ -104,8 +104,11 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         PrimaryTabRow(selectedTabIndex = model.tab) {
+            // Five names across a narrow phone: no padding beside them, and never on two lines.
             TABS.forEachIndexed { i, name ->
-                Tab(selected = model.tab == i, onClick = { model.tab = i }, text = { Text(name, style = MaterialTheme.typography.titleSmall) })
+                Tab(selected = model.tab == i, onClick = { model.tab = i }) {
+                    Text(name, Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+                }
             }
         }
         Box(Modifier.weight(1f)) {
@@ -113,16 +116,20 @@ private fun Home(model: Rehearsal, glasses: Glasses, mom: Mom) {
                 0 -> TodayTab(glasses) { model.notice = it }
                 1 -> Shelf(model)
                 2 -> GlassesTab(glasses) { model.notice = it }
-                else -> MomTab(mom) { model.notice = it }
+                MOM_TAB -> MomTab(mom) { model.notice = it }
+                else -> BoatTab(glasses) { model.notice = it }
             }
         }
     }
 }
 
-private val TABS = listOf("Today", "Sermons", "Glasses", "Mom")
+private val TABS = listOf("Today", "Sermons", "Glasses", "Mom", "Boat")
 
 /** The Mom tab's place in [TABS]. */
 const val MOM_TAB = 3
+
+/** The boat's tab. */
+const val BOAT_TAB = 4
 
 // --- the shelf ---------------------------------------------------------------------------------------------------------
 
@@ -132,6 +139,11 @@ private fun Shelf(model: Rehearsal) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.takeFile(context.contentResolver, uri)
     }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.watchFolder(context.contentResolver, uri)
+    }
+    // Each time the shelf comes on view, what's new in his folder comes with it.
+    LaunchedEffect(Unit) { model.syncFolder(context.contentResolver) }
     var removing by remember { mutableStateOf<Shelved?>(null) }
 
     LazyColumn(
@@ -161,6 +173,45 @@ private fun Shelf(model: Rehearsal) {
                 }) { Text("Paste") }
                 OutlinedButton(onClick = { pick.launch(arrayOf("text/plain", "text/markdown", Import.DOCX, "text/*")) }) {
                     Text("Open a file")
+                }
+            }
+        }
+        item {
+            val watched = model.folderName
+            val code = model.onedriveCode
+            if (code != null) {
+                Text("Sign in to OneDrive", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "On Microsoft's page, type this code, then sign in with the account your OneDrive uses:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(code.user, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("code", code.user))
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(code.page))) }
+                    }) { Text("Copy code and open the page") }
+                    TextButton(onClick = { model.cancelOneDrive() }) { Text("Cancel") }
+                }
+            } else if (watched == null) {
+                if (model.folder.onedrive.offered) {
+                    Button(onClick = { model.connectOneDrive(context.contentResolver) }) { Text("Connect OneDrive") }
+                    Text(
+                        "Sign in once: new and changed sermons in your OneDrive Sermons folder come here by themselves.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Watch a folder on this phone") }
+            } else {
+                Text("Watching: $watched", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { model.syncFolder(context.contentResolver, quiet = false) }) { Text("Check now") }
+                    TextButton(onClick = { model.stopFolder(context.contentResolver) }) { Text("Stop watching") }
+                }
+                if (model.folder.onedrive.offered && !model.folder.onedrive.connected) {
+                    TextButton(onClick = { model.connectOneDrive(context.contentResolver) }) { Text("Read straight from OneDrive instead") }
                 }
             }
         }
@@ -219,7 +270,8 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
     val ears by model.ears.collectAsStateWithLifecycle()
     val link by glasses.link.collectAsStateWithLifecycle()
     val display = (link as? Link.Open)?.display == true
-    var onDisplay by remember(opened.id) { mutableStateOf(false) }
+    // On the glasses now, from here or from Claude, until it's closed there or here.
+    val onDisplay by glasses.sermonShowing.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val on = ears is Ears.Listening || (ears as? Ears.Trouble)?.stopped == false
     val context = LocalContext.current
@@ -258,10 +310,8 @@ private fun Reader(model: Rehearsal, opened: Opened, glasses: Glasses) {
                     scope.launch {
                         if (onDisplay) {
                             glasses.closeSermon()
-                            onDisplay = false
                         } else {
-                            val why = glasses.showSermon(opened.id)
-                            if (why == null) onDisplay = true else model.notice = why
+                            glasses.showSermon(opened.id)?.let { model.notice = it }
                         }
                     }
                 }) { Text(if (onDisplay) "Off glasses" else "On glasses") }

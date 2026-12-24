@@ -28,8 +28,11 @@ interface Handset {
      */
     suspend fun dial(ask: CallAsk): Dialed
 
-    /** Texts [message] to [who], named as for [call]. */
-    suspend fun text(who: String, kind: String, message: String): HandsetDone
+    /**
+     * Texts [message] to [who], named as for [call], with the newest [photos] photos and [videos] videos the glasses took
+     * as picture messages. [message] may be empty when they go.
+     */
+    suspend fun text(who: String, kind: String, message: String, photos: Int = 0, videos: Int = 0): HandsetDone
 
     /** The last [count] calls in the phone's call log, newest first; only missed ones when [missed]. */
     suspend fun recentCalls(count: Int, missed: Boolean): HandsetDone
@@ -57,7 +60,8 @@ data class HandsetDone(val text: String, val failed: Boolean = false, val subjec
 internal class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
-        "text message with send_text. messages reads the chats in the phone's notifications and reply_message answers one. " +
+        "text message with send_text, with the newest photos or videos the glasses took when the wearer asks. messages reads the " +
+        "chats in the phone's notifications and reply_message answers one. " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, phone_status gives " +
         "the phone's battery and sound mode, calendar reads the wearer's events."
 
@@ -75,12 +79,24 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         ),
         Triple(
             "send_text",
-            "Send a text message (SMS) from the wearer's phone to a contact or a number. Send the wearer's own words. When " +
-                "the recipient or the words are unclear, ask first. Never say it was sent unless this tool says so.",
+            "Send a text message (SMS) from the wearer's phone to a contact or a number, and the newest photos or videos " +
+                "the glasses took when the wearer asks to send them: they go as picture messages, a video made smaller to " +
+                "fit. Send the wearer's own words. When the recipient, the words or which photos or videos are unclear, ask " +
+                "first. Never say it was sent unless this tool says so.",
             schema(
                 "to" to text("The contact's name as the wearer said it, or the number."),
-                "text" to text("The message, as the wearer dictated it."),
+                "text" to text("The message, as the wearer dictated it. Empty only when photos or videos go without words."),
                 "kind" to text("The number's kind, only when the wearer said it.", "mobile", "home", "work", "other"),
+                "photos" to prop(
+                    "integer",
+                    "How many of the newest photos the glasses took to send, 1 to 10, when the wearer asks to send photos; " +
+                        "left out otherwise.",
+                ),
+                "videos" to prop(
+                    "integer",
+                    "How many of the newest videos the glasses took to send, 1 to 3, when the wearer asks to send a video; " +
+                        "left out otherwise.",
+                ),
                 required = listOf("to", "text"),
             ),
         ),
@@ -144,10 +160,20 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         "send_text" -> {
             val to = input.optString("to").trim()
             val message = input.optString("text").trim()
+            val photos = input.optInt("photos", 0).coerceIn(0, MAX_PHOTOS)
+            val videos = input.optInt("videos", 0).coerceIn(0, MAX_VIDEOS)
             when {
                 to.isEmpty() -> ToolResult("no one to text", true) to null
-                message.isEmpty() -> ToolResult("no message; ask the wearer what to say", true) to null
-                else -> acted(handset.text(to, input.optString("kind").trim(), message), "Text", "send_text", to)
+                message.isEmpty() && photos == 0 && videos == 0 -> ToolResult("no message; ask the wearer what to say", true) to null
+                else -> acted(
+                    handset.text(to, input.optString("kind").trim(), message, photos, videos),
+                    when {
+                        videos > 0 -> "Video"
+                        photos > 0 -> "Photos"
+                        else -> "Text"
+                    },
+                    "send_text", to,
+                )
             }
         }
         "messages" -> messages(input.optString("from").trim()) to null
@@ -221,6 +247,8 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
     }
 
     private companion object {
+        const val MAX_PHOTOS = 10
+        const val MAX_VIDEOS = 3
         const val NO_LISTENER = "Visor cannot see the phone's notifications. Tell the wearer to allow Notification access in Visor, " +
             "Settings > Phone access."
 

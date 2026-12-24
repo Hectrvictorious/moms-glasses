@@ -146,6 +146,7 @@
     <string name="import_always">Always</string>
     <string name="import_off">Never</string>
     <string name="import_channel">Imports</string>
+    <string name="photo_texts_channel">Photos and videos sent by text</string>
     <plurals name="import_done">
         <item quantity="one">%d new photo or video</item>
         <item quantity="other">%d new photos and videos</item>
@@ -835,6 +836,14 @@
     <string name="update_ready">Super Twila %1$s is out</string>
     <string name="update_ready_text">Download it from GitHub</string>
     <string name="update_look">Check for updates</string>
+    <string name="update_install" translatable="false">Install</string>
+    <string name="update_ready_josh" translatable="false">It installs itself once your glasses have been off for 5 minutes (taken off or disconnected). Tap to install it now.</string>
+    <string name="update_ready_josh_ask" translatable="false">Tap to install it. The first time, turn on “Allow from this source”, then go back.</string>
+    <string name="update_allow_toast" translatable="false">Turn on “Allow from this source”, then go back. The update installs then.</string>
+    <string name="update_installing" translatable="false">Installing %1$s. The app closes for a moment; a notice says when it\'s done.</string>
+    <string name="update_done_channel" translatable="false">Installed updates</string>
+    <string name="update_done" translatable="false">Updated to %1$s</string>
+    <string name="update_done_text" translatable="false">It updated itself from %1$s.</string>
 
     <string name="event_log_save">Save</string>
     <string name="event_log_share">Share</string>

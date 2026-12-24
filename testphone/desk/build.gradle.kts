@@ -10,6 +10,7 @@ val app = "../../rehearse/src/main/kotlin/com/hectrvictorious/rehearse"
 sourceSets.main {
     kotlin.srcDir("$app/landing")
     kotlin.srcDir("$app/glasses")
+    kotlin.srcDir("$app/boat")
     kotlin.srcDir("$app/mom")
 }
 

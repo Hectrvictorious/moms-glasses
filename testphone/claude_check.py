@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Claude with Josh's Glasses' five tools, asked the way Josh will ask through his glasses.
+"""Claude with Josh's Glasses' tools, asked the way Josh will ask through his glasses.
 
 Visor's assistant sends each question to Claude with its own system prompt and tools, and the tools apps offer come
 last, described as "[Josh's Glasses] ...". This builds the same request as Visor does (core/assistant Brain.kt: the
 system prompt, remember, forget and end_conversation, then the app's tools; up to six rounds of tool calls; max_tokens
 400 for the spoken answer plus 4,000 for thinking; Visor's default model, Claude Haiku 5.5) and runs each tool Claude
-calls with the app's own code, at the desk (testphone/desk), on landing_check.py's made-up day and pretend relay.
-Nothing reaches The Landing.
+calls with the app's own code, at the desk (testphone/desk), on landing_check.py's made-up day and pretend relay, and
+boat_world.py's pretend boat app. Nothing reaches The Landing or the boat app.
 
 It checks that Claude picks the right tool for each request with the right words, that the change lands in The
 Landing's copy, and that the answer is short and speakable (no lists or markdown), as the glasses will say it.
@@ -14,7 +14,7 @@ Landing's copy, and that the answer is short and speakable (no lists or markdown
     ANTHROPIC_API_KEY=... python3 testphone/claude_check.py --landing ../the-landing \\
         --desk testphone/desk/build/install/desk/bin/desk --out testphone-out
 
-Without ANTHROPIC_API_KEY it says so and stops, passing. A run is about twenty short requests: with Claude Haiku 5.5,
+Without ANTHROPIC_API_KEY it says so and stops, passing. A run is about thirty short requests: with Claude Haiku 5.5,
 about a cent.
 """
 import argparse, base64, datetime, json, os, re, subprocess, sys, tempfile
@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from landing_check import ET, World, made_up_export, serve  # noqa: E402
+from boat_world import Family, site  # noqa: E402
 
 # As Visor's Brain.kt has them.
 SYSTEM_PROMPT = (
@@ -88,10 +89,18 @@ def main():
     keyf.write_text(key)
     world = World(str(landing / "site"), str(sim))
     httpd, base = serve(world)
+    # The boat app, now: the made-up forecast and 511 notice, and the boat on the run from the family's saved messages.
+    fam = Family()
+    now = datetime.datetime.now(ET)
+    ms = int(now.timestamp() * 1000)
+    site(str(sim / "boat"), now, fam, [fam.seal("b", {"boat": "henrylee", "src": "auto", "at": ms}, ms)])
+    famf = work / "family.txt"
+    famf.write_text(fam.link)
 
     def desk(*args):
         r = subprocess.run([str(desk_bin), "--dir", str(ddir), "--key-file", str(keyf), "--edition", base + "edition.json",
-                            "--relay", base + "relay/", "--archive", base + "site/data/sync.json", "--sermons", str(sermons), *args],
+                            "--relay", base + "relay/", "--archive", base + "site/data/sync.json", "--sermons", str(sermons),
+                            "--boat-site", base + "sim/boat/", "--boat-relay", base + "relay/sibclaude", "--boat-key-file", str(famf), *args],
                            capture_output=True, text=True, timeout=180)
         if r.returncode != 0:
             raise SystemExit(f"the desk failed on {args[0]}: {r.stderr.strip()[-800:]}")
@@ -190,6 +199,26 @@ def main():
 
     said, calls = ask("Okay, take the sermon off the display.")
     check(first(calls, "sermon_close") is not None, "\"take it off\" closes the teleprompter", str(calls))
+
+    said, calls = ask("Show my Landing list on my glasses.")
+    check(first(calls, "landing_show") is not None, "\"show my Landing list\" opens it in its own window", str(calls))
+    check((ddir / "window.txt").exists(), "and the window has it")
+
+    said, calls = ask("Take my list off the display.")
+    check(first(calls, "landing_close") is not None, "\"take my list off\" closes it", str(calls))
+    check(not (ddir / "window.txt").exists(), "and the window is gone")
+
+    said, calls = ask("When's the next boat to Swan's Island?")
+    check(first(calls, "boat_times") is not None, "\"when's the next boat\" reads the boat app", str(calls))
+    check(speakable(said) and re.search(r"\d|o'clock|noon|tomorrow", said, re.I), "and the answer says when, speakably", said)
+
+    said, calls = ask("Show the boat on my glasses.")
+    check(first(calls, "boat_show") is not None, "\"show the boat\" opens it in its own window", str(calls))
+    check((ddir / "boat.txt").exists(), "and the window has it")
+
+    said, calls = ask("Take the boat off my glasses.")
+    check(first(calls, "boat_close") is not None, "\"take the boat off\" closes it", str(calls))
+    check(not (ddir / "boat.txt").exists(), "and the window is gone")
 
     said, calls = ask("What's the capital of Maine?")
     check(not any(n in app_tools for n, _ in calls) and re.search(r"augusta", said, re.I), "an ordinary question leaves The Landing alone", str(calls))

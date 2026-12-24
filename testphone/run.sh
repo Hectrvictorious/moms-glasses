@@ -31,7 +31,7 @@ status=0
 OLD=out/old.apk NEW=out/super-twila-9.0.1.apk HELPER=out/helper.apk OUT=testphone-out "${PY:-python3}" testphone/e2e.py || status=1
 if alive; then
   OUT=testphone-out "${PY:-python3}" testphone/rehearse_e2e.py || status=1
-  OUT=testphone-out "${PY:-python3}" testphone/glasses_e2e.py || status=1
+  OLD_GLASSES=out/glasses.apk NEW_GLASSES=out/joshs-glasses-9.0.1.apk OUT=testphone-out "${PY:-python3}" testphone/glasses_e2e.py || status=1
 fi
 alive || { status=1; gone; }
 kill $LOGCAT 2>/dev/null || true

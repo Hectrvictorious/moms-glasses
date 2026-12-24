@@ -129,7 +129,7 @@ def wait_top(part, seconds=45):
         if part in on_top():
             return
         time.sleep(1.5)
-    raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}")
+    raise TimeoutError(f"her phone shows {on_top()!r}, not {part!r}; on screen: {texts()}")
 
 
 def helper_bound():
@@ -592,7 +592,14 @@ with sync_playwright() as p:
         adb("shell", "settings", "put", "secure", "enabled_accessibility_services", HELPER_SERVICE)
         adb("shell", "settings", "put", "secure", "accessibility_enabled", "1")
         wait_helper()
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        # Settings sometimes takes the first Back for itself (a tip about the switch just turned on): Back again, up to three.
+        for _ in range(3):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            try:
+                wait_top(MAIN, 10)
+                break
+            except TimeoutError:
+                pass
         wait_top(MAIN)
         # The card looks again for a few seconds; the UI dump pauses the helper, so it waits before reading the screen.
         time.sleep(8)
@@ -997,7 +1004,16 @@ with sync_playwright() as p:
     def app_pairs():
         adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain",
             "--es", "android.intent.extra.TEXT", code, "-n", GLASSES)
-        assert tap_text("OK", 20), texts()
+        # Josh's Glasses is a whole glasses app now: at its first start it asks the phone for its speech model, and
+        # Google's offer to download it can come up over the app. He'd tap Download; the test phone says Cancel.
+        end = time.time() + 30
+        while time.time() < end:
+            if "speech recognition offline" in screen():
+                tap_text("Cancel", 5)
+            elif tap_text("OK", 2):
+                break
+        else:
+            raise AssertionError(texts())
         # Pairing asks her phone for a report at once.
         assert wait_for(lambda: "Last heard from her phone" in screen(), 60), texts()
 

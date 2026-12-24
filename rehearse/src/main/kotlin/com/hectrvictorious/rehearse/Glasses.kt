@@ -3,9 +3,18 @@ package com.hectrvictorious.rehearse
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
+import com.hectrvictorious.rehearse.boat.BoatBook
+import com.hectrvictorious.rehearse.boat.BoatEnds
+import com.hectrvictorious.rehearse.boat.FamilyKey
+import com.hectrvictorious.rehearse.glasses.BoatScreen
 import com.hectrvictorious.rehearse.glasses.GlassesTools
+import com.hectrvictorious.rehearse.glasses.LandingScreen
+import com.hectrvictorious.rehearse.glasses.ListDay
+import com.hectrvictorious.rehearse.glasses.PhoneScreen
+import com.hectrvictorious.rehearse.glasses.PhoneScreenWindow
 import com.hectrvictorious.rehearse.glasses.Sermon
 import com.hectrvictorious.rehearse.glasses.SermonShelf
+import com.hectrvictorious.rehearse.glasses.Teleprompter
 import com.hectrvictorious.rehearse.landing.Ends
 import com.hectrvictorious.rehearse.landing.FileShelf
 import com.hectrvictorious.rehearse.landing.HttpNet
@@ -20,14 +29,19 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,8 +65,9 @@ sealed interface Link {
 
 /**
  * The glasses' side of the app, one for the whole app: The Landing as this phone holds it, and the connection to
- * Visor that puts the Today card on the Display, hears its taps, answers Claude's tool calls and shows a sermon on the
- * teleprompter. [GlassesService] runs the connection; the screens watch [book] and [link].
+ * Visor that puts the Today card on the Display, hears its taps, answers Claude's tool calls, and shows a sermon or
+ * the day's list in a window of its own on the Display. [GlassesService] runs the connection; the screens watch
+ * [book] and [link].
  */
 class Glasses(context: Context) {
     private val app = context.applicationContext
@@ -78,30 +93,158 @@ class Glasses(context: Context) {
     /** Whether "Connect to my glasses" is on: the service runs, and starts again after a restart. */
     val connecting: StateFlow<Boolean> = _connecting.asStateFlow()
 
-    /** Turns "Connect to my glasses" on or off, the service with it. */
+    /** Turns "Connect to my glasses" on or off, the service with it (inside the glasses app, its own job). */
     fun connect(on: Boolean) {
         prefs.edit().putBoolean(CONNECT, on).apply()
         _connecting.value = on
-        if (on) GlassesService.start(app) else GlassesService.stop(app)
+        val inside = source
+        when {
+            inside == null -> if (on) GlassesService.start(app) else GlassesService.stop(app)
+            on -> synchronized(this) { if (insideJob?.isActive != true) insideJob = scope.launch { run() } }
+            else -> synchronized(this) {
+                insideJob?.cancel()
+                insideJob = null
+                stopped()
+            }
+        }
     }
+
+    /** Where the glasses are reached when this is part of the glasses app itself, instead of Visor beside it. */
+    interface Source {
+        fun installed(): Boolean
+
+        suspend fun connect(): Visor
+    }
+
+    @Volatile private var source: Source? = null
+    private var insideJob: Job? = null
+
+    /** Inside the glasses app: connects through [inside] from now on, with no service of its own, and is on unless turned off. */
+    fun embed(inside: Source) {
+        source = inside
+        if (!prefs.contains(CONNECT)) prefs.edit().putBoolean(CONNECT, true).apply()
+        _connecting.value = prefs.getBoolean(CONNECT, true)
+        if (_connecting.value) connect(true)
+    }
+
+    /** Part of the glasses app: no service or start at boot of its own. */
+    val embedded: Boolean get() = source != null
+
+    // Our own window on the Display, following his voice; Meta's teleprompter where the Display can't draw it.
+    private val teleprompter = OwnPrompter({ visor }, scope, ::say)
+
+    /** Whether a sermon is on the Display now, as far as the phone knows. */
+    val sermonShowing: StateFlow<Boolean> get() = teleprompter.showing
+
+    // The Landing as the list's window takes it: today's page and the taps still to send, again at each change.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val listDays: Flow<ListDay?> = _book.flatMapLatest { b ->
+        if (b == null) flowOf(null) else combine(b.docs, b.status) { _, status -> ListDay(b.today(), status.waiting) }
+    }
+
+    // The Landing's list in its own window on the Display, checked off with the band.
+    private val landingWindow = LandingWindow({ visor }, listDays, ::tick, scope, ::say)
+
+    /** Whether the list is on the Display now, as far as the phone knows. */
+    val landingShowing: StateFlow<Boolean> get() = landingWindow.showing
+
+    // The boat app: its site's weather and notices for anyone, the family's news with its family link.
+    private val boatKeys = KeyKeeper(File(app.filesDir, "boat/key.sealed"), alias = "swans-island-boat")
+
+    /** The Swan's Island boat as this phone holds it. */
+    val boat = BoatBook(FileShelf(File(app.filesDir, "boat/book")), HttpNet("JoshsGlasses"), ::boatEnds)
+
+    // The boat in its own window on the Display, the next boat each way.
+    private val boatWindow = BoatOnDisplay({ visor }, boat.day, { force -> boat.refresh(force) }, scope, ::say)
+
+    /** Whether the boat is on the Display now, as far as the phone knows. */
+    val boatShowing: StateFlow<Boolean> get() = boatWindow.showing
+
+    /** Inside the glasses app: Josh's own phone screen, through the app's own Accessibility service; null where this app can't see it. */
+    @Volatile var phoneScreen: PhoneScreen? = null
+
+    // His phone's screen in its own window on the Display, a picture at a time, picked through with the band.
+    private val phoneWindow = PhoneOnDisplay({ visor }, { phoneScreen }, scope, ::say)
+
+    /** Whether the phone's screen is on the Display now, as far as the phone knows. */
+    val phoneShowing: StateFlow<Boolean> get() = phoneWindow.showing
+
+    // One window of ours on the Display at a time: the sermon, the list, the boat and the phone each make way for the others.
+    private val sermonScreen = object : Teleprompter {
+        override suspend fun show(title: String, text: String) {
+            landingWindow.close()
+            boatWindow.close()
+            phoneWindow.close()
+            teleprompter.show(title, text)
+        }
+
+        override suspend fun close() = teleprompter.close()
+    }
+    private val listScreen = object : LandingScreen {
+        override suspend fun show() {
+            teleprompter.leave()
+            boatWindow.close()
+            phoneWindow.close()
+            landingWindow.show()
+        }
+
+        override suspend fun close() = landingWindow.close()
+    }
+    private val boatScreen = object : BoatScreen {
+        override suspend fun show() {
+            // What the phone has shows at once; news on its way follows by itself.
+            scope.launch { runCatching { boat.refresh() } }
+            teleprompter.leave()
+            landingWindow.close()
+            phoneWindow.close()
+            boatWindow.show()
+        }
+
+        override suspend fun close() = boatWindow.close()
+    }
+    private val phoneScreenWindow = object : PhoneScreenWindow {
+        override suspend fun show() {
+            teleprompter.leave()
+            landingWindow.close()
+            boatWindow.close()
+            phoneWindow.show()
+        }
+
+        override suspend fun close() = phoneWindow.close()
+    }
+
+    private val display: Boolean get() = (_link.value as? Link.Open)?.display == true
 
     val tools = GlassesTools(
         book = { _book.value },
         shelf = object : SermonShelf {
-            override fun list() = Library(app).all().map { Sermon(it.id, it.title, it.words) }
+            override fun list(): List<Sermon> {
+                // Asked from the glasses, the folder may hold a sermon the phone's shelf hasn't been opened to take yet.
+                val library = Library(app)
+                runCatching { SermonFolder(app, library).sync(app.contentResolver) }.onFailure { say("sermons folder: ${it.message}") }
+                return library.all().map { Sermon(it.id, it.title, it.words) }
+            }
 
             override fun text(id: String) = Library(app).text(id)
         },
-        prompter = { if ((_link.value as? Link.Open)?.display == true) teleprompter else null },
+        prompter = { if (display) sermonScreen else null },
         scope = scope,
+        phone = { phoneClaude },
+        window = { if (display) listScreen else null },
+        boat = { boat },
+        boatWindow = { if (display) boatScreen else null },
+        phoneWindow = { if (display && phoneScreen != null) phoneScreenWindow else null },
+        phoneOffered = { phoneScreen != null },
     )
 
-    private val teleprompter = VisorPrompter({ visor }, ::say)
+    /** Inside the glasses app: opens the Claude app on the phone, for Claude's phone_claude tool. */
+    @Volatile var phoneClaude: (() -> String)? = null
 
     private val served = GlassesLink(_book, tools, ::tick, ::say, debuggable)
 
     init {
         keys.read()?.let(LandingKey::from)?.let(::open)
+        boatKeys.read()?.let(FamilyKey::from)?.let(boat::use)
     }
 
     // --- The Landing ---------------------------------------------------------------------------------------------------
@@ -162,6 +305,57 @@ class Glasses(context: Context) {
         _book.value?.key?.let(::open)
     }
 
+    // --- The boat app ----------------------------------------------------------------------------------------------------
+
+    /** Links the boat app from its family link (Info, Shared between Josh & Sarah). False when [text] holds none. */
+    fun linkBoat(text: String): Boolean {
+        val key = FamilyKey.from(text) ?: return false
+        boatKeys.write(key.raw)
+        boat.use(key)
+        scope.launch { runCatching { boat.refresh(force = true) } }
+        say("linked the boat app (${key.fp})")
+        return true
+    }
+
+    fun unlinkBoat() {
+        boatKeys.delete()
+        boat.use(null)
+        say("unlinked the boat app")
+    }
+
+    /** Puts the boat on the Display in its own window; the reason when it can't. */
+    suspend fun showBoat(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        return runCatching { boatScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closeBoat() {
+        runCatching { boatWindow.close() }
+    }
+
+    /** Puts the phone's own screen on the Display in its own window; the reason when it can't. */
+    suspend fun showPhoneScreen(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        return runCatching { phoneScreenWindow.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closePhoneScreen() {
+        runCatching { phoneWindow.close() }
+    }
+
+    /** Where the boat app lives. A debug build on the test phone may point it at a pretend site instead. */
+    private fun boatEnds(): BoatEnds {
+        if (!debuggable) return BoatEnds.LIVE
+        val site = prefs.getString("test.boat.site", null) ?: return BoatEnds.LIVE
+        return BoatEnds(site, prefs.getString("test.boat.relay", "")!!)
+    }
+
+    /** Debug builds only: the boat app's site and relay on the test phone. */
+    fun testBoatEnds(site: String, relay: String) {
+        if (!debuggable) return
+        prefs.edit().putString("test.boat.site", site).putString("test.boat.relay", relay).apply()
+    }
+
     // --- Visor ---------------------------------------------------------------------------------------------------------
 
     /** Connects to Visor and serves the glasses until cancelled, connecting again whenever the connection ends. */
@@ -177,14 +371,15 @@ class Glasses(context: Context) {
     private suspend fun serveVisor() {
         var wait = 2_000L
         while (true) {
-            if (!Visor.isInstalled(app)) {
+            val inside = source
+            if (inside == null && !Visor.isInstalled(app) || inside?.installed() == false) {
                 _link.value = Link.NoVisor
                 delay(15_000)
                 continue
             }
             _link.value = Link.Connecting
             val v = try {
-                withTimeout(45_000) { Visor.connect(app) }
+                withTimeout(45_000) { inside?.connect() ?: Visor.connect(app) }
             } catch (x: TimeoutCancellationException) {
                 trouble("Visor didn't answer. Is it set up?")
                 null
@@ -281,11 +476,22 @@ class Glasses(context: Context) {
         if ((_link.value as? Link.Open)?.display != true) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
         val library = Library(app)
         val text = library.text(id) ?: return "That manuscript is gone."
-        return runCatching { teleprompter.show(Library.title(text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+        return runCatching { sermonScreen.show(library.titleOf(id, text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
 
     suspend fun closeSermon() {
         runCatching { teleprompter.close() }
+    }
+
+    /** Puts today's list on the Display in its own window; the reason when it can't. */
+    suspend fun showLanding(): String? {
+        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if (_book.value == null) return "Link The Landing first."
+        return runCatching { listScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
+    }
+
+    suspend fun closeLanding() {
+        runCatching { landingWindow.close() }
     }
 
     private fun trouble(why: String) {

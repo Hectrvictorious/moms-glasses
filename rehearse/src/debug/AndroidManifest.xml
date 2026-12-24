@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Debug builds may reach a pretend Landing on the computer running the test phone, over plain http. -->
-    <application android:networkSecurityConfig="@xml/network_security_config">
+    <!-- The glasses app takes plain http (usesCleartextTraffic), so the test phone's pretend Landing at 10.0.2.2 works. -->
+    <application>
         <!-- Debug only: the test phone opens a manuscript and "speaks" over adb. Only the shell can send it (DUMP). -->
         <receiver
             android:name=".TestEarsReceiver"

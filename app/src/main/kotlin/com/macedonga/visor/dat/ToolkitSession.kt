@@ -306,11 +306,12 @@ class ToolkitSession @Inject constructor(
         return session
     }
 
-    private fun release(session: Live) {
+    /** [idleMs]: how long the toolkit app stays up with nothing to show; after back on the glasses, not at all. */
+    private fun release(session: Live, idleMs: Long = IDLE_MS) {
         if (--session.users > 0) return
         // A short pause first, so an app that shows layout after layout does not reopen the session each time.
         closing = scope.launch {
-            delay(IDLE_MS)
+            delay(idleMs)
             opening.withLock {
                 if (live === session && session.users <= 0) {
                     session.stop()
@@ -470,7 +471,9 @@ class ToolkitSession @Inject constructor(
                         owner.value = null
                         layoutSession = null
                         states.tryEmit(app to LayoutState(showing = false, reason = LayoutEnd.BACK, time = now()))
-                        release(this)
+                        // He went back to leave: the toolkit app's empty screen goes at once, so the glasses return to
+                        // where he was (a page in the app list, say) instead of a black screen for a few seconds.
+                        release(this, idleMs = 0)
                     }
                 }
             }

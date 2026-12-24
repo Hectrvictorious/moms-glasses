@@ -8,6 +8,7 @@ import com.macedonga.visor.core.assistant.CallAsks
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.onboarded
+import com.macedonga.visor.outside.KitWebApps
 import com.macedonga.visor.phone.PhoneLine
 import com.macedonga.visor.settings.ownWakePhrases
 import com.macedonga.visor.update.Updates
@@ -22,10 +23,13 @@ import kotlinx.coroutines.launch
  *
  *     am broadcast -n com.hectrvictorious.momsglasses/com.macedonga.visor.testphone.TestPhoneReceiver -a test.KEY --es key STK1:...
  *     ... -a test.RELEASES --es url http://10.0.2.2:8001/latest.json
+ *     ... -a test.UPDATE_TIMING --el tick 3000 --el away 20000
+ *     ... -a test.UPDATE_GLASSES --ez away false
  *     ... -a test.START
  *     ... -a test.ONBOARDED
  *     ... -a test.GLASSES --es link off --ez worn false --es focus off --es keep not_worn --ei boost 1 --ei battery 15 --ez charging true
  *     ... -a test.CALL --es said "call Josh"
+ *     ... -a test.WEB_LAUNCH --es origin https://hectrvictorious.github.io --es window landing --ez again false
  */
 @AndroidEntryPoint
 class TestPhoneReceiver : BroadcastReceiver() {
@@ -37,6 +41,8 @@ class TestPhoneReceiver : BroadcastReceiver() {
 
     @Inject lateinit var line: PhoneLine
 
+    @Inject lateinit var webApps: KitWebApps
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action?.substringAfterLast('.')) {
             "KEY" -> intent.getStringExtra("key")?.let {
@@ -46,6 +52,18 @@ class TestPhoneReceiver : BroadcastReceiver() {
             "RELEASES" -> intent.getStringExtra("url")?.let {
                 updates.useTestReleases(it)
                 log.add("Test phone: releases from $it")
+            }
+            // Josh's Glasses: its update ticks, and how long his glasses must be away before one installs, in milliseconds.
+            "UPDATE_TIMING" -> {
+                val tick = intent.getLongExtra("tick", 0)
+                updates.useTestTiming(tick, intent.getLongExtra("away", 0))
+                log.add("Test phone: update ticks every $tick ms")
+            }
+            // Josh's Glasses: his pretend glasses, away (off or not worn) or worn, as its updates see them.
+            "UPDATE_GLASSES" -> {
+                val away = intent.getBooleanExtra("away", true)
+                updates.useTestGlasses(away)
+                log.add("Test phone: the glasses are ${if (away) "away" else "worn"}, for updates")
             }
             "START" -> context.startForegroundService(Intent(context, TestPhoneService::class.java))
             // As on her phone, set up long ago: the app opens on its home screen.
@@ -65,6 +83,24 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s
                 log.add("Test phone: pretend glasses now $s")
+            }
+            // A page in the glasses' app list asking for a window, as the Display's Bluetooth scans bring it, and the answer.
+            "WEB_LAUNCH" -> {
+                val origin = intent.getStringExtra("origin").orEmpty()
+                val window = intent.getStringExtra("window").orEmpty()
+                val again = intent.getBooleanExtra("again", false)
+                val opener = webApps.opener ?: return log.add("Test phone: web launch $window: no windows here")
+                val done = goAsync()
+                CoroutineScope(Dispatchers.Default).launch {
+                    try {
+                        val (ok, words) = opener(origin, window, again)
+                        log.add("Test phone: web launch $window: ok=$ok, $words")
+                    } catch (e: Exception) {
+                        log.add("Test phone: web launch $window failed: $e")
+                    } finally {
+                        done.finish()
+                    }
+                }
             }
             // Words as the glasses would hear them: a call placed with no model, as "Super Twila, call Josh" is, and how it went.
             "CALL" -> {

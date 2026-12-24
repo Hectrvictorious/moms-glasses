@@ -29,5 +29,6 @@ class VisorApp : Application() {
         if (BuildConfig.DEBUG) DataXConnection.trace = FileTrace(File(filesDir, "datax.log"))
         updates.start()
         kit.start()
+        startFlavor(this, kit)
     }
 }
