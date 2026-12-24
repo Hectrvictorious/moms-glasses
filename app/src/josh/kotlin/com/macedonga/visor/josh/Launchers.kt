@@ -30,7 +30,7 @@ import kotlinx.serialization.json.JsonObject
  * his GitHub Pages site, with the icon file the Display reads beside it) that asks this app through the Display's
  * Bluetooth scans to open its window, as Claude's landing_show and boat_show do. The entries go on the glasses once for
  * each pair, once the pages are online; the pages' origin gets to scan, which is their only way to the phone. Entries he
- * removes stay removed.
+ * removes stay removed. Trap Stack is there too: a game that is all page and needs nothing of the phone.
  */
 class Launchers(
     private val context: Context,
@@ -41,14 +41,19 @@ class Launchers(
     private val kit: KitWebApps,
     private val log: EventLog,
 ) {
-    /** [url] is the page in its own folder; [older] the page 0.2.7 placed, used until the folder is online. */
+    /**
+     * [url] is the page in its own folder; [older] the page 0.2.7 placed, used until the folder is online. [tool] opens
+     * the window the page asks for; without one, the page is the app.
+     */
     private class Entry(
-        val window: String, val name: String, val url: String, val older: String, val icon: String, val tool: String, val opened: String,
+        val window: String, val name: String, val url: String, val icon: String,
+        val older: String? = null, val tool: String? = null, val opened: String = "",
     )
 
     private val entries = listOf(
-        Entry("landing", "Landing", "$SITE/glasses/landing/", "$SITE/glasses/landing.html", "$SITE/glasses/landing/icon.png", GlassesTools.LANDING_SHOW, "Your Landing list is open."),
-        Entry("boat", "Boat", "$SITE/glasses/boat/", "$SITE/glasses/boat.html", "$SITE/glasses/boat/icon.png", GlassesTools.BOAT_SHOW, "The boat is open."),
+        Entry("landing", "Landing", "$SITE/glasses/landing/", "$SITE/glasses/landing/icon.png", "$SITE/glasses/landing.html", GlassesTools.LANDING_SHOW, "Your Landing list is open."),
+        Entry("boat", "Boat", "$SITE/glasses/boat/", "$SITE/glasses/boat/icon.png", "$SITE/glasses/boat.html", GlassesTools.BOAT_SHOW, "The boat is open."),
+        Entry("traps", "Trap Stack", "$SITE/glasses/traps/", "$SITE/glasses/traps/icon.png"),
     )
 
     // When each window last went off the Display, as far as the phone knows.
@@ -76,9 +81,11 @@ class Launchers(
     /** A page asks for its window. [again]: the page came back to the front, which a window just closed must not undo. */
     private suspend fun open(origin: String, window: String, again: Boolean): Pair<Boolean, String> {
         if (origin != ORIGIN) return false to "Only Josh's own pages open his windows."
-        val entry = entries.firstOrNull { it.window == window } ?: return false to "Josh's Glasses has no window called $window."
+        val none = false to "Josh's Glasses has no window called $window."
+        val entry = entries.firstOrNull { it.window == window } ?: return none
+        val tool = entry.tool ?: return none
         if (again && System.currentTimeMillis() - (closedAt[window] ?: 0) < AGAIN_MS) return false to CLOSED
-        val reply = glasses.tools.answer(entry.tool, JsonObject(emptyMap()))
+        val reply = glasses.tools.answer(tool, JsonObject(emptyMap()))
         log.add("Launchers: ${entry.name} from the glasses' app list: ${if (reply.error) "not opened, ${reply.text}" else "opened"}")
         return !reply.error to if (reply.error) reply.text else entry.opened
     }
@@ -98,14 +105,14 @@ class Launchers(
         }
         webApps.mendIcons()
         for (e in entries) {
-            val want = listOf(e.url, e.older).firstOrNull { online(it) }
+            val want = listOfNotNull(e.url, e.older).firstOrNull { online(it) }
             if (want == null) {
                 log.add("Launchers: ${e.name}'s page isn't online yet")
                 continue
             }
             // 0.2.7 placed both at the older pages, and kept one flag for both once Bluetooth was allowed too.
             val had = prefs.getString(PLACED_URL + e.window, null)
-                ?: e.older.takeIf { prefs.getBoolean(PLACED_027, false) || webApps.apps.value.any { it.url == e.older } }
+                ?: e.older?.takeIf { prefs.getBoolean(PLACED_027, false) || webApps.apps.value.any { it.url == e.older } }
             if (had == want) continue
             val done = when {
                 had == null -> when (val r = webApps.add(e.name, want, icon = e.icon)) {

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mrbd-web-app-capable" content="yes">
+<title>Trap Stack</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="traps.css">
+</head>
+<body>
+<main>
+  <canvas id="board" tabindex="0" aria-label="The wharf"></canvas>
+  <aside>
+    <p>Score <b id="score">0</b></p>
+    <p>Best <b id="best">0</b></p>
+    <p>Hauled <b id="hauled">0</b></p>
+    <p>Next</p>
+    <canvas id="next" aria-hidden="true"></canvas>
+    <p id="said" role="status"></p>
+  </aside>
+  <section id="menu">
+    <h1 id="title">Trap Stack</h1>
+    <p id="words"></p>
+    <button id="go" type="button">Play</button>
+    <button id="fresh" type="button">Start over</button>
+    <dl id="keys">
+      <dt>Swipe left or right</dt><dd>slide</dd>
+      <dt>Pinch</dt><dd>turn</dd>
+      <dt>Swipe down</dt><dd>drop</dd>
+      <dt>Swipe up</dt><dd>pause</dd>
+    </dl>
+  </section>
+</main>
+<script type="module" src="traps.js"></script>
+</body>
+</html>
