@@ -30,6 +30,12 @@ data class MomReport(
     /** What keeping hearing help on is doing, such as "held_off" or "refused". */
     val keep: String? = null,
     val boost: Int? = null,
+    /** Her glasses' model, such as "Ray-Ban Meta (Gen 2)". */
+    val model: String? = null,
+    /** How hearing help sounds, "standard" or "boosted". */
+    val style: String? = null,
+    /** Whether her pair could run Meta's all-around hearing: "chip" (its sound chip can't), "off", "offered" or "unknown". */
+    val allAround: String? = null,
     val battery: Int? = null,
     val charging: Boolean? = null,
     /** Her phone's own battery. */
@@ -69,7 +75,8 @@ data class MomReport(
         fun read(json: String): MomReport? = obj(json)?.let { o ->
             MomReport(
                 kind = o.text("kind") ?: return null, t = o.long("t") ?: return null, app = o.text("app"), link = o.text("link"),
-                worn = o.bool("worn"), focus = o.text("focus"), keep = o.text("keep"), boost = o.int("boost"), battery = o.int("battery"),
+                worn = o.bool("worn"), focus = o.text("focus"), keep = o.text("keep"), boost = o.int("boost"),
+                model = o.text("model"), style = o.text("style"), allAround = o.text("allAround"), battery = o.int("battery"),
                 charging = o.bool("charging"), phone = o.int("phone"), newer = o.text("newer"), installs = o.bool("installs"),
                 install = o.text("install"), calls = o.text("calls"), sound = o.text("sound"), callTrouble = o.text("callTrouble"),
                 callTroubleAt = o.long("callTroubleAt"), ai = o.text("ai"), background = o.text("background"),

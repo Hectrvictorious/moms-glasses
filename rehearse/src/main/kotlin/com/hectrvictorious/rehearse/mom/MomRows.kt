@@ -25,7 +25,8 @@ fun rows(r: MomReport, now: Long): List<Row> {
         else -> "Unknown" to Tone.PLAIN
     }
     out += Row("Hearing help", focus.first, if (r.keep in KEEP_TROUBLE) Tone.BAD else focus.second, KEEP[r.keep].orEmpty())
-    r.boost?.let { out += Row("Voice boost", if (it > 0) "+$it" else "$it") }
+    r.boost?.let { out += Row("Voice boost", if (it > 0) "+$it" else "$it", note = STYLES[r.style].orEmpty()) }
+    r.model?.let { out += Row("Her glasses", it, note = ALL_AROUND[r.allAround].orEmpty()) }
     r.battery?.let {
         out += Row("Glasses battery", "$it%" + if (r.charging == true) ", charging" else "", if (it <= 15 && r.charging != true) Tone.BAD else Tone.PLAIN)
     }
@@ -115,6 +116,15 @@ fun ago(t: Long, now: Long): String {
         else -> java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(t))
     }
 }
+
+private val STYLES = mapOf("boosted" to "Boosted style, the strongest.", "standard" to "Standard style, softer than Boosted.")
+
+// Whether her pair could run Meta's own all-around hearing.
+private val ALL_AROUND = mapOf(
+    "chip" to "This pair can't do all-around hearing: its sound chip doesn't allow it.",
+    "off" to "Meta leaves all-around hearing off for this pair.",
+    "offered" to "Meta offers all-around hearing on this pair, as a paid feature.",
+)
 
 internal val KEEP = mapOf(
     "switched_off" to "Keep it on is switched off.",
