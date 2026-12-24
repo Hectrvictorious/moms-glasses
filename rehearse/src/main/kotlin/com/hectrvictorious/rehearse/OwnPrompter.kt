@@ -50,6 +50,8 @@ class OwnPrompter(
     private val say: (String) -> Unit,
     private val fallback: Teleprompter = VisorPrompter(visor, say),
     private val clock: () -> Long = System::currentTimeMillis,
+    /** How long Meta's teleprompter counts as open for so many words: a slow reading of them, and some. */
+    private val metaMs: (words: Int) -> Long = { 15 * 60_000L + it * 700L },
     private val ears: (Visor) -> Flow<Transcript> = { it.voice.transcripts(TranscriptRequest { partials = true }) },
 ) : Teleprompter {
     private val turns = Mutex()
@@ -79,8 +81,19 @@ class OwnPrompter(
         val lines = PrompterLines.of(manuscript)
         if (lines.size == 0) throw IllegalStateException("There are no words in it.")
         refusal(v)?.let { why -> return@withLock onMeta(title, text, why) }
+        // Refused, the Display is not asked again for a while: Meta's takes it at once, unless the phone does the hearing.
+        val denied = denied?.takeIf { clock() - deniedAt < DENIED_MS }
+        if (denied != null && !phoneHears()) {
+            try {
+                return@withLock onMeta(title, text, "the Display refused to hear for apps before")
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: Exception) {
+                say("prompter: Meta's own didn't show (${x.message}); ours it is, the phone hears")
+            }
+        }
         val from = resumeAt(text, manuscript.words.size)
-        val next = Reader(v, title, text, manuscript, lines, from)
+        val next = Reader(v, title, text, manuscript, lines, from, denied)
         try {
             next.draw()
         } catch (x: CancellationException) {
@@ -88,15 +101,29 @@ class OwnPrompter(
         } catch (x: Exception) {
             return@withLock onMeta(title, text, "the Display didn't draw our window (${x.message})")
         }
-        ours = v
-        _word.value = from
-        _showing.value = true
-        reader = next
-        reading = scope.launch { next.run() }
+        open(v, next)
         say("prompter shows $title in our window, from word $from of ${manuscript.words.size}")
     }
 
+    /** [next]'s window is drawn: it reads from here. */
+    private fun open(v: Visor, next: Reader) {
+        ours = v
+        _word.value = next.at
+        _showing.value = true
+        _trouble.value = next.denied
+        reader = next
+        reading = scope.launch { next.run() }
+    }
+
     @Volatile private var reader: Reader? = null
+
+    // Why the glasses refuse to let us hear him, once they have.
+    @Volatile private var denied: String? = null
+    @Volatile private var deniedAt = 0L
+    @Volatile private var phoneAt: Long? = null
+
+    /** Whether the phone heard him a moment ago. */
+    private fun phoneHears() = phoneAt?.let { clock() - it < PHONE_MS } == true
 
     private val _trouble = MutableStateFlow<String?>(null)
 
@@ -105,6 +132,7 @@ class OwnPrompter(
 
     /** What the phone's own microphone heard him say; it moves the window in place of what the Display hears. */
     fun hear(text: String, final: Boolean) {
+        phoneAt = clock()
         reader?.phoneHeard(text, final)
     }
 
@@ -126,18 +154,41 @@ class OwnPrompter(
         fallback.show(title, text)
         onFallback = true
         _showing.value = true
+        // The glasses never say when their own is closed there: taken as over once it must have been read.
+        metaEnds = scope.launch {
+            delay(metaMs(text.split(Regex("\\s+")).size))
+            say("prompter: Meta's own counts as closed by now")
+            _showing.value = false
+        }
     }
+
+    private var metaEnds: Job? = null
 
     private suspend fun handOver(from: Reader, title: String, text: String, why: String?) = turns.withLock {
         if (reader !== from) return@withLock
+        denied = why ?: "not allowed"
+        deniedAt = clock()
         stop()
+        val at = place?.word ?: 0
         place = null
         try {
             onMeta(title, text, "the Display refused to hear for apps ($why)")
         } catch (x: CancellationException) {
             throw x
         } catch (x: Exception) {
-            say("prompter: Meta's own didn't show (${x.message})")
+            say("prompter: Meta's own didn't show (${x.message}); ours comes back, for the phone to hear")
+            // It may only have been slow to say so.
+            runCatching { fallback.close() }
+            val v = visor() ?: return@withLock
+            val next = from.again(v, at, denied)
+            try {
+                next.draw()
+                open(v, next)
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: Exception) {
+                say("prompter: our window didn't come back (${x.message})")
+            }
         }
     }
 
@@ -145,6 +196,8 @@ class OwnPrompter(
         reading?.cancelAndJoin()
         reading = null
         reader = null
+        metaEnds?.cancel()
+        metaEnds = null
         _trouble.value = null
         ours?.let { v -> runCatching { v.display.layout.close() } }
         ours = null
@@ -186,16 +239,21 @@ class OwnPrompter(
         private val v: Visor,
         private val title: String,
         private val text: String,
-        manuscript: Manuscript,
+        private val manuscript: Manuscript,
         private val lines: PrompterLines,
         from: Int,
+        /** Why the Display won't hear him, when it is known not to: only the phone does. */
+        val denied: String? = null,
     ) {
         private val follower = Follower(manuscript).apply { jumpTo(from) }
-        private val view = MutableStateFlow(View(lines.lineOf(from), deaf = false))
+        private val view = MutableStateFlow(View(lines.lineOf(from), deaf = denied != null && !phoneHears()))
         @Volatile private var drawn: View? = null
         @Volatile private var gone = false
-        @Volatile private var at = from
-        @Volatile private var phoneAt: Long? = null
+        @Volatile var at = from
+            private set
+
+        /** The same sermon in a new window on [v], from [word]. */
+        fun again(v: Visor, word: Int, denied: String?) = Reader(v, title, text, manuscript, lines, word.coerceIn(0, manuscript.words.size), denied)
 
         suspend fun draw() = draw(view.value)
 
@@ -220,7 +278,7 @@ class OwnPrompter(
                             }
                         }
                     }
-                    launch { hear() }
+                    if (denied == null) launch { hear() }
                     launch { swipes() }
                     // Back on the glasses, or another app's window over ours: this reading is over. The first state
                     // is the one now, so a back before this point still counts.
@@ -282,12 +340,8 @@ class OwnPrompter(
             if (view.value.deaf) view.update { it.copy(deaf = false) }
         }
 
-        /** Whether the phone heard him a moment ago. */
-        private fun phoneHears() = phoneAt?.let { clock() - it < PHONE_MS } == true
-
         fun phoneHeard(text: String, final: Boolean) {
             if (gone) return
-            phoneAt = clock()
             if (view.value.deaf) view.update { it.copy(deaf = false) }
             heard(text, final)
         }
@@ -370,6 +424,9 @@ class OwnPrompter(
 
         /** How long after the phone last heard him the Display's own hearing counts again. */
         const val PHONE_MS = 10_000L
+
+        /** How long a refusal to hear him stands before the Display is asked again. */
+        const val DENIED_MS = 60 * 60_000L
         const val RESUME_MS = 60 * 60_000L
 
         /** Read to within this many words of the end: the next time is from the top. */

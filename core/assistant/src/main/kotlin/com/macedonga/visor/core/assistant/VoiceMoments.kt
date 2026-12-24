@@ -30,8 +30,8 @@ fun passing(error: Throwable): Boolean = when (error) {
     else -> false
 }
 
-// Connecting timed out too when there is no way out to the internet; only a read that did means a slow model.
-private fun Throwable.isReadTimeout() = this is SocketTimeoutException && message.orEmpty().contains("read", ignoreCase = true)
+// Connecting times out too when there is no way out to the internet, and says so; a read may say only "timeout".
+private fun Throwable.isReadTimeout() = this is SocketTimeoutException && !message.orEmpty().contains("connect", ignoreCase = true)
 
 /** What the glasses say about [trouble], in English: to Josh himself when [own], else to the one he helps. */
 fun troubleWords(trouble: Trouble, own: Boolean): String = if (own) {

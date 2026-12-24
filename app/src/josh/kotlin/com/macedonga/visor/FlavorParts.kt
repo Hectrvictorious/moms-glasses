@@ -126,6 +126,7 @@ fun startFlavor(app: Application, kit: KitHost) {
         firsts.edit().putBoolean("web_on_once", true).apply()
     }
     val glasses = JoshParts.glasses(app)
+    glasses.log = entry.log()::add
     glasses.phoneClaude = { PhoneClaude.open(app) }
     glasses.phoneDuet = { PhoneClaude.openDuet(app) }
     // Before the first connection, which offers Claude the tools: his phone's screen on the Display.

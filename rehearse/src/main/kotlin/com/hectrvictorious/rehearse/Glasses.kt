@@ -408,7 +408,7 @@ class Glasses(context: Context) {
 
     /** Puts the boat on the Display in its own window; the reason when it can't. */
     suspend fun showBoat(): String? {
-        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if (!display) return away()
         return runCatching { boatScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
 
@@ -418,7 +418,7 @@ class Glasses(context: Context) {
 
     /** Puts the phone's own screen on the Display in its own window; the reason when it can't. */
     suspend fun showPhoneScreen(): String? {
-        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if (!display) return away()
         return runCatching { phoneScreenWindow.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
 
@@ -560,7 +560,7 @@ class Glasses(context: Context) {
 
     /** Puts manuscript [id] on the Display's teleprompter; the reason when it can't. */
     suspend fun showSermon(id: String): String? {
-        if ((_link.value as? Link.Open)?.display != true) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if ((_link.value as? Link.Open)?.display != true) return away()
         val library = Library(app)
         val text = library.text(id) ?: return "That manuscript is gone."
         return runCatching { sermonScreen.show(library.titleOf(id, text), text) }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
@@ -572,7 +572,7 @@ class Glasses(context: Context) {
 
     /** Puts today's list on the Display in its own window; the reason when it can't. */
     suspend fun showLanding(): String? {
-        if (!display) return "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        if (!display) return away()
         if (_book.value == null) return "Link The Landing first."
         return runCatching { listScreen.show() }.exceptionOrNull()?.let { it.message ?: "The Display didn't take it." }
     }
@@ -586,8 +586,19 @@ class Glasses(context: Context) {
         say("trouble: $why")
     }
 
+    /** Why nothing can go on the Display now, and what to do about it. */
+    private fun away(): String = when {
+        !embedded -> "Turn on Connect to my glasses, and let Josh's Glasses use the Display, first."
+        _link.value is Link.Open -> "The glasses' screen isn't ready yet. Try again in a moment."
+        else -> "The glasses aren't connected. The app is looking for them: put them on, near your phone."
+    }
+
+    /** Where the notes go beside logcat: the glasses app's own log, the one Josh can send. */
+    @Volatile var log: ((String) -> Unit)? = null
+
     private fun say(what: String) {
         Log.i(TAG, what)
+        log?.invoke(what)
     }
 
     companion object {

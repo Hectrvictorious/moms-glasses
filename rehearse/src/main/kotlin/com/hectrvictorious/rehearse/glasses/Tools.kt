@@ -161,7 +161,7 @@ class GlassesTools(
         },
         ToolSpec {
             name = SERMON_SHOW
-            description = "Puts one of Josh's sermon manuscripts from Rehearse on the Display's teleprompter, where it " +
+            description = "Puts one of Josh's sermon manuscripts from his phone on the Display's teleprompter, where it " +
                 "keeps his place as he reads aloud. Without a title it shows the one he opened last."
             schema = schema("title" to prop("string", "Words from the sermon's title. Leave out for the last one opened."))
         },
@@ -333,11 +333,11 @@ class GlassesTools(
         val screen = prompter() ?: return NO_DISPLAY
         // Listing checks his sermons folder first, which may mean a trip to OneDrive.
         val all = withContext(Dispatchers.IO) { shelf.list() }
-        if (all.isEmpty()) return ToolReply("Rehearse has no manuscripts yet. Josh can share one to it from his phone.", error = true)
+        if (all.isEmpty()) return ToolReply("There are no sermons on the phone yet. Josh can add one in the app's Sermons tab.", error = true)
         val sermon = if (title.isBlank()) all.first() else when (val m = Match.find(title, all.map { Item(it.id, it.title, "", "", false, true) })) {
             is Match.One -> all.first { it.id == m.item.key }
             is Match.Several -> return ToolReply("Several manuscripts fit \"$title\": " + m.items.joinToString("; ") { "\"${it.title}\"" } + ".", error = true)
-            Match.None -> return ToolReply("No manuscript fits \"$title\". Rehearse has: " + all.take(8).joinToString("; ") { "\"${it.title}\"" } + ".", error = true)
+            Match.None -> return ToolReply("No manuscript fits \"$title\". There are: " + all.take(8).joinToString("; ") { "\"${it.title}\"" } + ".", error = true)
         }
         val text = shelf.text(sermon.id) ?: return ToolReply("That manuscript is gone from the phone.", error = true)
         screen.show(sermon.title, text)

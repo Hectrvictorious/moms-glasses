@@ -1,6 +1,7 @@
 package com.hectrvictorious.rehearse
 
 import com.hectrvictorious.rehearse.follow.Words
+import com.hectrvictorious.rehearse.glasses.Teleprompter
 import com.macedonga.visor.kit.KitException
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.ErrorCode
@@ -173,6 +174,36 @@ class OwnPrompterTest {
         assertTrue(refused.showing.value)
         refused.close()
         assertEquals(null, fake.display.prompter.value)
+    }
+
+    private fun refusing(meta: Teleprompter, metaMs: Long = 60_000) = OwnPrompter(
+        { visor }, scope, { said += it }, meta, clock = { now }, metaMs = { metaMs },
+        ears = { flow { throw KitException(ErrorCode.FAILED, "permission ASR denied", reason = "permission_denied") } },
+    )
+
+    @Test
+    fun refusedByMetasToTheWindowComesBackAndThePhoneMovesIt() = runBlocking {
+        connect()
+        val alone = refusing(object : Teleprompter {
+            override suspend fun show(title: String, text: String): Unit = throw IllegalStateException("no")
+            override suspend fun close() = Unit
+        })
+        alone.show(TITLE, SERMON)
+        until("our window back, saying so") { shown().any { it.text.orEmpty().startsWith("Not hearing you") } }
+        until("the phone knows why") { alone.trouble.value != null && alone.showing.value }
+        alone.hear("The Neighbor on the Road.", true)
+        until("on the second line") { amber() == "A made-up manuscript for the" }
+        alone.close()
+    }
+
+    @Test
+    fun metasTeleprompterDoesNotCountAsOpenForever() = runBlocking {
+        connect()
+        val refused = refusing(VisorPrompter({ visor }) { said += it }, metaMs = 300)
+        refused.show(TITLE, SERMON)
+        until("on Meta's teleprompter") { fake.display.prompter.value == SERMON }
+        until("counted as closed") { !refused.showing.value }
+        refused.close()
     }
 
     @Test

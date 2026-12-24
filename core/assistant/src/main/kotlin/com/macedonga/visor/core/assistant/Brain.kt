@@ -699,11 +699,13 @@ class Brain(
 
     /** [postOnce], asked again when the connection dropped or the server was busy: tools run here, so nothing is done twice. */
     private suspend fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+        val started = System.currentTimeMillis()
         for (wait in RETRY_WAITS_MS) {
             try {
                 return postOnce(url, headers, body)
             } catch (error: Exception) {
-                if (!passing(error)) throw error
+                // Not long: with no way out to the internet, that is what the wearer needs to hear.
+                if (!passing(error) || System.currentTimeMillis() - started > RETRY_FOR_MS) throw error
                 timing?.invoke("asking again after: ${error.message ?: error::class.simpleName}")
                 delay(wait)
             }
@@ -750,6 +752,7 @@ class Brain(
     private companion object {
         /** Before the second and the third try. */
         val RETRY_WAITS_MS = longArrayOf(500, 1_500)
+        const val RETRY_FOR_MS = 4_000L
         val CAMERA_WORD_SPACES = Regex("[\\s\\p{Z}]+")
         val CAMERA_WAKE_PREFIX = Regex("^hey meta(?:, ?| )")
 

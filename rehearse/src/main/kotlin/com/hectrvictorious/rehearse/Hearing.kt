@@ -174,7 +174,7 @@ class Hearing(private val context: Context, private val heard: (String, Boolean)
             // Silence, or nothing it could make out: listen on.
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> again(RESTART_MS)
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                giveUp("Rehearse needs the microphone to hear you.", needsMicrophone = true)
+                giveUp("Josh's Glasses needs the microphone to hear you.", needsMicrophone = true)
             }
             else -> {
                 if (where == Where.PHONE && error in PHONE_CANT) {

@@ -42,7 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** What happened, in order. It outlives the process: what ended it is often the question. */
@@ -75,11 +75,12 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
         // Debug builds mirror the log to logcat, so a run can be followed over adb.
         if (BuildConfig.DEBUG) Log.i("Visor", text)
         val line = LocalTime.now().format(TIME) + "  " + text
-        _lines.update { (it + line).takeLast(LIMIT) }
+        // As it is now: a line added before the file is written is appended after it, not written twice.
+        val all = _lines.updateAndGet { (it + line).takeLast(LIMIT) }
         writer.launch {
             runCatching {
                 // Appended line by line, and cut back to what the log holds every so often.
-                if (written++ % LIMIT == 0) kept.writeText(_lines.value.joinToString("\n", postfix = "\n")) else kept.appendText(line + "\n")
+                if (written++ % LIMIT == 0) kept.writeText(all.joinToString("\n", postfix = "\n")) else kept.appendText(line + "\n")
             }
         }
         file?.let { synchronized(it) { runCatching { it.appendText("${LocalDate.now()} $line\n") } } }

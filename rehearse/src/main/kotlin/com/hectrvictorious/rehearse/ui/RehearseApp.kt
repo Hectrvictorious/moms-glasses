@@ -224,7 +224,7 @@ private fun Shelf(model: Rehearsal) {
             item {
                 Text(
                     "Nothing here yet. Copy your sermon and press Paste, open it from your files, or share it to " +
-                        "Rehearse from Word (or from Google Docs: Share and export, Send a copy, Word).",
+                        "Josh's Glasses from Word (or from Google Docs: Share and export, Send a copy, Word).",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }

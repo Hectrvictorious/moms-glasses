@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -237,13 +239,19 @@ class Assistant(
                             if (!followUp || l.followUp.size != pieces) return@launch
                             val text = synchronized(l.followUp) { l.followUp.joinToString(" ").also { l.followUp.clear() } }
                             if (l.askedAt >= began - ASKED_SLACK_MS) return@launch say("The glasses asked this follow-up themselves")
-                            val sub = UUID.randomUUID().toString()
-                            say("Heard \"$text\" myself: a follow-up, answered as $sub")
-                            val start = netEvent(EV_START_OF_USER_SPEECH, ThriftWriter().str(1, sub).i64(2, startMs).done())
-                            runCatching { l.mux.send(checkNotNull(l.m0), start, messageType = MT_NET_EVENT) }
-                                .onFailure { return@launch say("The follow-up did not reach the glasses: ${it.message}") }
-                            l.claimed.add(sub)
-                            answer(l, sub, text, Visual.NONE)
+                            l.followUps.withLock {
+                                while (l.floor.speaking) delay(200)
+                                // While it waited, the glasses may have moved on.
+                                if (link !== l || interaction in l.closed) return@launch
+                                if (l.askedAt >= began - ASKED_SLACK_MS) return@launch say("A newer question came before this follow-up's turn")
+                                val sub = UUID.randomUUID().toString()
+                                say("Heard \"$text\" myself: a follow-up, answered as $sub")
+                                val start = netEvent(EV_START_OF_USER_SPEECH, ThriftWriter().str(1, sub).i64(2, startMs).done())
+                                runCatching { l.mux.send(checkNotNull(l.m0), start, messageType = MT_NET_EVENT) }
+                                    .onFailure { return@launch say("The follow-up did not reach the glasses: ${it.message}") }
+                                l.claimed.add(sub)
+                                answer(l, sub, text, Visual.NONE)
+                            }
                         }
                         // Nothing came from the glasses: the whole question was left to the server. Their own
                         // transcript comes only after their stream ends, so wait for that, and never answer the wake word.
@@ -252,7 +260,10 @@ class Assistant(
                             if (interaction !in l.partnerTurns) {
                                 // Glasses that leave every question to the server keep the microphone open (#170): no transcript of theirs is coming.
                                 if (withTimeoutOrNull(MIC_END_WAIT_MS) { ended.await() } != null) settle(lastWord)
-                                else say("The glasses kept their microphone open: answering without waiting for it")
+                                else {
+                                    say("The glasses kept their microphone open: answering without waiting for it")
+                                    withTimeoutOrNull(OPEN_MIC_WAIT_MS) { while (System.currentTimeMillis() - lastWord.get() < QUIET_MS) delay(100) }
+                                }
                             }
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
@@ -378,6 +389,14 @@ class Assistant(
     /** [text] without a wake phrase at its start, such as "Hey Meta," or "Хей, мета". */
     private fun withoutWakeWord(text: String): String = text.trim().replace(WAKE_WORD_START, "").trim()
 
+    /** [text] is a wake phrase with something after it: "Hey Meta, weather". */
+    private fun afterWake(text: String): Boolean {
+        val said = text.trim()
+        if (withoutWakeWord(said).let { it.isNotEmpty() && it != said }) return true
+        val plain = said.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        return CallAsks.withoutWake(plain, runCatching(wakePhrases).getOrDefault(emptyList())) != plain
+    }
+
     /** svc15 state for one Bluetooth session. */
     private inner class Link(val mux: DataXConnection) {
         // Whether the current turn is a session (SCI) one, which only plays streamed answers.
@@ -433,6 +452,15 @@ class Assistant(
         val closed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // The newest question.
         @Volatile var latest = ""
+            private set
+        private val asked: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+        /** [id] is the newest question, the first time it is named; later it may have been overtaken. */
+        fun ask(id: String) {
+            if (asked.add(id)) latest = id
+        }
+        // Follow-ups the phone hears are answered one after another: what it hears may be no question at all.
+        val followUps = Mutex()
         // The question the phase is about.
         @Volatile var phaseOf = ""
         val floor = OneVoice({ latest }, { say(it) })
@@ -1100,7 +1128,7 @@ class Assistant(
         }
         val transcript = m[2].asStruct()[1].asStruct()[1].asText()
         if (interaction.isEmpty() || !l.claimed.add(interaction)) return
-        l.latest = interaction
+        l.ask(interaction)
         l.askedAt = System.currentTimeMillis()
         if (m[11] !in FOLLOW_UP_INVOCATIONS) l.fresh.add(interaction)
         // In a session the request has its own id; the microphone's is the session's, and it is the same turn.
@@ -1174,7 +1202,7 @@ class Assistant(
             "IN:START_LIVE_AI" -> say("Live AI asked for; the glasses start it themselves")
             // "Hey Meta" and nothing after it: the glasses close the turn at once. With words after it, whatever the
             // glasses made of them, it is a question; a phrase of two or three words can be the wake word misheard.
-            "IN:WAKE_WORD" -> if (!onlyWake(transcript) && transcript.trim().split(Regex("\\s+")).size > 3) return false
+            "IN:WAKE_WORD" -> if (!onlyWake(transcript) && (transcript.trim().split(Regex("\\s+")).size > 3 || afterWake(transcript))) return false
             // Meta's server answers these with an action Visor cannot write; the phone starts and stops it itself.
             "IN:START_CONVERSATION_FOCUS", "IN:STOP_CONVERSATION_FOCUS", "IN:PAUSE_CONVERSATION_FOCUS", "IN:RESUME_CONVERSATION_FOCUS" -> {
                 say("Conversation focus: $intent")
@@ -1407,7 +1435,7 @@ class Assistant(
     ) {
         if (!awaitPartnerWake(l, interaction)) return
         // The glasses' own request can still come for a question the phone heard first: it is then the newest.
-        l.latest = interaction
+        l.ask(interaction)
         if (callsFirst && callAsked(l, interaction, transcript, visual, glasses, turn)) return
         val started = System.currentTimeMillis()
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
@@ -1627,7 +1655,7 @@ class Assistant(
         val text = reply.text
         update(sub) { it.copy(answer = text, problem = problem, modelMs = System.currentTimeMillis() - started, remembered = reply.remembered, actions = reply.actions) }
         try {
-            l.latest = sub
+            l.ask(sub)
             deliver(l, sub, question, text, live = true)
         } catch (error: Exception) {
             say("Live AI: the answer did not reach the glasses: ${error.message}")
@@ -2093,6 +2121,8 @@ class Assistant(
         const val HEARD_WAIT_MS = 8_000L
         // Glasses that never close their microphone time out on a longer wait (#170).
         const val MIC_END_WAIT_MS = 4_000L
+        // How long someone still talking then is waited for.
+        const val OPEN_MIC_WAIT_MS = 8_000L
         const val SESSION_USE_CASE = 7L
         const val LIVE_AI_USE_CASE = 3L
         const val REMOTE_SUCCESS = 12L

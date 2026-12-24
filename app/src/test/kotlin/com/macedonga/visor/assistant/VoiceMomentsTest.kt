@@ -19,6 +19,7 @@ class VoiceMomentsTest {
         assertEquals(Trouble.OFFLINE, troubleOf(UnknownHostException("api.anthropic.com")))
         assertEquals(Trouble.OFFLINE, troubleOf(SocketTimeoutException("failed to connect to api.anthropic.com after 5000ms")))
         assertEquals(Trouble.SLOW, troubleOf(SocketTimeoutException("Read timed out")))
+        assertEquals(Trouble.SLOW, troubleOf(SocketTimeoutException("timeout")))
         assertEquals(Trouble.KEY, troubleOf(ModelRefused(401, "invalid x-api-key", Refusal.KEY)))
         assertEquals(Trouble.CREDIT, troubleOf(ModelRefused(400, "credit balance is too low", Refusal.CREDIT)))
         assertEquals(Trouble.BUSY, troubleOf(ModelRefused(529, "Overloaded", null)))
