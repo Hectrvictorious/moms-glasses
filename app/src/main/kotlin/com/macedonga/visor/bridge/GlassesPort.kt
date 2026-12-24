@@ -82,7 +82,8 @@ class RealGlasses @Inject constructor(
                 HearingRun.UNKNOWN -> null
             },
             keep = keeper.note.value.name.lowercase(),
-            boost = features.focus.value.second,
+            // What the glasses say, since a swipe on them changes it; else what was chosen here.
+            boost = hearing.state.value.volume ?: features.focus.value.second,
             battery = battery?.percent?.toInt(),
             charging = battery?.charging,
         )

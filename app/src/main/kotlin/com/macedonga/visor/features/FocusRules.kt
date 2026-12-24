@@ -57,6 +57,10 @@ class FocusRules {
     var note = KeepNote.NO_LINK
         private set
 
+    /** Focus is on for the first time since the glasses went on, so its sound is due: true once per wearing. */
+    fun soundDue(): Boolean = (soundOwed && note == KeepNote.ON).also { if (it) soundOwed = false }
+
+    private var soundOwed = false
     private var ready = false
     private var readyAt = 0L
     private var lostAt = 0L
@@ -292,6 +296,7 @@ class FocusRules {
 
     private fun newWearing(now: Long) {
         wearing = true
+        soundOwed = true
         heldOff = false
         gaveUp = false
         bounces = 0

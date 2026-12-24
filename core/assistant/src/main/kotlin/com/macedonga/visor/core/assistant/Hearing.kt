@@ -266,6 +266,26 @@ class Hearing(private val connection: GlassesConnection) : Responder {
         _state.update { it.copy(style = style, volume = v) }
     }
 
+    /** The style and volume chosen while the glasses are away: shown until they say, and sent when they are next put on. */
+    fun expect(style: FocusStyle, volume: Int) = _state.update { it.copy(style = style, volume = volume.coerceIn(MIN_VOLUME, MAX_VOLUME)) }
+
+    /** What the wearer asked of hearing help by voice. Louder and softer last until the glasses are next put on. */
+    fun carryOut(ask: HearingAsk) = when (ask) {
+        HearingAsk.FULL -> {
+            tune(FocusStyle.BOOSTED, MAX_VOLUME)
+            startUnlessOn(FocusStyle.BOOSTED)
+        }
+        HearingAsk.SOFTER -> tune(FocusStyle.STANDARD, 0)
+        HearingAsk.ON -> startUnlessOn(state.value.style)
+        HearingAsk.OFF -> stop()
+    }
+
+    // Paused by the glasses, as while they take a question, it comes back by itself; stopped by hand it does not.
+    private fun startUnlessOn(style: FocusStyle?) {
+        val run = state.value.run
+        if (run != HearingRun.ON && run != HearingRun.PAUSED) start(style)
+    }
+
     private fun sendHearing(type: Int, payload: ByteArray) {
         connection.submit { mux ->
             val open = channel?.takeIf { it.first === mux }?.second
