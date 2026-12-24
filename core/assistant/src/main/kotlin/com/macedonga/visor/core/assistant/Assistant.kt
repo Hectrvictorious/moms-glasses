@@ -240,9 +240,11 @@ class Assistant(
                             val text = synchronized(l.followUp) { l.followUp.joinToString(" ").also { l.followUp.clear() } }
                             if (l.askedAt >= began - ASKED_SLACK_MS) return@launch say("The glasses asked this follow-up themselves")
                             l.followUps.withLock {
-                                while (l.floor.speaking) delay(200)
+                                withTimeoutOrNull(TURN_WAIT_MS) { while (answering(l)) delay(200) }
+                                    ?: return@launch say("A follow-up waited too long for its turn; dropped")
                                 // While it waited, the glasses may have moved on.
                                 if (link !== l || interaction in l.closed) return@launch
+                                if (l.listening.orEmpty().let { it.isNotEmpty() && it != micInteraction }) return@launch say("A newer question came before this follow-up's turn")
                                 if (l.askedAt >= began - ASKED_SLACK_MS) return@launch say("A newer question came before this follow-up's turn")
                                 val sub = UUID.randomUUID().toString()
                                 say("Heard \"$text\" myself: a follow-up, answered as $sub")
@@ -666,6 +668,10 @@ class Assistant(
     private fun rest(l: Link, interaction: String) {
         if (l.phaseOf == interaction) setPhase(l, AssistantPhase.LISTENING)
     }
+
+    // A question is being answered, or the glasses sent one so lately that its answer may not have begun.
+    private fun answering(l: Link): Boolean = l.floor.speaking || phase.value == AssistantPhase.THINKING ||
+        phase.value == AssistantPhase.SPEAKING || System.currentTimeMillis() - l.askedAt < INTENT_WAIT_MS + 1_000
 
     /** An answer is being spoken, as far as the phone can tell. */
     val speaking: Boolean get() = link?.floor?.speaking == true
@@ -2123,6 +2129,8 @@ class Assistant(
         const val MIC_END_WAIT_MS = 4_000L
         // How long someone still talking then is waited for.
         const val OPEN_MIC_WAIT_MS = 8_000L
+        // How long a follow-up waits for the answer before it.
+        const val TURN_WAIT_MS = 60_000L
         const val SESSION_USE_CASE = 7L
         const val LIVE_AI_USE_CASE = 3L
         const val REMOTE_SUCCESS = 12L

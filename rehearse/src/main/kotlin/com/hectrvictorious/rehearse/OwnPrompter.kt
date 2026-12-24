@@ -90,6 +90,7 @@ class OwnPrompter(
                 throw x
             } catch (x: Exception) {
                 say("prompter: Meta's own didn't show (${x.message}); ours it is, the phone hears")
+                runCatching { fallback.close() }
             }
         }
         val from = resumeAt(text, manuscript.words.size)
