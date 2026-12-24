@@ -14,6 +14,7 @@ import java.net.URL
 import java.text.Normalizer
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Collections
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
@@ -48,6 +49,14 @@ data class Reply(
     val text: String, val remembered: List<String> = emptyList(), val actions: List<ToolAction> = emptyList(), val ends: Boolean = false,
 )
 
+/** What is said when the tools did it all and no words came with it. */
+internal const val DONE = "Done."
+
+/** Every tool worked and did something, rather than look something up that the wearer still has to hear. */
+internal fun List<ToolAction>.didAll() = isNotEmpty() && all { it.ok && DOES.containsMatchIn(it.what) }
+
+private val DOES = Regex("_(show|close|clear|add|check_off)$")
+
 /**
  * What one answer may use and what it did with it; [photo] is the glasses' JPEG that came with the question, [canEnd]
  * whether the model may end the conversation.
@@ -57,9 +66,9 @@ private class Turn(
     val capturePhoto: (suspend () -> ByteArray?)? = null,
     val cameraAction: (suspend (CameraAction) -> Boolean)? = null,
     val apps: List<AppTool> = emptyList(),
+    val actions: MutableList<ToolAction> = ArrayList(),
 ) {
     val remembered = ArrayList<String>()
-    val actions = ArrayList<ToolAction>()
     // Apps' tools by the name the model sees, which [Brain.specs] gives them.
     val appNames = HashMap<String, AppTool>()
     var ends = false
@@ -123,7 +132,8 @@ class Brain(
 
     /**
      * The answer to [question] after [past], with [image] (a JPEG) when the glasses sent one; [canEnd] offers the
-     * end_conversation tool. Throws on any failure.
+     * end_conversation tool. [actions] takes what the tools do as they do it, to know when the answer itself fails. Throws on
+     * any failure.
      */
     suspend fun answer(
         question: String,
@@ -136,6 +146,7 @@ class Brain(
         canEnd: Boolean = false,
         capturePhoto: (suspend () -> ByteArray?)? = null,
         cameraAction: (suspend (CameraAction) -> Boolean)? = null,
+        actions: MutableList<ToolAction> = Collections.synchronizedList(ArrayList()),
     ): Reply = withContext(Dispatchers.IO) {
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (cameraAction != null && audience == Audience.GLASSES) {
@@ -162,7 +173,7 @@ class Brain(
         } catch (_: Exception) {
             Toolbox(emptyList(), "")
         }
-        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools())
+        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), actions)
         val system = (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) " The glasses are set to ${locale.getDisplayLanguage(Locale.ENGLISH)}." else "") +
@@ -185,6 +196,8 @@ class Brain(
             ask(c, system, recent, question, image, tokens, false, turn, quick = audience == Audience.GLASSES).also { store.markCannotSearch(c) }
         }
         val text = (if (search) spoken(said) else said).replace(VISOR_NOTE, "").trim()
+        // A model that did what was asked may have nothing to add.
+        if (text.isEmpty() && turn.actions.didAll()) return@withContext Reply(DONE, turn.remembered, turn.actions, turn.ends)
         check(text.isNotEmpty()) { "the model gave an empty answer" }
         Reply(text, turn.remembered, turn.actions, turn.ends)
     }

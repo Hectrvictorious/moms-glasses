@@ -1404,17 +1404,25 @@ class Assistant(
                 .takeIf { l.foreign },
         ).joinToString(" ")
         val waiting = scope.launch { holdOn(l, interaction) }
+        val did: MutableList<ToolAction> = Collections.synchronizedList(ArrayList())
         val reply = try {
             // The glasses give up after their processing timeout; speech and streaming need the last seconds of it.
             val budget = (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
             val left = (budget - (System.currentTimeMillis() - started)).coerceAtLeast(MIN_MODEL_MS)
             withTimeout(left) {
                 brain.answer(transcript, spoken(l), pastOf(turn), image, note, glasses = glasses,
-                    canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn)
+                    canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn, actions = did)
             }
         } catch (error: Exception) {
-            problem = error.why()
-            Reply(fallback(spoken(l)))
+            val acted = synchronized(did) { did.toList() }
+            if (acted.didAll()) {
+                // What was asked for is done; only the words about it failed.
+                say("The model did it but did not finish its answer: ${error.why()}")
+                Reply(DONE, actions = acted)
+            } else {
+                problem = error.why()
+                Reply(fallback(spoken(l)))
+            }
         }
         val text = reply.text
         val diaryText = text.ifEmpty { reply.actions.asAnswer() }

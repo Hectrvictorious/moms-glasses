@@ -261,7 +261,7 @@ private fun Answer(turn: TurnRecord, shown: Int, waiting: Boolean) {
     when {
         turn.problem == ON_GLASSES -> Text(stringResource(R.string.meta_ai_on_glasses), style = Visor.type.label, color = colors.textTertiary)
         (turn.problem.isNotEmpty() && turn.problem != ANSWER_TOO_LATE) || (turn.answer.isEmpty() && !waiting) ->
-            Text(stringResource(R.string.meta_ai_unanswered), style = Visor.type.label, color = colors.textTertiary)
+            Text(stringResource(R.string.meta_ai_unanswered) + if (turn.problem.isEmpty()) "" else " (${turn.problem.take(200)})", style = Visor.type.label, color = colors.textTertiary)
         turn.answer.isEmpty() -> Thinking()
         else -> {
             // A turn that only acted keeps its actions' names as its answer.
