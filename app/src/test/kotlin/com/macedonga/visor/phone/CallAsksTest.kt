@@ -216,8 +216,16 @@ class CallAsksTest {
         }
         assertEquals(CallAsk("911", emergency = true), parsed("Call 911, my husband fell"))
         assertEquals(CallAsk("911", emergency = true), parsed("call nine one one I can't get up"))
-        for (said in listOf("I need the police station", "I need help", "I fell yesterday", "Call the police station", "call my emergency contact", "call the police department")) {
+        for (said in listOf("I need the police station", "I need the police report", "get the fire department calendar", "I need help", "I fell yesterday", "Call the police station", "call my emergency contact", "call the police department")) {
             assertFalse(said, parsed(said)?.emergency == true)
+        }
+        assertEquals(CallAsk("", emergency = true), parsed("Call the police, report a break-in"))
+    }
+
+    @Test
+    fun askedForWithHelpMe() {
+        for (said in listOf("help me call Josh", "help me ring Josh", "can you help me call Josh?", "Super Twila, help me call Josh")) {
+            assertEquals(said, "josh", CallAsks.parse(said, listOf("Super Twila"))?.who?.lowercase())
         }
     }
 

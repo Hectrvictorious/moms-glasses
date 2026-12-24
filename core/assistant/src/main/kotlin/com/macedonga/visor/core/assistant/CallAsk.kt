@@ -135,7 +135,7 @@ object CallAsks {
 
     private fun read(s: String): CallAsk? {
         if (s.isEmpty()) return null
-        EMERGENCY.matchEntire(s)?.let { m ->
+        EMERGENCY.matchEntire(s)?.takeIf { !NOT_EMERGENCY.containsMatchIn(s) }?.let { m ->
             val spoken = m.groupValues[1]
             return CallAsk(if (spoken.any(Char::isDigit) || spoken.startsWith("nine")) "911" else "", emergency = true)
         }
@@ -372,8 +372,8 @@ object CallAsks {
             "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay|well|oh|dear|maybe|can i|could i|may i|" +
             "i think|i think i'd like to|i'd love to|i was hoping to|i was hoping you could|i was wondering if you could|" +
             "i wonder if you could|i was wondering if i could|do you think you could|do you suppose you could|would you mind|" +
-            "help|i fell(?: down)?|i've fallen(?: down)?|" +
-            "be able to|are you able to|are you there|try to|try and|help me) ",
+            "help(?: me)?|i fell(?: down)?|i've fallen(?: down)?|" +
+            "be able to|are you able to|are you there|try to|try and) ",
     )
     private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
     private val VERB = Regex("^(?:(?:call|phone|ring|dial|telephone)(?: up)? )+(.+)$")
@@ -423,6 +423,11 @@ object CallAsks {
             "(?:call|phone|ring|dial|send|get|i need|i want|we need)(?: me| us| for)? (?:an? |the )?(ambulance|police|cops|fire department|fire brigade|firemen|" +
             "fire service|paramedics|emergency services|emergency|emergency number|911|9-1-1|9 1 1|nine one one|nine eleven)" +
             "(?! (?:station|department|contacts?|room|number|vet|non|chief|officer|\\d)\\b)(?: .*)?$",
+    )
+    // "I need the police report", but not "call the police, report a break-in".
+    private val NOT_EMERGENCY = Regex(
+        "^(?:get|i need|i want|we need)(?: me| us| for)? (?:an? |the )?(?:ambulance|police|fire department|fire service|emergency) " +
+            "(?:reports?|records?|calendar|schedule|blotter|scanner|bill|fundraiser|supper|auction)\\b",
     )
     private val WHATSAPP = Regex(" (?:on|with|using|via|over|through|in) whatsapp$")
     private val OTHER_APP = Regex(

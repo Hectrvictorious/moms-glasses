@@ -234,7 +234,7 @@ class HandsetTools(
             }
         }
         "messages" -> messages(input.optString("from").trim()) to null
-        "notifications" -> noticesRead(messaging()?.notices(), input.optString("app").trim()) to null
+        "notifications" -> noticesRead(messaging()?.notices(), input.optString("app").trim(), own) to null
         "location" -> handset.location().let { ToolResult(it.text, it.failed) to null }
         "weather" -> handset.weather(input.optString("town").trim()).let { ToolResult(it.text, it.failed) to null }
         "phone_status" -> handset.status().let { ToolResult(it.text, it.failed) to null }

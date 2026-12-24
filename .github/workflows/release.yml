@@ -80,6 +80,8 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             name="${GITHUB_REF_NAME#v}"
@@ -98,11 +100,24 @@ jobs:
           fi
           # 1.2.3 -> 10203, so every later version installs over the one before.
           code=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          suffix="${BASH_REMATCH[4]}"
+          # Published at once it goes to her phone, so only a full version newer than the one she can have.
+          if [ "$PUBLISH" = "true" ]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if ! [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "error: the latest release, '$latest', is not one of Super Twila's" >&2
+              exit 1
+            fi
+            if [ -n "$suffix" ] || (( code <= BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] )); then
+              echo "error: $name is not newer than $latest" >&2
+              exit 1
+            fi
+          fi
           {
             echo "name=$name"
             echo "code=$code"
             echo "draft=$draft"
-            echo "prerelease=$([ -n "${BASH_REMATCH[4]}" ] && echo true || echo false)"
+            echo "prerelease=$([ -n "$suffix" ] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
@@ -136,7 +151,7 @@ jobs:
           done
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/visor-release.p12"
 
-      - name: Build the release APKs
+      - name: Build and test the release APKs
         env:
           VISOR_KEYSTORE: ${{ runner.temp }}/visor-release.p12
           VISOR_KEYSTORE_PASSWORD: ${{ secrets.VISOR_KEYSTORE_PASSWORD }}
@@ -146,7 +161,7 @@ jobs:
           VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
-        run: ./gradlew :app:assembleTwilaRelease :helper:assembleRelease
+        run: ./gradlew :app:testTwilaDebugUnitTest :app:assembleTwilaRelease :helper:assembleRelease
 
       - name: Check the signatures and name the APKs
         env:

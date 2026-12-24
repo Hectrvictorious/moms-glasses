@@ -15,8 +15,8 @@ private val NOTIFICATIONS = Regex(
 )
 
 /** What the model reads for "read my notifications": [notices] (null when they can't be seen), of [app] only when given. */
-fun noticesRead(notices: List<Notice>?, app: String): ToolResult {
-    if (notices == null) return ToolResult(NO_ACCESS, true)
+fun noticesRead(notices: List<Notice>?, app: String, own: Boolean = false): ToolResult {
+    if (notices == null) return ToolResult(notAllowed(own, "see the phone's notifications", "Notification access"), true)
     val theirs = notices.filter { app.isEmpty() || it.app.contains(app, true) || it.title.contains(app, true) }
     val (quiet, loud) = theirs.partition { it.quiet }
     // Named, a quiet app is read in full; else only its name, so the news isn't lost among the weather and the sync.
@@ -36,8 +36,6 @@ fun noticesRead(notices: List<Notice>?, app: String): ToolResult {
 
 private const val MAX_READ = 15
 private const val MAX_TEXT = 300
-private const val NO_ACCESS = "The app cannot see the phone's notifications. Tell the wearer to allow Notification access in the " +
-    "glasses app, Settings > Phone access."
 
 /** "2:02 PM" today, else "Mon 9 Nov 2:02 PM". */
 private fun clock(time: Long): String {

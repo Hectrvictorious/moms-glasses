@@ -74,7 +74,8 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
     fun add(text: String) {
         // Debug builds mirror the log to logcat, so a run can be followed over adb.
         if (BuildConfig.DEBUG) Log.i("Visor", text)
-        val line = LocalTime.now().format(TIME) + "  " + text
+        // One entry, one line: read back from the file, the rest of it would pass for an entry of its own.
+        val line = LocalTime.now().format(TIME) + "  " + text.replace(BREAKS, " ")
         // As it is now: a line added before the file is written is appended after it, not written twice.
         val all = _lines.updateAndGet { (it + line).takeLast(LIMIT) }
         writer.launch {
@@ -95,6 +96,7 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
 
     private companion object {
         const val LIMIT = 1000
+        val BREAKS = Regex("[\\r\\n]+")
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
     }
 }

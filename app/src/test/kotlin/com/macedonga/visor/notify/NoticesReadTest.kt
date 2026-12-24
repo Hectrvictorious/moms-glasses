@@ -34,6 +34,8 @@ class NoticesReadTest {
     fun noneAndNoAccess() {
         assertEquals("No notifications on the phone now.", noticesRead(emptyList(), "").text)
         assertTrue(noticesRead(null, "").isError)
+        assertTrue("Josh can turn on Notification access" in noticesRead(null, "").text)
+        assertTrue("Tell the wearer to turn on Notification access" in noticesRead(null, "", own = true).text)
         val many = noticesRead(List(20) { mail }, "").text
         assertTrue(many, "20 on the phone now" in many && "5 older ones are not listed." in many)
     }
