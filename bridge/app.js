@@ -623,7 +623,8 @@ const ALL_AROUND = {
 function rows(r) {
   const out = [];
   const link = { connected: ['Connected', 'good'], connecting: ['Connecting', 'warn'], off: ['Not connected', 'bad'], none: ['No glasses set up', 'bad'] }[r.link] || ['Unknown', ''];
-  out.push(['Glasses', link[0], link[1]]);
+  const away = r.linkedAt ? `Last connected ${ago(r.linkedAt)}.` : '';
+  out.push(['Glasses', link[0], link[1], r.bluetooth === false ? `Bluetooth is off on her phone. ${away}` : away]);
   if (r.worn != null) out.push(['Wearing them', r.worn ? 'Yes' : 'No', '']);
   const focus = { on: ['On', 'good'], paused: ['Paused', 'warn'], off: ['Off', ''] }[r.focus] || ['Unknown', ''];
   out.push(['Hearing help', focus[0], TROUBLE.has(r.keep) ? 'bad' : focus[1], KEEP[r.keep]]);

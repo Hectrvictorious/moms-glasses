@@ -696,7 +696,11 @@ with sync_playwright() as p:
         tell("GLASSES", "--es", "keep", "switched_off")
         tell("WOKE", "--es", "phrases", "'Hey SuperTwyla,hey muse'")
         press("get_ready", "Her settings are right now. Hearing help is all the way up.")
-        wait_log("Pretend glasses said: Josh put your glasses app's settings right.", 30)
+        wait_log("Pretend glasses said: Josh turned your hearing help all the way up. If it's too loud, just ask me to turn it down.", 30)
+        # The switch is seen, and put right, with the glasses away too.
+        tell("GLASSES", "--es", "link", "off", "--es", "keep", "no_link", "--ez", "keep_on", "false")
+        press("get_ready", "Her settings are right now.")
+        tell("GLASSES", "--es", "link", "connected", "--es", "keep", "on")
         press("get_ready", "Her settings were already right.")
         rows = page.locator("#rows")
         expect(rows).to_contain_text("Hey SuperTwyla", timeout=SLOW)
@@ -712,10 +716,12 @@ with sync_playwright() as p:
     step("hearing help on: answered", lambda: press("focus_on", "Asked the glasses to turn hearing help on."))
     step("hearing help on: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned your hearing help on.", 30))
 
-    tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false")
+    tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false", "--ez", "bluetooth", "false")
     # His page still reads her reports: it shows what the tab's Check now brought.
     step("glasses away: check now shows it, on his page too", lambda: (press("check", "Sent the latest."), TAB.rows_say("Not connected"),
-                                                                        expect(page.locator("#rows")).to_contain_text("Not connected", timeout=SLOW)))
+                                                                        expect(page.locator("#rows")).to_contain_text("Bluetooth is off on her phone. Last connected", timeout=SLOW)))
+    step("reconnect with Bluetooth off: says so", lambda: press("reconnect", "Bluetooth is off on her phone"))
+    tell("GLASSES", "--ez", "bluetooth", "true")
     step("reconnect: answered and done", lambda: (press("reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
 
     def her_log():

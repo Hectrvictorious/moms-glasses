@@ -106,7 +106,8 @@ class CallAsksTest {
             "Have you seen my phone?", "My phone is missing", "My phone seems to have disappeared", "I think I lost my phone",
             "Could you help me find my phone?", "I'm looking for my phone", "I've lost my cell phone, can you help me find it?",
             "Ring my phone", "Call my phone", "Can you make my phone ring", "Where could my phone be", "Where on earth is that phone",
-            "I seem to have lost my phone. I can't find it.", "Do you know where my phone is?",
+            "I seem to have lost my phone. I can't find it.", "Do you know where my phone is?", "What did I do with my phone",
+            "Where did my phone go", "I set my phone down somewhere", "My phone's missing", "Where has my phone gotten to",
         )) {
             assertTrue(said, CallAsks.lostPhone(said, wake))
             assertNull(said, CallAsks.parse(said, wake))
@@ -133,9 +134,31 @@ class CallAsksTest {
         }
         // Only hints, or not a call: the model asks.
         for (said in listOf(
-            "I haven't heard from Josh in a while", "I should call Josh", "I talked to Josh",
+            "I haven't heard from Josh in a while", "I talked to Josh",
             "I want to talk about the weather", "I'd like to speak to someone",
         )) {
+            assertNull(said, CallAsks.parse(said, wake))
+        }
+    }
+
+    @Test
+    fun withMoreAfterTheName() {
+        val wake = listOf("Super Twila")
+        for ((said, name) in listOf(
+            "Super Twila, ring Josh, I fell" to "josh", "call Josh, I need help" to "josh", "ring Josh for me would you" to "josh",
+            "Super Twila, call Josh Greene, I can't get up" to "josh greene", "call Josh it's an emergency right now please hurry" to "josh",
+            "call my son I need him to come over here" to "my son",
+        )) {
+            val ask = CallAsks.parse(said, wake)
+            assertEquals(said, name, ask?.let { CallAsks.nameOnly(it.who) ?: it.who })
+        }
+        for (said in listOf(
+            "hey ring Josh", "hello, ring Josh", "get me Josh", "I should call Josh", "I need Josh", "ring ring Josh", "Super Twila, I better call Josh",
+        )) {
+            assertEquals(said, CallAsk("josh"), CallAsks.parse(said, wake))
+        }
+        assertNull(CallAsks.nameOnly("josh greene"))
+        for (said in listOf("I need milk", "get me a glass of water", "I need help with my glasses", "Call Josh and tell him I'm running late")) {
             assertNull(said, CallAsks.parse(said, wake))
         }
     }

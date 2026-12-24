@@ -108,6 +108,11 @@ class Hearing(private val connection: GlassesConnection) : Responder {
     var stoppedAt = 0L
         private set
 
+    /** When someone last asked for it to be on: a button, or a voice command. */
+    @Volatile
+    var askedAt = 0L
+        private set
+
     /** When the glasses last sent the hearing app's sound level, which they do while it runs; 0 before they ever have. */
     @Volatile
     var soundAt = 0L
@@ -269,19 +274,30 @@ class Hearing(private val connection: GlassesConnection) : Responder {
     /** The style and volume chosen while the glasses are away: shown until they say, and sent when they are next put on. */
     fun expect(style: FocusStyle, volume: Int) = _state.update { it.copy(style = style, volume = volume.coerceIn(MIN_VOLUME, MAX_VOLUME)) }
 
-    /** What the wearer asked of hearing help by voice. Louder and softer last until the glasses are next put on. */
-    fun carryOut(ask: HearingAsk) = when (ask) {
-        HearingAsk.FULL -> {
-            tune(FocusStyle.BOOSTED, MAX_VOLUME)
-            startUnlessOn(FocusStyle.BOOSTED)
-        }
-        HearingAsk.SOFTER -> tune(FocusStyle.STANDARD, 0)
-        HearingAsk.ON -> startUnlessOn(state.value.style)
-        HearingAsk.OFF -> stop()
+    /** Someone wants it on, so a stop by hand or a refusal before now no longer counts. */
+    fun asked() {
+        askedAt = System.currentTimeMillis()
     }
 
-    // Paused by the glasses, as while they take a question, it comes back by itself; stopped by hand it does not.
+    /** What the wearer asked of hearing help by voice, done; the words to say. Louder and softer last until the glasses are next put on. */
+    fun carryOut(ask: HearingAsk): String {
+        val now = state.value
+        val to = hearingChange(ask, now.style ?: FocusStyle.STANDARD, now.volume ?: DEFAULT_VOLUME)
+        when (ask) {
+            HearingAsk.OFF -> stop()
+            HearingAsk.ON -> startUnlessOn(now.style)
+            HearingAsk.FULL -> {
+                tune(to.style, to.volume)
+                startUnlessOn(to.style)
+            }
+            else -> tune(to.style, to.volume)
+        }
+        return to.words
+    }
+
+    // Paused, as while the glasses take a question, it is brought back by what keeps it on.
     private fun startUnlessOn(style: FocusStyle?) {
+        asked()
         val run = state.value.run
         if (run != HearingRun.ON && run != HearingRun.PAUSED) start(style)
     }

@@ -34,8 +34,22 @@ class VoiceHealthTest {
         assertEquals(VoiceDay(woke = 6, silent = 1, answered = 3, failed = 1, seconds = 6), day.copy(trouble = null, troubleAt = null))
         assertEquals("busy", day.trouble)
         // Once a later question works, the trouble is over.
-        assertNull(voiceDay(turns + turn(1, "yes"), wakes, now).trouble)
+        assertNull(voiceDay(turns + turn(1, "yes", modelMs = 3_000), wakes, now).trouble)
         assertEquals(VoiceDay(), voiceDay(emptyList(), emptyList(), now))
+    }
+
+    @Test
+    fun aCallDoesNotHideADeadKeyAndANewKeyClearsIt() {
+        val refused = turn(60, "Sorry.", "the model answered 401: authentication_error")
+        val day = voiceDay(listOf(refused, turn(10, "Calling Josh Greene.")), emptyList(), now)
+        assertEquals("key", day.trouble)
+        assertEquals(0, day.answered)
+        val since = voiceDay(listOf(refused), emptyList(), now, keyAt = now - 5 * minute)
+        assertNull(since.trouble)
+        assertEquals(0, since.failed)
+        // Refused again after it, or failed for another reason: said.
+        assertEquals("key", voiceDay(listOf(refused, turn(1, "Sorry.", "the model answered 401: authentication_error")), emptyList(), now, now - 5 * minute).trouble)
+        assertEquals("busy", voiceDay(listOf(turn(60, "Sorry.", "the model answered 529: overloaded")), emptyList(), now, now - 5 * minute).trouble)
     }
 
     @Test

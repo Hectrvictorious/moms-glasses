@@ -13,6 +13,10 @@ data class Report(
     val app: String? = null,
     /** "connected", "connecting", "off" or "none" (no glasses set up). */
     val link: String? = null,
+    /** When the glasses were last connected, while they aren't; null when never. */
+    val linkedAt: Long? = null,
+    /** Bluetooth is on in her phone. Off, nothing can connect. */
+    val bluetooth: Boolean? = null,
     val worn: Boolean? = null,
     /** Conversation focus: "on", "paused" or "off". */
     val focus: String? = null,

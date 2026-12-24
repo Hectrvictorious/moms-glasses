@@ -1121,8 +1121,14 @@ class Assistant(
             "IN:START_CONVERSATION_FOCUS", "IN:STOP_CONVERSATION_FOCUS", "IN:PAUSE_CONVERSATION_FOCUS", "IN:RESUME_CONVERSATION_FOCUS" -> {
                 say("Conversation focus: $intent")
                 when (intent) {
-                    "IN:START_CONVERSATION_FOCUS" -> hearing.start(null)
-                    "IN:RESUME_CONVERSATION_FOCUS" -> hearing.resume()
+                    "IN:START_CONVERSATION_FOCUS" -> {
+                        hearing.asked()
+                        hearing.start(null)
+                    }
+                    "IN:RESUME_CONVERSATION_FOCUS" -> {
+                        hearing.asked()
+                        hearing.resume()
+                    }
                     else -> hearing.stop()
                 }
             }
@@ -1512,11 +1518,13 @@ class Assistant(
     /** Hearing help turned up, down, on or off, without the model. False when [transcript] says something else. */
     private suspend fun hearingAsked(l: Link, interaction: String, transcript: String, turn: String): Boolean {
         if (interaction in l.partnerTurns || spoken(l).language != "en") return false
-        val ask = HearingAsks.parse(transcript, runCatching(wakePhrases).getOrDefault(emptyList())) ?: return false
-        hearing.carryOut(ask)
+        val h = hearing.state.value
+        val running = h.run != HearingRun.OFF && h.cause != HearingCause.MUSIC && h.cause != HearingCause.STREAMING_AUDIO
+        val ask = HearingAsks.parse(transcript, runCatching(wakePhrases).getOrDefault(emptyList()), running) ?: return false
+        val words = hearing.carryOut(ask)
         say("Hearing help asked for by voice: ${ask.name.lowercase(Locale.ROOT)}")
         if (turn == interaction) record(TurnRecord(interaction, System.currentTimeMillis(), transcript))
-        speakFixed(l, interaction, transcript, turn, ask.words, listen = false)
+        speakFixed(l, interaction, transcript, turn, words, listen = false)
         return true
     }
 

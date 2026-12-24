@@ -17,7 +17,7 @@ class PretendGlasses(private val log: EventLog) : GlassesPort {
     override fun now(): GlassesNow = state
 
     override fun startFocus() {
-        state = state.copy(focus = "on", keep = "on")
+        state = state.copy(focus = "on", keep = "on", keepOn = true)
         log.add("Pretend glasses: hearing help on")
     }
 
@@ -27,7 +27,7 @@ class PretendGlasses(private val log: EventLog) : GlassesPort {
     }
 
     override fun hearingReady() {
-        state = state.copy(keep = "on", boost = 2, style = "boosted")
+        state = state.copy(keep = if (state.linked) "on" else state.keep, keepOn = true, boost = 2, style = "boosted")
         log.add("Pretend glasses: hearing help kept on, all the way up")
     }
 

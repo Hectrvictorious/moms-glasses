@@ -165,7 +165,7 @@ private fun FocusNow(hearing: HearingState, standing: Standing, busy: Boolean, m
         !allowed -> R.string.cf_allow_now to { model.features.set(feature, true) }
         run == HearingRun.ON -> R.string.cf_stop to model.hearing::stop
         paused -> R.string.cf_resume to model.hearing::resume
-        else -> R.string.cf_start_now to model.features::startFocus
+        else -> R.string.cf_start_now to model.features::askFocus
     }
     NowCard(
         VisorIcons.Ear, lit = run == HearingRun.ON, title = stringResource(title), sub = sub, warn = warn,

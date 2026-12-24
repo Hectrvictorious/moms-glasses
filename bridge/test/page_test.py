@@ -127,6 +127,10 @@ with sync_playwright() as p:
     log = page.locator("#lines").inner_text()
     check("her log arrives in order", log.index("one") < log.index("two") < log.index("three"))
 
+    page.click("button[data-act=reconnect]")
+    expect(page.locator("#rows")).to_contain_text("Bluetooth is off on her phone. Last connected 3 h ago.", timeout=15000)
+    check("glasses that can't connect: why, and since when", "Not connected" in page.locator("#rows").inner_text())
+
     page.click("button[data-act=focus_on]")
     expect(page.locator("#results")).to_contain_text("turn hearing help on.", timeout=15000)
     check("hearing help ask answered", True)

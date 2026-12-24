@@ -2,6 +2,7 @@ package com.macedonga.visor.features
 
 import android.content.Context
 import com.macedonga.visor.core.assistant.FocusStyle
+import com.macedonga.visor.core.assistant.keptAfterBoost
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.parseBuild
@@ -225,8 +226,30 @@ class Features @Inject constructor(
         allAroundFor(product, c.baseline?.get(ALL_AROUND_KEY) ?: c.reported[ALL_AROUND_KEY])
     }
 
-    /** Start conversation focus now, in the chosen style. */
-    fun startFocus() = hearing.start(_focus.value.first)
+    /** Start conversation focus now, in the style it has: turned down, it stays so until the glasses are next put on. */
+    fun startFocus() = hearing.start(hearing.state.value.style ?: _focus.value.first)
+
+    /** Someone asked for conversation focus: it starts, and an earlier stop by hand no longer counts. */
+    fun askFocus() {
+        hearing.asked()
+        startFocus()
+    }
+
+    /** The voice boost from Josh's page: her sound now, and her everyday one as [keptAfterBoost] says. */
+    fun boostFocus(volume: Int) {
+        val stored = _focus.value
+        if (!ready) return tuneFocus(stored.first, volume)
+        val live = hearing.state.value.let { (it.style ?: stored.first) to (it.volume ?: stored.second) }
+        val to = live.first to volume.coerceIn(Hearing.MIN_VOLUME, Hearing.MAX_VOLUME)
+        val kept = keptAfterBoost(live, stored, to)
+        if (kept != stored) tuneFocus(kept.first, kept.second)
+        else hearing.tune(to.first, to.second)
+    }
+
+    /** Whether hearing help was made stronger by itself and the wearer hasn't been told. */
+    fun louderUntold(): Boolean = !prefs.getBoolean(FOCUS_TOLD, false)
+
+    fun louderTold() = prefs.edit().putBoolean(FOCUS_TOLD, true).apply()
 
     /** Choose the style and volume; the glasses take them at once, or keep them for the next start. */
     fun tuneFocus(style: FocusStyle, volume: Int) {
@@ -398,6 +421,7 @@ class Features @Inject constructor(
         const val FOCUS_STYLE = "focus_style"
         const val FOCUS_VOLUME = "focus_volume"
         const val FOCUS_RAISED = "focus_raised"
+        const val FOCUS_TOLD = "focus_told"
         const val HEARING_TESTED = "hearing_tested"
         const val KEEP_ON = "keep_on"
         const val RESTART_BOOT = "restart_boot"

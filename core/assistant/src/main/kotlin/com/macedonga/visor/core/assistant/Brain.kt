@@ -110,10 +110,10 @@ enum class CameraAction(val tool: String, val title: String, val help: String, v
 /** The model behind the assistant. The conversation comes with each question, from the diary; tools from [hub], [phone] and [handset]. */
 class Brain(
     private val store: AssistantConfigStore, private val diary: Diary, private val hub: McpHub, phone: Phone, private val appTools: AppTools,
-    private val chatGpt: ChatGptPlan, handset: Handset,
+    private val chatGpt: ChatGptPlan, handset: Handset, hearingHelp: ((HearingAsk) -> String)? = null,
 ) {
     private val phoneTools = PhoneTools(phone)
-    private val handsetTools = HandsetTools(handset) { messaging }
+    private val handsetTools = HandsetTools(handset, hearingHelp) { messaging }
 
     /** The phone's notifications, for the message tools; the assistant sets it. */
     @Volatile

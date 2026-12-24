@@ -183,7 +183,7 @@ class BridgeTest {
     @Test
     fun theFullestReportFitsNtfy() {
         val report = Report(
-            kind = Report.STATUS, t = 1_797_400_000_000, app = "1.10.10", link = "connecting", worn = false, focus = "paused", keep = "switched_off",
+            kind = Report.STATUS, t = 1_797_400_000_000, app = "1.10.10", link = "connecting", linkedAt = 1_797_400_000_000, bluetooth = false, worn = false, focus = "paused", keep = "switched_off",
             boost = -2, battery = 100, charging = false, phone = 100, newer = "1.10.11", installs = false, install = "x".repeat(200),
             calls = "calls,contacts,history", sound = "headset", callTrouble = "several_numbers", callTroubleAt = 1_797_400_000_000, ai = "ready",
             background = "restricted", model = "x".repeat(40), style = "standard", allAround = "offered", voice = VoiceDay(200, 100, 100, 100, 45, "offline", 1_797_400_000_000), wake = "x".repeat(60),

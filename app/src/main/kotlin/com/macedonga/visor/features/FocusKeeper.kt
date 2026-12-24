@@ -2,6 +2,7 @@ package com.macedonga.visor.features
 
 import android.content.Context
 import android.media.AudioManager
+import com.macedonga.visor.core.assistant.FocusStyle
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.connection.CAMERA_VIDEO_STARTED
 import com.macedonga.visor.core.connection.GlassesConnection
@@ -13,6 +14,7 @@ import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.settings.asBool
 import com.macedonga.visor.log.EventLog
+import com.macedonga.visor.outside.GlassesMotion
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,11 +39,14 @@ class FocusKeeper @Inject constructor(
     private val features: Features,
     private val hearing: Hearing,
     private val settings: GlassesSettings,
+    private val motion: GlassesMotion,
     private val log: EventLog,
     @ApplicationContext context: Context,
 ) {
-    // New with each run of the service, so nothing from before a disconnect or a new setup carries over.
     private var rules = FocusRules()
+    private val prefs = context.getSharedPreferences("focus_keeper", Context.MODE_PRIVATE)
+    private var savedAt = 0L
+    private var saved: Triple<Boolean, FocusStyle?, Int?>? = null
     private val audio = context.getSystemService(AudioManager::class.java)
 
     private val _note = MutableStateFlow(KeepNote.NO_LINK)
@@ -52,11 +57,13 @@ class FocusKeeper @Inject constructor(
     @Volatile
     private var touchedAt = 0L
     private var job: Job? = null
+    private var scope: CoroutineScope? = null
 
     /** Keep focus on for as long as [scope] runs: the service's. */
     fun keep(scope: CoroutineScope) {
         if (job?.isActive == true) return
-        rules = FocusRules()
+        this.scope = scope
+        rules = FocusRules(lastWearing())
         job = scope.launch {
             launch { watchTouches() }
             launch { keepWearDetection() }
@@ -105,6 +112,7 @@ class FocusKeeper @Inject constructor(
             heardAt = heard.at,
             soundAt = hearing.soundAt,
             stoppedAt = hearing.stoppedAt,
+            askedAt = hearing.askedAt,
             touchedAt = touchedAt,
             standing = f.standings[Feature.CONVERSATION_FOCUS] ?: Standing.UNKNOWN,
             configRead = f.configRead,
@@ -135,12 +143,47 @@ class FocusKeeper @Inject constructor(
             features.applyFocus()
             val (style, volume) = features.focus.value
             log.add("Keep it on: sound set to ${style.name.lowercase()}, $volume")
+            if (features.louderUntold()) scope?.launch { tellLouder() }
         }
+        saveWearing(view.now)
         val now = rules.note
         if (now != before) {
             _note.value = now
             logWords(now)?.let { log.add("Keep it on: $it") }
         }
+    }
+
+    /** Once, after an update made hearing help stronger by itself: that it did, and the way back. */
+    private suspend fun tellLouder() {
+        delay(LOUDER_AFTER_MS)
+        runCatching { motion.say(LOUDER) }.onSuccess { features.louderTold() }
+            .onFailure { log.add("Keep it on: the glasses couldn't say that it is louder: ${it.message}") }
+    }
+
+    /** The wearing the app was in when it last ran, with the sound it had, for the glasses may not say it again. */
+    private fun lastWearing(): Wearing? {
+        val at = prefs.getLong(WORN_AT, 0L).takeIf { it != 0L } ?: return null
+        val style = FocusStyle.entries.getOrNull(prefs.getInt(STYLE, -1))
+        if (style != null && hearing.state.value.style == null) hearing.expect(style, prefs.getInt(VOLUME, Hearing.MAX_VOLUME))
+        return Wearing(prefs.getBoolean(HELD_OFF, false), at)
+    }
+
+    /** Kept at once when something changes, and else once a minute. */
+    private fun saveWearing(now: Long) {
+        if (!rules.wearing) {
+            if (prefs.contains(WORN_AT)) prefs.edit().clear().apply()
+            saved = null
+            return
+        }
+        // Out of range nothing is seen of them, so the time of the last look stands.
+        if (rules.note == KeepNote.NO_LINK) return
+        val heard = hearing.state.value
+        val state = Triple(rules.heldOff, heard.style, heard.volume)
+        if (state == saved && now - savedAt < SAVE_EVERY_MS) return
+        saved = state
+        savedAt = now
+        prefs.edit().putLong(WORN_AT, now).putBoolean(HELD_OFF, rules.heldOff)
+            .putInt(STYLE, heard.style?.ordinal ?: -1).putInt(VOLUME, heard.volume ?: Hearing.MAX_VOLUME).apply()
     }
 
     /** The moves worth a line in the event log; the waits in between are not. */
@@ -188,6 +231,15 @@ class FocusKeeper @Inject constructor(
 
     private companion object {
         const val TICK_MS = 1_000L
+        const val SAVE_EVERY_MS = 60_000L
+        const val WORN_AT = "worn_at"
+        const val HELD_OFF = "held_off"
+        const val STYLE = "style"
+        const val VOLUME = "volume"
+
+        // Once the start's own chime is over.
+        const val LOUDER_AFTER_MS = 4_000L
+        const val LOUDER = "Your hearing help is stronger now. If it's too loud, just ask me to turn it down."
         const val TOUCHPAD = "captouch"
         const val WEAR_KEY = "wear_detection_enabled"
         val TAPS = setOf("SINGLE_TAP", "DOUBLE_TAP", "TRIPLE_TAP", "PALM_TAP", "PALM_HOLD")

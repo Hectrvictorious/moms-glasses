@@ -248,6 +248,8 @@ private class AskRound(private val context: Context) {
             { (!Need.COMPANION.granted(context)).also { if (it) companion() } },
             { (!unrestricted(context)).also { if (it) battery(unrestrictedAsk(context)) } },
             { (!Need.LISTENER.granted(context)).also { if (it) openListenerPage(context) } },
+            // Refused for good, Android shows no dialog: only its own page can give it now.
+            { missingNeeds(context).any { it.ask(context).isNotEmpty() }.also { if (it) openAppPage(context) } },
         )
         on()
     }

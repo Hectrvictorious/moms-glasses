@@ -176,11 +176,14 @@ class Bridge @Inject constructor(
     private fun status(now: Long): Report {
         val g = glasses.now()
         val trouble = calls.trouble()
+        if (g.linked && now - prefs.getLong(LINKED_AT, 0) >= LINKED_EVERY_MS) prefs.edit().putLong(LINKED_AT, now).apply()
         return Report(
             kind = Report.STATUS,
             t = now,
             app = BuildConfig.VERSION_NAME,
             link = g.link,
+            linkedAt = if (g.linked) null else prefs.getLong(LINKED_AT, 0).takeIf { it > 0 },
+            bluetooth = g.bluetooth,
             worn = g.worn,
             focus = g.focus,
             keep = g.keep,
@@ -202,7 +205,7 @@ class Bridge @Inject constructor(
             background = background(),
             voice = voice.today(now),
             wake = VoiceHealth.phrases(context).joinToString(", ").take(WAKE_CHARS).ifEmpty { null },
-            settings = Readiness.settings(assistant.config.value, keepOn = g.keep != KEEP_OFF).joinToString(","),
+            settings = Readiness.settings(assistant.config.value, keepOn = g.keepOn).joinToString(","),
             needs = Readiness.needs(context).joinToString(","),
             lines = BridgeRules.shared(log.lines.value).takeLast(STATUS_LINES).map { it.take(LINE_CHARS) },
         )
@@ -388,6 +391,8 @@ class Bridge @Inject constructor(
             Acts.RECONNECT -> {
                 if (g.linked) {
                     done(ask, true, "The glasses are already connected.")
+                } else if (!g.bluetooth) {
+                    done(ask, false, "Bluetooth is off on her phone, so nothing can connect until it is on.")
                 } else {
                     glasses.reconnect()
                     done(ask, true, "Asked her phone to try the glasses again.")
@@ -471,6 +476,7 @@ class Bridge @Inject constructor(
         if (before.provider != Provider.CLAUDE) assistant.switchProvider(Provider.CLAUDE)
         val old = before.apiKey.takeIf { before.provider == Provider.CLAUDE && it.isNotBlank() }
         assistant.update { it.copy(apiKey = key) }
+        voice.keyTook()
         log.add("Bridge: Josh set a new Claude key, ending ${key.takeLast(4)}")
         val report = status(System.currentTimeMillis())
         if (send(report)) reporter.sent(report, report.t)
@@ -483,7 +489,7 @@ class Bridge @Inject constructor(
 
     /** Her settings as she needs them; what was wrong before. */
     private fun putRight(): List<String> {
-        val wrong = Readiness.settings(assistant.config.value, keepOn = glasses.now().keep != KEEP_OFF)
+        val wrong = Readiness.settings(assistant.config.value, keepOn = glasses.now().keepOn)
         if (wrong.isEmpty()) return wrong
         assistant.update(Readiness::ready)
         if ("keep" in wrong) glasses.hearingReady()
@@ -496,7 +502,8 @@ class Bridge @Inject constructor(
         val softer = glasses.now().let { it.boost < Hearing.MAX_VOLUME || it.style == "standard" }
         val wrong = putRight()
         if (softer) glasses.hearingReady()
-        if (wrong.isNotEmpty() || softer) tell(glasses.now(), Spoken.READY)
+        // Louder than she may have left it, so it comes with the way back.
+        if (softer) tell(glasses.now(), Spoken.LOUDER) else if (wrong.isNotEmpty()) tell(glasses.now(), Spoken.READY)
         val report = status(System.currentTimeMillis())
         if (send(report)) reporter.sent(report, report.t)
         val left = Readiness.needs(context).size
@@ -710,7 +717,8 @@ class Bridge @Inject constructor(
         const val WAKE_CHARS = 60
         const val MODEL_CHARS = 40
         const val FRESH_MS = 60_000L
-        const val KEEP_OFF = "switched_off"
+        const val LINKED_AT = "linked_at"
+        const val LINKED_EVERY_MS = 60_000L
         const val READIED = "readied"
         const val SEEN_KEPT = 100
         const val CODE = "code"
@@ -745,5 +753,6 @@ internal object Spoken {
     const val BOOST_DOWN = "Josh turned down the voice boost."
     const val UPDATE = "Josh is updating your glasses app. Your hearing help will be back in about a minute."
     const val READY = "Josh put your glasses app's settings right."
+    const val LOUDER = "Josh turned your hearing help all the way up. If it's too loud, just ask me to turn it down."
     const val SCREEN = "Josh is looking at your phone screen, to help."
 }

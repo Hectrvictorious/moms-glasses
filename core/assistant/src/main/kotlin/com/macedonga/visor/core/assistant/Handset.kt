@@ -62,8 +62,13 @@ interface Handset {
  */
 data class HandsetDone(val text: String, val failed: Boolean = false, val subject: String = "", val asked: Boolean = false)
 
-/** [Handset] and the phone's notifications ([messaging]) as tools for the model. */
-class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
+/**
+ * [Handset], the phone's notifications ([messaging]) and the glasses' hearing help as tools for the model. [hearingHelp]
+ * does what is asked of it and says how it went.
+ */
+class HandsetTools(
+    private val handset: Handset, private val hearingHelp: ((HearingAsk) -> String)? = null, private val messaging: () -> Messaging?,
+) {
 
     val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
         "text message with send_text. messages reads the newest texts and chats and reply_message answers one. " +
@@ -73,13 +78,21 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
         " \"Ring Josh\" means call him. The wearer may hint at what they want instead of asking for it. Work out what they " +
         "need and use the tool: \"I seem to have lost my phone\" is find_phone, \"has anyone been trying to get hold of me\" " +
         "is recent_calls and messages, \"I wonder if I need a coat\" is weather, \"do I have to be anywhere\" is calendar, " +
-        "\"I'm all turned around\" is location. Look things up or ring their own phone right away, without asking. A call " +
+        "\"I'm all turned around\" is location" +
+        (if (hearingHelp != null) ", \"it's all so noisy with these on\" is hearing_help" else "") +
+        ". Look things up or ring their own phone right away, without asking. A call " +
         "or a message they only hinted at, such as \"I haven't heard from Josh in a while\", offer in one short yes or no " +
         "question, and do it when they say yes. When you can't tell what they mean, ask one short question with your best " +
         "guess in it, never only that you can't help. If they may be hurt, ill or in danger, first tell them to dial 911 on " +
         "their phone, then offer to call $HELPER."
 
-    val tools: List<Triple<String, String, JSONObject>> = listOf(
+    val tools: List<Triple<String, String, JSONObject>> = listOfNotNull(
+        if (hearingHelp == null) null else Triple(
+            "hearing_help",
+            "Change how strongly the wearer's glasses amplify the person they face: softer when it is too loud or too much, louder " +
+                "when they can't hear people, on or off. Not for the volume of your own voice or of music. Say what the result says.",
+            schema("do" to text("What to do.", *HearingAsk.entries.map { it.name.lowercase() }.toTypedArray()), required = listOf("do")),
+        ),
         Triple(
             "call",
             "Call a contact or a number from the wearer's phone. When several contacts or numbers match, the result lists them: " +
@@ -174,6 +187,14 @@ class HandsetTools(private val handset: Handset, private val messaging: () -> Me
                 to.isEmpty() -> ToolResult("no one to text", true) to null
                 message.isEmpty() -> ToolResult("no message; ask the wearer what to say", true) to null
                 else -> acted(handset.text(to, input.optString("kind").trim(), message), "Text", "send_text", to)
+            }
+        }
+        "hearing_help" -> {
+            val ask = HearingAsk.entries.firstOrNull { it.name.equals(input.optString("do").trim(), ignoreCase = true) }
+            when {
+                hearingHelp == null -> null
+                ask == null -> ToolResult("nothing to do named", true) to null
+                else -> ToolResult(hearingHelp.invoke(ask), false) to null
             }
         }
         "messages" -> messages(input.optString("from").trim()) to null

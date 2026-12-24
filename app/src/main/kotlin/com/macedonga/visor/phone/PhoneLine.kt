@@ -25,6 +25,7 @@ import com.macedonga.visor.connection.PhoneCallControl
 import com.macedonga.visor.connection.PhoneMessages
 import com.macedonga.visor.connection.PhonePosition
 import com.macedonga.visor.core.assistant.CallAsk
+import com.macedonga.visor.core.assistant.CallAsks
 import com.macedonga.visor.core.assistant.Dialed
 import com.macedonga.visor.core.assistant.HELPER
 import com.macedonga.visor.core.assistant.Handset
@@ -111,8 +112,12 @@ class PhoneLine @Inject constructor(
             if (last.number.isEmpty()) return Dialed(Dialed.Outcome.HIDDEN_CALLER)
             last
         } else {
-            when (val pick = contacts.pick(ask.who, ask.kind, strict = true)) {
-                is Pick.Not -> return Dialed(pick.outcome, pick.name, pick.choices)
+            var pick = contacts.pick(ask.who, ask.kind, strict = true)
+            // "Ring Josh, I fell": no one has that whole name, so the name it starts with.
+            val short = CallAsks.nameOnly(ask.who)
+            if (pick is Pick.Not && pick.why == Miss.NOT_FOUND && short != null) pick = contacts.pick(short, ask.kind, strict = true)
+            when (pick) {
+                is Pick.Not -> return Dialed(pick.outcome, pick.name.ifEmpty { short.orEmpty() }, pick.choices)
                 is Pick.One -> pick.number
             }
         }

@@ -81,8 +81,11 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 intent.getStringExtra("link")?.let { s = s.copy(link = it) }
                 if (intent.hasExtra("worn")) s = s.copy(worn = intent.getBooleanExtra("worn", true))
                 intent.getStringExtra("focus")?.let { s = s.copy(focus = it) }
-                intent.getStringExtra("keep")?.let { s = s.copy(keep = it) }
+                intent.getStringExtra("keep")?.let { s = s.copy(keep = it, keepOn = it != "switched_off") }
+                if (intent.hasExtra("keep_on")) s = s.copy(keepOn = intent.getBooleanExtra("keep_on", true))
                 if (intent.hasExtra("boost")) s = s.copy(boost = intent.getIntExtra("boost", 0))
+                intent.getStringExtra("style")?.let { s = s.copy(style = it) }
+                if (intent.hasExtra("bluetooth")) s = s.copy(bluetooth = intent.getBooleanExtra("bluetooth", true))
                 if (intent.hasExtra("battery")) s = s.copy(battery = intent.getIntExtra("battery", 80))
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s

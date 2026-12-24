@@ -284,7 +284,7 @@ object ConnectionModule {
         line: PhoneLine,
         voiceHealth: VoiceHealth,
     ): Assistant = Assistant(
-        context, connection, Voice(context), Brain(config, diary, hub, phone, kitTools, chatGpt, line), config, airship, diary,
+        context, connection, Voice(context), Brain(config, diary, hub, phone, kitTools, chatGpt, line, hearing::carryOut), config, airship, diary,
         liveSession = live.wifiSession,
         liveFrame = live::frameNow,
         camera = camera,

@@ -35,6 +35,8 @@ data class KeepView(
     val soundAt: Long,
     /** When this phone last asked them to stop it: its Stop button, or "stop conversation focus". */
     val stoppedAt: Long,
+    /** When someone last asked for it to be on: the wearer by voice, or a button. */
+    val askedAt: Long,
     /** When the touchpad was last tapped, or held where a hold is for focus. */
     val touchedAt: Long,
     val standing: Standing,
@@ -48,12 +50,16 @@ data class KeepView(
     val streaming: Boolean,
 )
 
+/** A wearing under way when the app last ran: whether focus was stopped by hand, and when they were last seen worn. */
+data class Wearing(val heldOff: Boolean, val at: Long)
+
 /**
  * Keeps conversation focus on while the glasses are worn. It starts focus when they go on, and brings it back after the
  * glasses end it for a call, sound, video, heat or a while unused, waiting longer each time it ends again soon. Stopped
- * by hand, from the touchpad or the phone, it stays off until the glasses come off. One caller only.
+ * by hand, from the touchpad or the phone, it stays off until the glasses come off or someone asks for it. A wearing
+ * [kept] from before the app restarted goes on, so what the wearer turned down or off stays so. One caller only.
  */
-class FocusRules {
+class FocusRules(kept: Wearing? = null) {
     var note = KeepNote.NO_LINK
         private set
 
@@ -63,21 +69,24 @@ class FocusRules {
     private var soundOwed = false
     private var ready = false
     private var readyAt = 0L
-    private var lostAt = 0L
+    private var lostAt = kept?.at ?: 0L
 
     // How long the link was down before the one now up.
     private var gap = Long.MAX_VALUE
 
     // From the glasses going on until they come off; off counts once the sensor has said so for a few seconds.
-    private var wearing = false
+    var wearing = kept != null
+        private set
     private var offSince = 0L
     private var unsureSince = 0L
-    private var heldOff = false
+    var heldOff = kept?.heldOff ?: false
+        private set
     private var gaveUp = false
 
     // The hearing app, as last taken in.
     private var heardAt = 0L
-    private var stoppedAt = 0L
+    private var stoppedAt = kept?.at ?: 0L
+    private var askedAt = kept?.at ?: 0L
     private var wasOn = false
     private var onAt = 0L
     private var offAt = 0L
@@ -123,7 +132,7 @@ class FocusRules {
             ready = true
             readyAt = now
             gap = if (lostAt == 0L) Long.MAX_VALUE else now - lostAt
-            // Out of touch long enough to have come off unseen: the next time they are worn counts as new.
+            // Out of touch for hours: the next time they are worn counts as new. A walk out of range does not.
             if (gap > FORGET_MS) wearing = false
             // Starts sent before the drop are not waited on; the glasses get a moment to say where focus stands.
             sends = 0
@@ -250,6 +259,19 @@ class FocusRules {
             // Stopped from the phone, by its button or by voice: off for as long as they stay on.
             if (wearing) heldOff = true
         }
+        if (v.askedAt > askedAt) {
+            askedAt = v.askedAt
+            // Asked for since: what stopped it before no longer counts, nor do the waits.
+            if (askedAt >= stoppedAt) {
+                heldOff = false
+                gaveUp = false
+                refusals = 0
+                bounces = 0
+                bouncesBefore = 0
+                holdUntil = 0L
+                offAt = 0L
+            }
+        }
         if (v.talking) {
             talkedAt = now
             // The assistant's own state can come just after the end it caused.
@@ -271,6 +293,7 @@ class FocusRules {
             if (!wasOn) onAt = now
             // On again by hand or by voice, unless it is the glasses catching up on a stop asked just now.
             if (now - stoppedAt > STOP_HOLD_MS) heldOff = false
+            gaveUp = false
             endCause = HearingCause.NONE
             offAt = 0L
         } else if (wasOn) {
@@ -378,7 +401,7 @@ class FocusRules {
         private val SOUND = setOf(HearingCause.PHONE_CALL, HearingCause.MUSIC, HearingCause.STREAMING_AUDIO)
         private val VIDEO = setOf(HearingCause.LIVE_STREAMING, HearingCause.CAPTURING_VIDEO)
 
-        const val FORGET_MS = 10 * 60_000L
+        const val FORGET_MS = 4 * 60 * 60_000L
         const val SHORT_GAP_MS = 2 * 60_000L
         const val STALE_TRUST_MS = 60_000L
         const val SOUND_MS = 3_000L

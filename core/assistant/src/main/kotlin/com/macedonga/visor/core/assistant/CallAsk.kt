@@ -131,6 +131,7 @@ object CallAsks {
         GIVE.matchEntire(s)?.let { return person(it.groupValues[1], false) }
         MAKE.matchEntire(s)?.let { return person(it.groupValues[2], it.groupValues[1].startsWith("whatsapp")) }
         TALK.matchEntire(s)?.let { return person(it.groupValues[1].ifEmpty { it.groupValues[2] }, false) }
+        GET_ME.matchEntire(s)?.let { return person(it.groupValues[1], false) }
         VERB.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
         MISHEARD_RING.matchEntire(s)?.let { return person(once(it.groupValues[1]), false) }
         return null
@@ -254,8 +255,16 @@ object CallAsks {
             }
         }
         who = digits(who) ?: who.trim()
-        if (!fits(who)) return null
+        // "Josh, I need you to come over" is too long for a name, but it starts with one.
+        if (!fits(who)) who = nameOnly(who)?.takeIf(::fits) ?: return null
         return CallAsk(who, kind, whatsApp)
+    }
+
+    /** The name at the start of [who] when a sentence follows it: "josh i fell" is "josh". Null when none does. */
+    fun nameOnly(who: String): String? {
+        val words = who.split(' ')
+        val at = words.withIndex().firstOrNull { (i, w) -> i > 0 && w in SENTENCE_START }?.index ?: return null
+        return words.take(at).joinToString(" ")
     }
 
     /** A name or a number, not "me", "it off" or a whole sentence. */
@@ -276,7 +285,7 @@ object CallAsks {
         }
 
     /** Lower case, the wake word ("Hey Meta", or one of [wake]), politeness and punctuation gone, one space between words. */
-    private fun plainWords(said: String, wake: List<String> = emptyList()): String {
+    internal fun plainWords(said: String, wake: List<String> = emptyList()): String {
         var s = Normalizer.normalize(said, Normalizer.Form.NFC).lowercase(Locale.ROOT)
             .replace('’', '\'').replace('‘', '\'')
             .replace(PUNCTUATION, " ").replace(DASH, " ").replace(SPACES, " ").trim()
@@ -343,14 +352,22 @@ object CallAsks {
     private val GREETING = Regex("^(?:hey|hay|hi|hello|ok|okay)[\\s,.!]+")
     private val WAKE = Regex("^(?:(?:hey|hi|ok|okay|ehi|ei) )?(?:meta|mata|metta|matta|meda) ")
     private val POLITE = Regex(
-        "^(?:please|can you|could you|would you|will you|can u|i want to|i wanna|i'd like to|i would like to|i need to|" +
+        "^(?:hey|hi|hello|please|can you|could you|would you|will you|can u|i want to|i wanna|i'd like to|i would like to|i need to|" +
+            "i should|i better|i'd better|i had better|i ought to|i have to|i've got to|" +
             "i want you to|i'd like you to|go ahead and|let's|um|uh|so|and|now|ok|okay|well|oh|dear|maybe|can i|could i|may i|" +
             "i think|i think i'd like to|i'd love to|i was hoping to|i was hoping you could|i was wondering if you could|" +
             "i wonder if you could|i was wondering if i could|do you think you could|do you suppose you could|would you mind|" +
             "be able to|are you able to|are you there|try to|try and|help me) ",
     )
     private val FILLER_END = Regex(" (?:please|for me|now|right now|right away|again|quickly|real quick|on speaker|on speakerphone|on the speaker)$")
-    private val VERB = Regex("^(?:call|phone|ring|dial|telephone)(?: up)? (.+)$")
+    private val VERB = Regex("^(?:(?:call|phone|ring|dial|telephone)(?: up)? )+(.+)$")
+
+    // Only for those she means to talk to: "I need milk" is no call.
+    private val GET_ME = Regex("^(?:get me|get|i need|i want|i'd like) (${HELPER.lowercase(Locale.ROOT)}|my (?:son|daughter|husband|wife|brother|sister))$")
+    private val SENTENCE_START = setOf(
+        "i", "i'm", "i've", "i'd", "i'll", "it's", "he", "he's", "she", "she's", "we", "we're", "would", "could", "can", "will",
+        "for", "please", "my", "help", "there's", "something", "something's", "because", "hurry", "quick", "quickly", "right", "is", "are",
+    )
     private val TALK = Regex(
         "^(?:(?:talk|speak) (?:to|with)|get (?:a )?hold of|put me through to|get me through to) (.+)$|^get (.+) on the (?:phone|line)$",
     )
@@ -361,11 +378,13 @@ object CallAsks {
         "(?:help|help me|help me find it|help me look for it|find it|ring it|call it|make it ring)))*$"
     private val LOST_PHONE = listOf(
         Regex("^(?:find|locate|ring|call|look for|make|where's|where is) $PHONE(?: ring| at| gone| got to| be)?$LOST_END"),
-        Regex("\\bwhere (?:did|have|could|would|can|might|has|on earth is|in the world is) (?:i (?:have )?(?:put|left|leave|set|lay|laid) )?$PHONE(?: down| be| gone| got to| have gone)?$LOST_END"),
+        Regex("\\bwhere (?:did|have|could|would|can|might|has|on earth is|in the world is) (?:i (?:have )?(?:put|left|leave|set|lay|laid) )?$PHONE(?: down| be| gone| go| got to| gotten to| get to| have gone| wander off)?$LOST_END"),
+        Regex("\\bwhat (?:did i do|have i done) with $PHONE$LOST_END"),
+        Regex("\\bi (?:must have |think i )?(?:put|left|set|laid) $PHONE(?: down)? (?:somewhere|someplace)$LOST_END"),
         Regex("\\b(?:lost|misplaced|mislaid|lost track of|lose|can't (?:seem to )?find|cannot (?:seem to )?find|couldn't find|" +
             "can't locate|having trouble finding|trying to find|looking for|look for|find|seen|(?:know|remember|think) where) $PHONE(?: is| went| has gone)?$LOST_END"),
         Regex("\\bwhere (?:i (?:put|left|set|laid) )$PHONE(?: down)?$LOST_END"),
-        Regex("\\b$PHONE (?:is|has|seems to be|seems to have|must be|went|appears to be)(?: gone)? ?(?:lost|missing|gone|disappeared|vanished|misplaced)$LOST_END"),
+        Regex("\\b$PHONE(?:'s| is| has| seems to be| seems to have| must be| went| appears to be)(?: gone)? ?(?:lost|missing|gone|disappeared|vanished|misplaced)$LOST_END"),
     )
     private val NOT_LOST_NOW = Regex(
         "\\b(?:if i|if you|what happens|what should|what do i do|how (?:do|did|can|to|many|often)|yesterday|last (?:week|month|year|night)|" +
