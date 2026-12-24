@@ -70,6 +70,9 @@ interface GlassesPort {
     suspend fun say(text: String): Boolean
 }
 
+// How long words about what Josh does wait for an answer she is hearing.
+private const val WAIT_MS = 8_000L
+
 /** Her glasses, through Visor's connection and Super Twila's Keep it on. */
 @Singleton
 class RealGlasses @Inject constructor(
@@ -122,7 +125,8 @@ class RealGlasses @Inject constructor(
     override fun reconnect() = GlassesService.reconnect(context)
 
     override suspend fun say(text: String): Boolean = try {
-        motion.say(text)
+        // Soon, even over an answer: she should know what Josh does as it happens.
+        motion.say(text, WAIT_MS)
         true
     } catch (e: CancellationException) {
         throw e

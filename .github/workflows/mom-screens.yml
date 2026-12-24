@@ -43,8 +43,8 @@ jobs:
       - name: Build Super Twila and the screen helper, with the unit tests
         run: |
           mkdir -p out
-          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleDebug :app:testDebugUnitTest :helper:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk out/app.apk
+          VISOR_VERSION_NAME=9.0.0 VISOR_VERSION_CODE=900 ./gradlew :app:assembleTwilaDebug :app:testTwilaDebugUnitTest :helper:assembleDebug
+          cp app/build/outputs/apk/twila/debug/app-twila-debug.apk out/app.apk
           cp helper/build/outputs/apk/debug/helper-debug.apk out/helper.apk
           python3 -m venv .venv
           .venv/bin/pip install --quiet pillow==12.0.0

@@ -76,10 +76,10 @@ class GlassesMotion @Inject constructor(
 
     /**
      * The glasses say [text] in their own voice, unasked. With no motion running, the daemon starts for it with speech
-     * alone and stops after [SPEECH_IDLE_MS] without another line. It waits for the assistant to finish, a minute at most.
+     * alone and stops after [SPEECH_IDLE_MS] without another line. It waits for the assistant to finish, [waitMs] at most.
      */
-    suspend fun say(text: String) {
-        withTimeoutOrNull(HOLD_MS) { while (assistant.get().talking) delay(500) }
+    suspend fun say(text: String, waitMs: Long = HOLD_MS) {
+        withTimeoutOrNull(waitMs) { while (assistant.get().talking) delay(500) }
         speak(text)
     }
 

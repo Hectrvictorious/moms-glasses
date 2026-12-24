@@ -374,7 +374,7 @@ class Bridge @Inject constructor(
                 else -> {
                     glasses.startFocus()
                     done(ask, true, "Asked the glasses to turn hearing help on.")
-                    tell(g, Spoken.FOCUS_ON)
+                    tellSoon(g, Spoken.FOCUS_ON)
                 }
             }
             Acts.BOOST_UP, Acts.BOOST_DOWN -> {
@@ -385,7 +385,7 @@ class Bridge @Inject constructor(
                 } else {
                     glasses.setBoost(wanted)
                     done(ask, true, "Voice boost is now ${signed(wanted)}" + if (g.linked) "." else ", for when the glasses connect.")
-                    tell(g, if (up) Spoken.BOOST_UP else Spoken.BOOST_DOWN)
+                    tellSoon(g, if (up) Spoken.BOOST_UP else Spoken.BOOST_DOWN)
                 }
             }
             Acts.RECONNECT -> {
@@ -433,7 +433,7 @@ class Bridge @Inject constructor(
                         val already = visit.active
                         visit.start(scope, ask.id)
                         done(ask, true, if (already) "Still looking at her screen." else "Looking at her screen. A new picture comes whenever it changes.")
-                        if (!already) tell(g, Spoken.SCREEN)
+                        if (!already) tellSoon(g, Spoken.SCREEN)
                     }
                 }
             }
@@ -503,7 +503,7 @@ class Bridge @Inject constructor(
         val wrong = putRight()
         if (softer) glasses.hearingReady()
         // Louder than she may have left it, so it comes with the way back.
-        if (softer) tell(glasses.now(), Spoken.LOUDER) else if (wrong.isNotEmpty()) tell(glasses.now(), Spoken.READY)
+        if (softer) tellSoon(glasses.now(), Spoken.LOUDER) else if (wrong.isNotEmpty()) tellSoon(glasses.now(), Spoken.READY)
         val report = status(System.currentTimeMillis())
         if (send(report)) reporter.sent(report, report.t)
         val left = Readiness.needs(context).size
@@ -584,6 +584,11 @@ class Bridge @Inject constructor(
         val said = glasses.say(words)
         log.add(if (said) "Bridge: told her \"$words\"" else "Bridge: her glasses couldn't say \"$words\"")
         return said
+    }
+
+    /** [tell] without holding up Josh's next ask, such as Stop: the words can wait for an answer she is hearing. */
+    private fun tellSoon(before: GlassesNow, words: String) {
+        bridgeScope?.launch { tell(before, words) }
     }
 
     /** The pages' keys: the build's, or on a debug build only test pages', so a test phone never reaches Josh's page. */
