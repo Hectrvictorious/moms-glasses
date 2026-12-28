@@ -80,6 +80,7 @@ class BandPair @Inject constructor(
     /** Runs the pairing; a call while one runs does nothing. */
     private suspend fun pair() {
         if (!lock.tryLock()) return
+        link.settingUp = true
         try {
             _status.value = try {
                 run()
@@ -96,6 +97,7 @@ class BandPair @Inject constructor(
                 Status.Failed(Reason.FAILED)
             }
         } finally {
+            link.settingUp = false
             lock.unlock()
         }
     }
@@ -147,7 +149,7 @@ class BandPair @Inject constructor(
         val address = (state.target?.link as? GlassesLink.Bluetooth)?.address ?: return Linked.NO
         val build = state.info?.build ?: return Linked.NO
         // Connected to the Display already: linked, and taking it away to install the manifest again could only lose it.
-        if (peers.refresh()?.peers?.any { it.connected } == true) {
+        if (!link.failing() && peers.refresh()?.peers?.any { it.connected } == true) {
             log.add("Band pairing: the glasses already hold the band")
             return Linked.YES
         }

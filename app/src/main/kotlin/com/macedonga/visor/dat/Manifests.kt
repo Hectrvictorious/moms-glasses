@@ -72,6 +72,11 @@ class Manifests @Inject constructor(
      * behind the band takes the band's newer one. Returns what Visor keeps for the pair; the toolkit's grants carry over.
      */
     suspend fun install(serial: String, address: String, build: String): ToolkitPair {
+        if (bands.forGlasses(serial) == null) return change(serial, address, build)
+        return bandLink.changingManifest { change(serial, address, build) }
+    }
+
+    private suspend fun change(serial: String, address: String, build: String): ToolkitPair {
         val devices = devices(serial, address, build)
         if (devices.isEmpty()) throw KitException(ErrorCode.FAILED, "Visor has no key for these glasses.")
         val before = store.pair(serial)
