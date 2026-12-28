@@ -1159,9 +1159,9 @@
     <string name="band_share_on">The Display reaches the band through the phone. Apps get its gestures and vibrate it at once.</string>
     <string name="band_share_connecting">Connecting the Display to the band through the phone…</string>
     <string name="band_share_waiting">Waiting for the glasses</string>
-    <string name="band_share_stopped_unreachable">Stopped: the phone could not reach the band, so it went back to the Display.</string>
-    <string name="band_share_stopped_silent">Stopped: the Display did not reach the band through the phone, so the band went back to it.</string>
-    <string name="band_share_stopped_dropping">Stopped: the link through the phone kept dropping, so the band went back to the Display.</string>
+    <string name="band_share_stopped_unreachable">Paused: the phone could not reach the band. Sharing starts again once the band is near.</string>
+    <string name="band_share_stopped_silent">Paused: the Display did not reach the band through the phone, so it has the band directly for now. Sharing is tried again later.</string>
+    <string name="band_share_stopped_dropping">Paused: the link through the phone kept dropping, so the Display has the band directly for now. Sharing is tried again later.</string>
     <string name="band_not_changed">Not changed</string>
     <string name="band_refused">Refused</string>
     <string name="band_glasses">Glasses</string>

@@ -28,7 +28,7 @@ internal fun BandPart(model: SettingsViewModel) {
     val all by model.bands.all.collectAsStateWithLifecycle()
     val pair by model.connection.pair.collectAsStateWithLifecycle()
     val own by model.band.state.collectAsStateWithLifecycle()
-    val shared by model.band.shared.collectAsStateWithLifecycle()
+    val shared by model.band.shareWanted.collectAsStateWithLifecycle()
     val share by model.band.shareState.collectAsStateWithLifecycle()
     val ready = glasses.link == LinkState.READY
     LaunchedEffect(ready) { if (ready) model.bandPeers.refresh() }

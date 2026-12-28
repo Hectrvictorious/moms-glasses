@@ -1,6 +1,7 @@
 package com.macedonga.visor.band
 
 import android.content.Context
+import android.os.SystemClock
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.identity.ConstellationManifest
 import com.macedonga.visor.core.identity.BundleCredentials
@@ -35,10 +36,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -57,6 +60,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The band as last heard from. */
@@ -119,10 +123,11 @@ class BandLink @Inject constructor(
     private val config: GlassesConfig,
     private val log: EventLog,
 ) {
-    // The band the Display let go of for this phone, by its address as the Display names it and its key hint.
-    @Volatile private var lent: Pair<ByteArray, ByteArray>? = null
-    // Sharing ended before the Display could be told DIRECT (no band named yet, or no link): the hand-back tells it.
-    @Volatile private var directOwed = false
+    /** A band as its Display names it, with its key hint; [held] while the Display has it. */
+    private class DisplayBand(val glasses: String?, val identity: ByteArray, val hint: ByteArray, val held: Boolean)
+
+    // The band the Display let go of for this phone.
+    @Volatile private var lent: DisplayBand? = null
     // A borrow ended while the glasses' link was down: the band still has to go back to the Display.
     @Volatile private var pendingBack = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -138,7 +143,27 @@ class BandLink @Inject constructor(
     private val updating = MutableStateFlow(false)
     private val pairing = MutableStateFlow(false)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val sharing = MutableStateFlow(prefs.getBoolean(SHARE_KEY, false))
+    // What the person set, which only the person changes, and whether the band is shared right now: sharing pauses by
+    // itself while the band is out of reach (on its charger, say), and [keep] takes it up again.
+    private val wantsShare = MutableStateFlow(prefs.getBoolean(SHARE_KEY, false))
+    private val sharing = MutableStateFlow(wantsShare.value)
+    @Volatile private var pausedAt = 0L
+    @Volatile private var relayFailures = 0
+    // The glasses told RELAY and not yet DIRECT again, by serial: until then they reach for their band only through the
+    // phone. Versions before this kept no list, so any pair that was ever shared is told once.
+    private val relayed = MutableStateFlow(
+        prefs.getStringSet(RELAYED_KEY, null)?.toSet()
+            ?: if (prefs.contains(SHARE_KEY)) bands.all.value.mapNotNull { it.glasses }.toSet() else emptySet(),
+    )
+
+    /** While a pairing runs from start to end, the band is not looked after here. */
+    @Volatile var settingUp = false
+    // A new manifest is on its way to the band and the glasses, and not kept yet.
+    @Volatile private var installing = false
+    private val failures = BandFailures()
+
+    /** True while the person has sharing on, paused or not. */
+    val shareWanted: StateFlow<Boolean> = wantsShare.asStateFlow()
 
     /** True while the band stays on the phone and the Display reaches it through the relay. */
     val shared: StateFlow<Boolean> = sharing.asStateFlow()
@@ -162,6 +187,8 @@ class BandLink @Inject constructor(
     val gestures: SharedFlow<Band.Gesture> = _gestures
 
     @Volatile private var session: GlassesSession? = null
+    // The address [session] connects to.
+    @Volatile private var dialled: String? = null
     private var job: Job? = null
 
     private val _state = MutableStateFlow(BandState())
@@ -180,24 +207,22 @@ class BandLink @Inject constructor(
         }
         // The Display links its band by a built-in rule that Meta's MobileConfig switches on (cam_sg_to_input); a Display
         // that never had Meta's config links it only by a rule from the phone, a temporary one, gone when the Display
-        // restarts. So once a connection, a Display not holding the band a while after it came up gets the band rule.
-        // Not while it holds the band: a new rule makes it drop the band and link it again.
+        // restarts. And a band can come off its charger hours after the glasses connected. So for as long as the glasses
+        // are connected and worn, a band they do not hold is looked after.
         scope.launch {
-            connection.state.map { if (it.link == LinkState.READY) it.info?.serial else null }.distinctUntilChanged().collectLatest { serial ->
-                val band = serial?.let { s -> bands.all.value.firstOrNull { it.glasses == s } } ?: return@collectLatest
-                delay(RULE_CHECK_MS)
-                if (session != null || sharing.value) return@collectLatest
-                val listed = peers.refresh()?.peers ?: return@collectLatest
-                if (listed.any { it.connected }) return@collectLatest
-                val hint = band.publicKey?.let(::rawPublicKey)?.let(::keyHint) ?: return@collectLatest
-                // Told RELAY while shared, in this run or an earlier one, the Display waits for the phone; DIRECT ends that.
-                val peer = listed.firstOrNull()
-                if (peer != null && prefs.contains(SHARE_KEY)) {
-                    connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.SET_PREFERRED_LINK, BtPeer.setPreferredLink(BtPeer.LINK_DIRECT, peer.identity, hint)) }
-                    directOwed = false
-                }
-                log.add("Band: the Display does not hold the band; sending it the band rule")
-                connection.submit { it.sendOnService(CamControl.SERVICE, CamControl.OVERRIDE_RULE, CamControl.bandRule(hint)) }
+            val glasses = connection.state.map { s ->
+                s.info?.serial?.takeIf { s.link == LinkState.READY && s.device?.worn != false }
+            }
+            combine(glasses, sharing, wantsShare) { serial, share, wants -> Triple(serial, share, wants) }
+                .distinctUntilChanged().collectLatest { (serial, share, wants) -> if (serial != null && !share) keep(serial, wants) }
+        }
+        scope.launch {
+            connection.serviceData.collect { m ->
+                if (m.serviceId != BtPeer.SERVICE || m.messageType != BtPeer.CONNECTION_EVENT) return@collect
+                val error = runCatching { BtPeer.connectionEvent(m.payload).error }.getOrDefault(0)
+                // While the phone has the band, the Display failing to reach it is as it should be.
+                if (error == 0 || busy()) return@collect
+                if (failures.add(SystemClock.elapsedRealtime())) log.add("Band: the Display's link to the band failed (0x%04x)".format(error))
             }
         }
         // Meta's MobileConfig sync turns on the Display's own rule for its band; glasses set up without it get the switch
@@ -226,7 +251,10 @@ class BandLink @Inject constructor(
                 }
                 if (!band) {
                     _share.value = ShareState.Connecting
-                    delay(REACH_MS)
+                    delay(REHEAR_MS)
+                    // A band's address is a private one that changes: a session dialling the old one never gets through.
+                    reopen()
+                    delay(REACH_MS - REHEAR_MS)
                     return@collectLatest stopSharing(ShareProblem.BAND_UNREACHABLE)
                 }
                 val displayLink = connection.link ?: return@collectLatest
@@ -239,9 +267,13 @@ class BandLink @Inject constructor(
                             RelayState.Opening -> _share.value = ShareState.Connecting
                             RelayState.Up -> {
                                 _share.value = ShareState.On
+                                launch {
+                                    delay(RELAY_HELD_MS)
+                                    if (_share.value == ShareState.On) relayFailures = 0
+                                }
                                 // As the Meta app does: told RELAY, the Display stops reaching for its band directly,
                                 // which every few minutes took the band off the phone.
-                                preferLink(BtPeer.LINK_RELAY)
+                                lent?.let { preferLink(BtPeer.LINK_RELAY, it) }
                             }
                             is RelayState.Failed -> stopSharing(if (s.silent) ShareProblem.DISPLAY_SILENT else ShareProblem.KEPT_DROPPING)
                         }
@@ -252,7 +284,11 @@ class BandLink @Inject constructor(
         // A band given back while the glasses' link was down goes back once it is up again.
         scope.launch {
             connection.state.collect { glasses ->
-                if (glasses.link == LinkState.READY && session == null && pendingBack) gate.withLock { if (session == null) giveBack() }
+                if (glasses.link != LinkState.READY) {
+                    if (owesDirect()) pendingBack = true
+                } else if (session == null && pendingBack) {
+                    gate.withLock { if (session == null) giveBack() }
+                }
             }
         }
     }
@@ -272,29 +308,128 @@ class BandLink @Inject constructor(
      * its gestures and buzz it at once, and the Display reaches it through the phone as on Meta's relay lease.
      */
     fun share(on: Boolean) {
-        if (sharing.value != on) log.add(if (on) "Band: shared with the Display through the phone" else "Band: no longer shared")
+        if (wantsShare.value != on) log.add(if (on) "Band: shared with the Display through the phone" else "Band: no longer shared")
+        prefs.edit().putBoolean(SHARE_KEY, on).apply()
+        wantsShare.value = on
+        relayFailures = 0
         _share.value = if (on) ShareState.Connecting else ShareState.Off
         setSharing(on)
     }
 
+    // The Display gets its band back for now; the person's setting stays, and [keep] shares the band again.
     private fun stopSharing(problem: ShareProblem) {
-        log.add("Band: sharing stopped (${problem.name.lowercase()}); the band goes back to the Display")
+        log.add("Band: sharing paused (${problem.name.lowercase()}); the band goes back to the Display")
+        pausedAt = SystemClock.elapsedRealtime()
+        if (problem != ShareProblem.BAND_UNREACHABLE) relayFailures += 1
         _share.value = ShareState.Stopped(problem)
         setSharing(false)
     }
 
     private fun setSharing(on: Boolean) {
-        if (on) directOwed = false else if (sharing.value && !preferLink(BtPeer.LINK_DIRECT)) directOwed = true
-        prefs.edit().putBoolean(SHARE_KEY, on).apply()
+        if (!on && sharing.value) lent?.let { preferLink(BtPeer.LINK_DIRECT, it) }
         sharing.value = on
     }
 
-    // svc41109 SET_PREFERRED_LINK for the band the Display let go of; false when there is none, or no link, to send it.
-    private fun preferLink(link: Int): Boolean {
-        val (identity, hint) = lent ?: return false
-        if (connection.state.value.link != LinkState.READY) return false
-        connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.SET_PREFERRED_LINK, BtPeer.setPreferredLink(link, identity, hint)) }
-        return true
+    // svc41109 SET_PREFERRED_LINK for [band]. A DIRECT that does not go out stays owed, and goes once the glasses are back.
+    private fun preferLink(link: Int, band: DisplayBand) {
+        val glasses = band.glasses ?: return
+        if (connection.state.value.link != LinkState.READY || connection.pair.value != glasses) return
+        connection.submit {
+            // Before the send for RELAY, after it for DIRECT: a link that goes in between leaves one DIRECT too many, not too few.
+            if (link == BtPeer.LINK_RELAY) noteRelayed { serials -> serials + glasses }
+            it.sendOnService(BtPeer.SERVICE, BtPeer.SET_PREFERRED_LINK, BtPeer.setPreferredLink(link, band.identity, band.hint))
+            if (link == BtPeer.LINK_DIRECT) noteRelayed { serials -> serials - glasses }
+        }
+    }
+
+    private fun noteRelayed(change: (Set<String>) -> Set<String>) {
+        relayed.update(change)
+        prefs.edit().putStringSet(RELAYED_KEY, relayed.value).apply()
+    }
+
+    private fun owesDirect(): Boolean = !sharing.value && connection.pair.value in relayed.value
+
+    /** Looks, as long as it runs, whether the glasses [serial] hold their band, and helps them to it when they do not. */
+    private suspend fun keep(serial: String, wants: Boolean) {
+        var misses = 0
+        var borrows = 0
+        var quiet = 0
+        delay(RULE_CHECK_MS)
+        while (true) {
+            val band = bands.forGlasses(serial)
+            val hint = band?.publicKey?.let(::rawPublicKey)?.let(::keyHint)
+            // A lesson, an errand or a pairing has the band now; no answer is no news.
+            val listed = if (hint == null || busy()) null else peers.refresh()?.peers
+            if (band == null || hint == null || listed == null || busy()) {
+                delay(lookAfter(1))
+                continue
+            }
+            val peer = listed.firstOrNull { it.connected } ?: listed.firstOrNull()
+            val shown = peer?.let { DisplayBand(serial, it.identity, hint, held = it.connected) }
+            if (shown != null && owesDirect()) preferLink(BtPeer.LINK_DIRECT, shown)
+            val held = shown?.held == true
+            val now = SystemClock.elapsedRealtime()
+            val needsPhone = failures.keepFailing(now) || prefs.getBoolean(UNSETTLED_KEY, false)
+            val look = BandLook(held, wants, relayFailures, misses, borrows, needsPhone, now - pausedAt)
+            val step = bandStep(look) { heardBand() != null }
+            if (held) {
+                if (misses > 0) log.add("Band: the Display holds the band again")
+                misses = 0
+                // Good for a while, not just since the last try.
+                quiet = if (failures.recent(now) == 0) quiet + 1 else 0
+                if (quiet >= QUIET_LOOKS) borrows = 0
+            } else {
+                quiet = 0
+                misses += 1
+            }
+            // Listening takes seconds, in which something else may have taken the band.
+            if (!busy()) when (step) {
+                BandStep.WAIT -> Unit
+                BandStep.NUDGE -> {
+                    // The first few, then one now and then: a band left on its charger all day would fill the log.
+                    if (misses <= 3 || misses % 12 == 0) log.add("Band: the Display does not hold the band; sending it the band rule (look $misses)")
+                    connection.submit { it.sendOnService(CamControl.SERVICE, CamControl.OVERRIDE_RULE, CamControl.bandRule(hint)) }
+                    if (shown != null) connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.CONNECT, BtPeer.connect(shown.identity, hint)) }
+                }
+                BandStep.BORROW -> {
+                    borrows += 1
+                    log.add("Band: the Display and the band do not get through to each other; the phone checks the band and hands it over")
+                    errand("handing it to the Display") { BandErrand.DONE }
+                    failures.clear()
+                }
+                BandStep.SHARE -> {
+                    log.add("Band: the band is back; sharing it again")
+                    _share.value = ShareState.Connecting
+                    // Ends this run: sharing is one of what it goes by.
+                    setSharing(true)
+                    return
+                }
+            }
+            delay(if (failures.recent(SystemClock.elapsedRealtime()) > 0) RULE_CHECK_MS else lookAfter(misses))
+        }
+    }
+
+    private fun busy(): Boolean = settingUp || installing || session != null || !held.value || pairing.value || errands.value > 0 || lessons.value > 0 || updating.value
+
+    private suspend fun heardBand(): String? = runCatching { nearby.bandNearby(first = true, millis = HEAR_MS) }
+        .onFailure { if (it is CancellationException) throw it }.getOrNull()
+
+    /** Opens the phone's session again at the address the band advertises now, when the one it has is not getting through. */
+    private suspend fun reopen() {
+        val address = heardBand() ?: return
+        // Whole or not at all: cut short between the two, the old session would be stopped with none in its place.
+        withContext(NonCancellable) { gate.withLock { reopenAt(address) } }
+    }
+
+    private suspend fun reopenAt(address: String) {
+        val now = session ?: return
+        if (!sharing.value || _state.value.link == LinkState.READY || address.equals(dialled, ignoreCase = true)) return
+        val band = bands.all.value.firstOrNull { it.serial == _state.value.serial } ?: return
+        val key = band.key ?: store.ownerKeyPem() ?: return
+        log.add("Band: heard at another address; connecting there")
+        now.stop()
+        job?.cancel()
+        open(band, key, address)
     }
 
     /** Holds the band for [block], which needs it for minutes, then gives it back. */
@@ -326,6 +461,9 @@ class BandLink @Inject constructor(
         running.submit(SessionCommand { s -> s.connection?.sendOnService(BtPeer.SERVICE, type, payload) })
         return true
     }
+
+    /** Whether the Display's links to its band keep failing, though it may list the band as connected. */
+    fun failing(): Boolean = failures.keepFailing(SystemClock.elapsedRealtime())
 
     /** The next seq for a request built by hand. */
     fun nextSeq(): Int = seq.getAndIncrement()
@@ -404,14 +542,34 @@ class BandLink @Inject constructor(
      */
     suspend fun installManifest(authority: ByteArray, manifest: ByteArray): ManifestInstall = holdFor { install(authority, manifest, salt = null) }
 
+    /**
+     * Runs [block], which gives the band and then the glasses a new manifest and keeps it. When it ends in between, the
+     * band holds a manifest the glasses do not, and turns them down (0xc004) until the phone puts the kept one back: that
+     * is noted before it starts, so it holds even when the app is closed half way, and [keep] sees to it.
+     */
+    suspend fun <T> changingManifest(block: suspend () -> T): T {
+        prefs.edit().putBoolean(UNSETTLED_KEY, true).commit()
+        installing = true
+        try {
+            return block().also { settled() }
+        } finally {
+            installing = false
+        }
+    }
+
+    private fun settled() = prefs.edit().putBoolean(UNSETTLED_KEY, false).apply()
+
     // As the Meta app does on every band connection: a band holding another manifest than Visor's for its glasses gets
     // Visor's. The band stays here until it is done: half a manifest would leave it with none.
     private suspend fun syncManifest(glasses: String) {
+        // The manifest Visor keeps is the old one until the new one is on both.
+        if (installing) return
         val pair = toolkit.pair(glasses) ?: return
         val manifest = pair.manifest ?: return
         errands.update { it + 1 }
         try {
-            install(pair.authorityPublic, manifest, salt = pair.salt)
+            val done = install(pair.authorityPublic, manifest, salt = pair.salt)
+            if (done is ManifestInstall.Held && done.version == pair.version) settled()
         } catch (away: BandAway) {
             log.add("Band: the link went down while its manifest was checked")
         } finally {
@@ -570,8 +728,13 @@ class BandLink @Inject constructor(
         val address = if (pairing.value) band.address else {
             takeFromDisplay(band)
             // The band is reached at the address it advertises; the Display waits about 20 s before it takes it back.
-            runCatching { nearby.bandNearby(first = true, millis = HEAR_MS) }.getOrNull() ?: band.address
+            heardBand() ?: band.address
         }
+        open(band, key, address)
+    }
+
+    private fun open(band: BandRecord, key: ByteArray, address: String) {
+        dialled = address
         val identity = IdentityBundle(key, address, band.serial, nowIso(), "band", BundleState.VERIFIED)
         val opened = GlassesSession(
             transport = BluetoothLeTransport(context, address, defaultPsm = Band.PSM, randomAddress = true),
@@ -623,7 +786,7 @@ class BandLink @Inject constructor(
         val listed = peers.refresh()?.peers.orEmpty()
         val held = listed.firstOrNull { it.connected } ?: listed.firstOrNull() ?: return log.add("Band: the Display lists no band")
         val hint = band.publicKey?.let(::rawPublicKey)?.let(::keyHint) ?: return log.add("Band: no key to name the band to the Display")
-        lent = held.identity to hint
+        lent = DisplayBand(band.glasses, held.identity, hint, held = false)
         if (!held.connected) return log.add("Band: the Display does not hold the band now")
         // Since firmware 7202 the Display takes a band it let go of back within a second. A RELAY rule first makes it
         // wait about 20 s for a way through the phone, time enough to reach the band; the hand-back undoes it.
@@ -643,7 +806,8 @@ class BandLink @Inject constructor(
     /**
      * Hands the band back to the Display after a borrow: the one it let go of, or, when the borrow began before the
      * Display could be asked, the band it lists but does not hold: a LOW rule in place of the borrow's RELAY one, as the
-     * Meta app moves a band to glasses, and CONNECT for firmware before 7202.
+     * Meta app moves a band to glasses, and CONNECT for firmware before 7202. A Display still told RELAY is told DIRECT
+     * first, whether or not it holds the band.
      */
     private suspend fun giveBack() {
         if (connection.state.value.link != LinkState.READY) {
@@ -651,24 +815,23 @@ class BandLink @Inject constructor(
             return
         }
         pendingBack = false
-        val (identity, hint) = lent ?: listedBand() ?: return
+        val band = lent?.takeIf { it.glasses == connection.pair.value } ?: listedBand() ?: return
         lent = null
-        if (directOwed) {
-            directOwed = false
-            connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.SET_PREFERRED_LINK, BtPeer.setPreferredLink(BtPeer.LINK_DIRECT, identity, hint)) }
-        }
+        if (owesDirect()) preferLink(BtPeer.LINK_DIRECT, band)
+        if (band.held) return
         log.add("Band: handing the band back to the Display")
-        connection.submit { it.sendOnService(CamControl.SERVICE, CamControl.OVERRIDE_RULE, CamControl.bandRule(hint)) }
-        connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.CONNECT, BtPeer.connect(identity, hint)) }
+        connection.submit { it.sendOnService(CamControl.SERVICE, CamControl.OVERRIDE_RULE, CamControl.bandRule(band.hint)) }
+        connection.submit { it.sendOnService(BtPeer.SERVICE, BtPeer.CONNECT, BtPeer.connect(band.identity, band.hint)) }
     }
 
-    // The band the Display lists and does not hold, as the Display names it, with its key hint. With no band set up
-    // here the Display is not asked: glasses without svc41109 answer 0xc001.
-    private suspend fun listedBand(): Pair<ByteArray, ByteArray>? {
-        val band = bands.all.value.firstOrNull { it.serial == _state.value.serial } ?: return null
+    // The band the Display lists. Asked only about one borrowed in this run, or one it still reaches for through the
+    // phone: glasses without svc41109 answer 0xc001.
+    private suspend fun listedBand(): DisplayBand? {
+        val band = bands.forGlasses(connection.pair.value)?.takeIf { it.serial == _state.value.serial || owesDirect() } ?: return null
         val hint = band.publicKey?.let(::rawPublicKey)?.let(::keyHint) ?: return null
-        val peer = peers.refresh()?.peers?.firstOrNull()?.takeIf { !it.connected } ?: return null
-        return peer.identity to hint
+        val listed = peers.refresh()?.peers ?: return null
+        val peer = listed.firstOrNull { it.connected } ?: listed.firstOrNull() ?: return null
+        return DisplayBand(band.glasses, peer.identity, hint, held = peer.connected)
     }
 
     // The band pushes battery changes too; a slow read keeps the reading fresh when it does not.
@@ -729,6 +892,14 @@ class BandLink @Inject constructor(
     private companion object {
         const val PREFS = "band"
         const val SHARE_KEY = "share_with_display"
+        const val RELAYED_KEY = "told_relay"
+        const val UNSETTLED_KEY = "manifest_unsettled"
+        // Looks in a row without a failed link before the phone may step in anew.
+        const val QUIET_LOOKS = 5
+        // How long the phone tries the address it has before it listens for the band again.
+        const val REHEAR_MS = 20_000L
+        // A relay up this long works; the failures before it no longer count.
+        const val RELAY_HELD_MS = 2 * 60_000L
         // Taking the band from the Display and reaching it, as a borrow allows, with room to spare.
         const val REACH_MS = 60_000L
         val MANIFEST_SERVICES = listOf(102, ConstellationManifest.SERVICE)
@@ -737,7 +908,7 @@ class BandLink @Inject constructor(
         const val HAPTICS_PLAYED = 1
         const val RELEASE_MS = 10_000L
         const val HEAR_MS = 8_000L
-        // Long enough for a Display that links its band itself to have done it.
+        // Long enough for a Display that links its band itself to have done it; and between looks while its links fail.
         const val RULE_CHECK_MS = 30_000L
         const val OWN_RULE = "wearable_connectivity_device_features.cam_sg_to_input"
         // Reading the glasses' configuration the first time takes a bug report.

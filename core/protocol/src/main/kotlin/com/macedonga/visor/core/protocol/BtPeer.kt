@@ -65,7 +65,7 @@ object BtPeer {
     class PairingEvent(val event: Int, val identity: ByteArray)
 
     /** CONNECTION_EVENT {1 event, 2 peerIdentityAddr, 3 error}. */
-    class ConnectionEvent(val event: Int, val identity: ByteArray)
+    class ConnectionEvent(val event: Int, val identity: ByteArray, val error: Int = 0)
 
     fun getPairingInfo(): ByteArray = ByteArray(0)
 
@@ -119,7 +119,7 @@ object BtPeer {
 
     fun connectionEvent(payload: ByteArray): ConnectionEvent {
         val f = Wire.parse(payload)
-        return ConnectionEvent(f.varint(1).toInt(), f.bytes(2))
+        return ConnectionEvent(f.varint(1).toInt(), f.bytes(2), f.varint(3).toInt())
     }
 
     /** The address bytes of a BleAddr, least significant first. */
