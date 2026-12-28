@@ -564,12 +564,14 @@ class BandLink @Inject constructor(
     private suspend fun syncManifest(glasses: String) {
         // The manifest Visor keeps is the old one until the new one is on both.
         if (installing) return
-        val pair = toolkit.pair(glasses) ?: return
-        val manifest = pair.manifest ?: return
+        val pair = toolkit.pair(glasses)
+        // Nothing kept, so nothing to put back.
+        val manifest = pair?.manifest ?: return settled()
         errands.update { it + 1 }
         try {
             val done = install(pair.authorityPublic, manifest, salt = pair.salt)
-            if (done is ManifestInstall.Held && done.version == pair.version) settled()
+            // A band that takes it without saying which one it holds counts too: asking on would never end.
+            if (done !is ManifestInstall.Held || done.version == pair.version) settled()
         } catch (away: BandAway) {
             log.add("Band: the link went down while its manifest was checked")
         } finally {
