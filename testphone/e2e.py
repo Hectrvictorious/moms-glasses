@@ -229,6 +229,15 @@ def notified(text):
     return text in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False)
 
 
+def wait_notified(text, there, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if (f"String ({text})" in adb("shell", "dumpsys", "notification", "--noredact", check_rc=False).split("mArchive")[0]) == there:
+            return
+        time.sleep(1)
+    raise TimeoutError(f"the notice {text!r} is {'not there' if there else 'still there'} after {seconds}s")
+
+
 def add_contact(name, numbers, nickname=None):
     """A contact on her phone as her Contacts app saves one: a name, numbers by kind (1 home, 2 mobile, 3 work)."""
     adb("shell", "content", "insert", "--uri", "content://com.android.contacts/raw_contacts",
@@ -724,11 +733,13 @@ with sync_playwright() as p:
     step("hearing help on: her glasses tell her", lambda: wait_log("Pretend glasses said: Josh turned your hearing help on.", 30))
 
     tell("GLASSES", "--es", "link", "off", "--ez", "worn", "false", "--ez", "bluetooth", "false")
+    step("Bluetooth off: her phone tells her, with a button", lambda: wait_notified("Your hearing help is off", True))
     # His page still reads her reports: it shows what the tab's Check now brought.
     step("glasses away: check now shows it, on his page too", lambda: (press("check", "Sent the latest."), TAB.rows_say("Not connected"),
                                                                         expect(page.locator("#rows")).to_contain_text("Bluetooth is off on her phone. Last connected", timeout=SLOW)))
     step("reconnect with Bluetooth off: says so", lambda: press("reconnect", "Bluetooth is off on her phone"))
     tell("GLASSES", "--ez", "bluetooth", "true")
+    step("Bluetooth back on: the notice goes", lambda: wait_notified("Your hearing help is off", False))
     step("reconnect: answered and done", lambda: (press("reconnect", "Asked her phone to try the glasses again."), wait_log("Pretend glasses: connected again", 30)))
 
     def her_log():

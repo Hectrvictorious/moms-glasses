@@ -20,7 +20,10 @@
     <string name="mom_away" translatable="false">Glasses not connected</string>
     <string name="mom_away_body" translatable="false">If they are in their case, that\'s fine. To use them, put them on and tap Try again.</string>
     <string name="mom_bluetooth" translatable="false">Bluetooth is off</string>
-    <string name="mom_bluetooth_body" translatable="false">Your glasses need it to reach this phone.</string>
+    <string name="mom_bluetooth_body" translatable="false">Your glasses need it for hearing help.</string>
+    <string name="mom_bluetooth_notice" translatable="false">Your hearing help is off</string>
+    <string name="mom_bluetooth_notice_body" translatable="false">Bluetooth got turned off, and your glasses need it. Tap here to turn it back on.</string>
+    <string name="mom_bluetooth_channel" translatable="false">Bluetooth is off</string>
     <string name="mom_not_allowed" translatable="false">Your phone is blocking the glasses</string>
     <string name="mom_not_allowed_body" translatable="false">Tap Allow, and when your phone asks, tap Allow again.</string>
     <string name="mom_not_set_up" translatable="false">No glasses on this phone yet</string>

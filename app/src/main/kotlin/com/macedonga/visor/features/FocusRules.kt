@@ -48,6 +48,8 @@ data class KeepView(
     val talking: Boolean,
     /** The glasses are streaming or recording video. */
     val streaming: Boolean,
+    /** Bluetooth is on in the phone. */
+    val bluetooth: Boolean = true,
 )
 
 /** A wearing under way when the app last ran: whether focus was stopped by hand, and when they were last seen worn. */
@@ -73,6 +75,11 @@ class FocusRules(kept: Wearing? = null) {
 
     // How long the link was down before the one now up.
     private var gap = Long.MAX_VALUE
+
+    // Whether what the glasses last said still counts after the drop: a short one, and not Bluetooth switched off, which
+    // ends focus on the glasses.
+    private var trusted = false
+    private var bluetoothWentOff = false
 
     // From the glasses going on until they come off; off counts once the sensor has said so for a few seconds.
     var wearing = kept != null
@@ -120,6 +127,7 @@ class FocusRules(kept: Wearing? = null) {
     fun step(v: KeepView): KeepStep {
         val now = v.now
         if (!v.ready) {
+            if (!v.bluetooth) bluetoothWentOff = true
             if (ready) {
                 ready = false
                 lostAt = now
@@ -132,6 +140,8 @@ class FocusRules(kept: Wearing? = null) {
             ready = true
             readyAt = now
             gap = if (lostAt == 0L) Long.MAX_VALUE else now - lostAt
+            trusted = gap < SHORT_GAP_MS && !bluetoothWentOff
+            bluetoothWentOff = false
             // Out of touch for hours: the next time they are worn counts as new. A walk out of range does not.
             if (gap > FORGET_MS) wearing = false
             // Starts sent before the drop are not waited on; the glasses get a moment to say where focus stands.
@@ -174,7 +184,7 @@ class FocusRules(kept: Wearing? = null) {
         if (heldOff) return wait(KeepNote.HELD_OFF)
         if (gaveUp) return wait(KeepNote.GAVE_UP)
         // Hearing correction, or the test that sets it up, has the hearing app.
-        val current = v.heardAt >= readyAt || (gap < SHORT_GAP_MS && now - readyAt < STALE_TRUST_MS)
+        val current = v.heardAt >= readyAt || (trusted && now - readyAt < STALE_TRUST_MS)
         if (current && v.mode !in FOCUS && (v.run == HearingRun.ON || v.run.paused)) return wait(KeepNote.OTHER_MODE)
 
         if (running(v)) {
@@ -342,7 +352,7 @@ class FocusRules(kept: Wearing? = null) {
     private fun running(v: KeepView): Boolean {
         if (v.heardAt >= readyAt) return v.run == HearingRun.ON && v.mode in FOCUS
         if (v.soundAt >= readyAt && v.now - v.soundAt < SOUND_MS) return true
-        return v.run == HearingRun.ON && v.mode in FOCUS && gap < SHORT_GAP_MS && v.now - readyAt < STALE_TRUST_MS
+        return v.run == HearingRun.ON && v.mode in FOCUS && trusted && v.now - readyAt < STALE_TRUST_MS
     }
 
     /** The wear sensor. When it says neither, an unfolded frame for a while counts as worn, so focus is not left off. */

@@ -1,5 +1,6 @@
 package com.macedonga.visor.features
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.media.AudioManager
 import com.macedonga.visor.JOSH
@@ -49,6 +50,7 @@ class FocusKeeper @Inject constructor(
     private var savedAt = 0L
     private var saved: Triple<Boolean, FocusStyle?, Int?>? = null
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val bluetooth = context.getSystemService(BluetoothManager::class.java)
 
     private val _note = MutableStateFlow(KeepNote.NO_LINK)
 
@@ -121,6 +123,7 @@ class FocusKeeper @Inject constructor(
             phoneBusy = audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive,
             talking = device?.assistantAttention in ATTENTIVE,
             streaming = device?.streamingActive == true || device?.camera == CAMERA_VIDEO_STARTED,
+            bluetooth = bluetooth?.adapter?.isEnabled != false,
         )
         val before = rules.note
         when (rules.step(view)) {

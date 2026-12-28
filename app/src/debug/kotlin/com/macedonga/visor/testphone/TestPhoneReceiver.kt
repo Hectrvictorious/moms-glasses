@@ -12,6 +12,7 @@ import com.macedonga.visor.core.assistant.HandsetTools
 import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
+import com.macedonga.visor.mom.BluetoothNotice
 import com.macedonga.visor.onboarded
 import com.macedonga.visor.outside.KitWebApps
 import com.macedonga.visor.phone.PhoneLine
@@ -103,7 +104,10 @@ class TestPhoneReceiver : BroadcastReceiver() {
                 if (intent.hasExtra("keep_on")) s = s.copy(keepOn = intent.getBooleanExtra("keep_on", true))
                 if (intent.hasExtra("boost")) s = s.copy(boost = intent.getIntExtra("boost", 0))
                 intent.getStringExtra("style")?.let { s = s.copy(style = it) }
-                if (intent.hasExtra("bluetooth")) s = s.copy(bluetooth = intent.getBooleanExtra("bluetooth", true))
+                if (intent.hasExtra("bluetooth")) {
+                    s = s.copy(bluetooth = intent.getBooleanExtra("bluetooth", true))
+                    if (s.bluetooth) BluetoothNotice.clear(context) else BluetoothNotice.show(context)
+                }
                 if (intent.hasExtra("battery")) s = s.copy(battery = intent.getIntExtra("battery", 80))
                 if (intent.hasExtra("charging")) s = s.copy(charging = intent.getBooleanExtra("charging", false))
                 glasses.state = s

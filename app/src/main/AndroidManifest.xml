@@ -128,6 +128,14 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Super Twila: the "Bluetooth is off" notice's tap, straight to Android's own question. -->
+        <activity
+            android:name=".mom.BluetoothOnActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- An MCP server's OAuth sign-in comes back here from the browser. -->
         <activity
             android:name=".OAuthRedirectActivity"

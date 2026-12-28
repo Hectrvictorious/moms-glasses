@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
+import com.macedonga.visor.JOSH
 import com.macedonga.visor.MainActivity
 import com.macedonga.visor.R
 import com.macedonga.visor.band.BandLink
@@ -42,6 +44,7 @@ import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.transport.LeKeeper
 import com.macedonga.visor.display.CaptionTranscripts
 import com.macedonga.visor.bridge.Bridge
+import com.macedonga.visor.features.Features
 import com.macedonga.visor.features.FocusKeeper
 import com.macedonga.visor.gallery.ImportChoice
 import com.macedonga.visor.gallery.importOnItsOwn
@@ -49,6 +52,7 @@ import com.macedonga.visor.gallery.notePlaces
 import com.macedonga.visor.home.moodWords
 import com.macedonga.visor.language.keepAssistantConfig
 import com.macedonga.visor.log.EventLog
+import com.macedonga.visor.mom.BluetoothNotice
 import com.macedonga.visor.notify.PhoneContacts
 import com.macedonga.visor.outside.DeveloperMode
 import com.macedonga.visor.outside.Glimpse
@@ -144,6 +148,9 @@ class GlassesService : Service() {
     // Keep it on: conversation focus whenever the glasses are worn, for as long as the service runs.
     @Inject
     lateinit var focusKeeper: FocusKeeper
+
+    @Inject
+    lateinit var features: Features
 
     // The bridge to Josh's page: always on, for as long as the service runs.
     @Inject
@@ -258,6 +265,7 @@ class GlassesService : Service() {
             connection.stop()
         }
         if (watchingBluetooth) runCatching { unregisterReceiver(bluetoothBack) }
+        if (!JOSH) BluetoothNotice.clear(this)
         keeper.release()
         scope.cancel()
         super.onDestroy()
@@ -284,7 +292,9 @@ class GlassesService : Service() {
     // Bluetooth turned off and on kills the GATT client the keeper holds, and hold() keeps a dead one (#114).
     private val bluetoothBack = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) != BluetoothAdapter.STATE_ON) return
+            val bluetooth = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
+            tellBluetooth(bluetooth)
+            if (bluetooth != BluetoothAdapter.STATE_ON) return
             val address = (connection.state.value.target?.link as? GlassesLink.Bluetooth)?.address ?: return
             keeper.note("Bluetooth is back on, holding the glasses again")
             keeper.release()
@@ -292,11 +302,35 @@ class GlassesService : Service() {
         }
     }
     private var watchingBluetooth = false
+    private var bluetoothNotice: Job? = null
+
+    /** On Mom's phone, Bluetooth left off takes her hearing help with it: she is told, until it is on again. */
+    private fun tellBluetooth(bluetooth: Int?) {
+        if (JOSH) return
+        when (bluetooth) {
+            BluetoothAdapter.STATE_OFF -> {
+                bluetoothNotice?.cancel()
+                bluetoothNotice = scope.launch {
+                    // Switched off and on again to fix something: no word needed.
+                    delay(BLUETOOTH_OFF_MS)
+                    if (!features.keepOn.value) return@launch
+                    log.add("Bluetooth is off, so hearing help is too: telling her")
+                    BluetoothNotice.show(this@GlassesService)
+                }
+            }
+            BluetoothAdapter.STATE_ON -> {
+                bluetoothNotice?.cancel()
+                BluetoothNotice.clear(this)
+            }
+        }
+    }
 
     /** Hold an LE link to the paired glasses for as long as the service runs, as the Meta app does. */
     private fun holdLe() {
         ContextCompat.registerReceiver(this, bluetoothBack, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         watchingBluetooth = true
+        // Already off as the app starts, as after the phone restarts.
+        tellBluetooth(getSystemService(BluetoothManager::class.java)?.adapter?.state)
         scope.launch {
             connection.state.map { (it.target?.link as? GlassesLink.Bluetooth)?.address }.distinctUntilChanged().collect { address ->
                 if (address != null) keeper.hold(address)
@@ -435,6 +469,7 @@ class GlassesService : Service() {
     }
 
     companion object {
+        private const val BLUETOOTH_OFF_MS = 5_000L
         private const val MOVE_EVERY_MS = 60_000L
         const val CHANNEL_ID = "connection"
         const val LIVE_CHANNEL_ID = "live"

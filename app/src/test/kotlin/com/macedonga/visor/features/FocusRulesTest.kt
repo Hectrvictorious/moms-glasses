@@ -152,6 +152,30 @@ class FocusRulesTest {
     }
 
     @Test
+    fun bluetoothSwitchedOffAndOnStartsItAgainAtOnce() {
+        val w = World()
+        w.wornAndOn()
+        w.clearSteps()
+        w.view = w.view.copy(ready = false, bluetooth = false)
+        w.run(20_000)
+        // Back, and the glasses have said nothing new: what they said before is not trusted.
+        w.view = w.view.copy(ready = true, bluetooth = true)
+        val took = w.untilSend(60_000)
+        assertTrue("started again soon after Bluetooth came back, took $took", took in 0..10_000L)
+    }
+
+    @Test
+    fun aShortDropWithBluetoothOnIsTrusted() {
+        val w = World()
+        w.wornAndOn()
+        w.clearSteps()
+        w.view = w.view.copy(ready = false)
+        w.run(20_000)
+        w.view = w.view.copy(ready = true)
+        assertEquals("focus runs on through it", -1L, w.untilSend(30_000))
+    }
+
+    @Test
     fun stoppedOnTheTouchpadStaysOffUntilTheyComeOffAndGoOnAgain() {
         val w = World()
         w.wornAndOn()
