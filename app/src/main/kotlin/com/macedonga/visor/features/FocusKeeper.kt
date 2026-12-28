@@ -17,6 +17,8 @@ import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.settings.asBool
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.outside.GlassesMotion
+import com.macedonga.visor.phone.CallRoute
+import com.macedonga.visor.phone.CallVolume
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -50,6 +52,7 @@ class FocusKeeper @Inject constructor(
     private var savedAt = 0L
     private var saved: Triple<Boolean, FocusStyle?, Int?>? = null
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val calls = CallVolume(audio, log)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
 
     private val _note = MutableStateFlow(KeepNote.NO_LINK)
@@ -94,6 +97,9 @@ class FocusKeeper @Inject constructor(
         val device = state.device
         val heard = hearing.state.value
         val f = features.state.value
+        val route = calls.route()
+        // Only on her phone: on Josh's own, calls keep the volume they have.
+        if (!JOSH) calls.look(route)
         val view = KeepView(
             now = System.currentTimeMillis(),
             ready = state.link == LinkState.READY,
@@ -123,6 +129,8 @@ class FocusKeeper @Inject constructor(
             phoneBusy = audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive,
             talking = device?.assistantAttention in ATTENTIVE,
             streaming = device?.streamingActive == true || device?.camera == CAMERA_VIDEO_STARTED,
+            inCall = audio.mode != AudioManager.MODE_NORMAL,
+            speaker = route == CallRoute.SPEAKER,
             bluetooth = bluetooth?.adapter?.isEnabled != false,
         )
         val before = rules.note

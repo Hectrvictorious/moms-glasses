@@ -50,6 +50,10 @@ data class KeepView(
     val streaming: Boolean,
     /** Bluetooth is on in the phone. */
     val bluetooth: Boolean = true,
+    /** A call ringing or under way. */
+    val inCall: Boolean = false,
+    /** A call under way on the phone's speaker, so not in the glasses. */
+    val speaker: Boolean = false,
 )
 
 /** A wearing under way when the app last ran: whether focus was stopped by hand, and when they were last seen worn. */
@@ -98,7 +102,7 @@ class FocusRules(kept: Wearing? = null) {
     private var onAt = 0L
     private var offAt = 0L
     private var endCause = HearingCause.NONE
-    // Whether the assistant was listening or answering when it ended, and when it last was.
+    // Whether the assistant was listening or answering, or a call was on, when it ended, and when either last was.
     private var endTalking = false
     private var talkedAt = 0L
     private var refusal: HearingRefusal? = null
@@ -116,6 +120,9 @@ class FocusRules(kept: Wearing? = null) {
     private var sends = 0
     private var sentAt = 0L
     private var resumed = false
+
+    // Tries at having it back during a call on the phone's speaker: a few each call, for the glasses may not allow it.
+    private var speakerTries = 0
     private var quietSince = 0L
     private var busySince = 0L
 
@@ -195,6 +202,11 @@ class FocusRules(kept: Wearing? = null) {
             return wait(KeepNote.ON)
         }
 
+        // Refused during a speaker call: it waits for the call to end, and nothing is held against it.
+        if (speakerTries > 0 && refusal != null) {
+            refusal = null
+            speakerTries = MAX_SPEAKER_TRIES
+        }
         refusal?.let { why ->
             refusal = null
             refusals++
@@ -232,7 +244,9 @@ class FocusRules(kept: Wearing? = null) {
         val fresh = v.heardAt >= readyAt
         val cause = if (fresh && v.run != HearingRun.ON) v.cause else HearingCause.NONE
         // The phone in a call or playing sound, or the assistant talking: back once all is quiet a moment.
-        val loud = v.phoneBusy || v.talking
+        // A call on the phone's speaker leaves the glasses free, and helps her hear it.
+        val onSpeaker = v.speaker && speakerTries < MAX_SPEAKER_TRIES
+        val loud = (v.phoneBusy && !onSpeaker) || v.talking
         if (loud) {
             if (busySince == 0L) busySince = now
         } else {
@@ -246,7 +260,7 @@ class FocusRules(kept: Wearing? = null) {
         }
         if (cause in SOUND) {
             if (quietSince == 0L) quietSince = now
-            if (now - quietSince < QUIET_MS) return wait(KeepNote.AFTER_SOUND)
+            if (now - quietSince < if (onSpeaker) SPEAKER_QUIET_MS else QUIET_MS) return wait(KeepNote.AFTER_SOUND)
         }
         if (cause in VIDEO && v.streaming) return wait(KeepNote.AFTER_VIDEO)
 
@@ -255,7 +269,8 @@ class FocusRules(kept: Wearing? = null) {
         resumed = step == KeepStep.RESUME
         sends++
         sentAt = now
-        retryAt = now + RETRY_MS[minOf(sends, RETRY_MS.size) - 1]
+        if (onSpeaker) speakerTries++
+        retryAt = now + if (onSpeaker) SPEAKER_RETRY_MS else RETRY_MS[minOf(sends, RETRY_MS.size) - 1]
         quietSince = 0L
         note = KeepNote.STARTING
         return step
@@ -282,9 +297,17 @@ class FocusRules(kept: Wearing? = null) {
                 offAt = 0L
             }
         }
-        if (v.talking) {
+        if (!v.inCall && speakerTries > 0) {
+            // The call is over: it starts afresh.
+            speakerTries = 0
+            sends = 0
+            retryAt = 0L
+            resumed = false
+        }
+        // A tap that answers or ends a call is no stop by hand, and a call no bounce.
+        if (v.talking || v.inCall) {
             talkedAt = now
-            // The assistant's own state can come just after the end it caused.
+            // The assistant's own state, or the call's, can come just after the end it caused.
             if (offAt != 0L && !endTalking && now - offAt < TALK_MS) {
                 endTalking = true
                 bounces = bouncesBefore
@@ -421,6 +444,9 @@ class FocusRules(kept: Wearing? = null) {
         const val UNSURE_MS = 30_000L
         const val ANSWER_MS = 25_000L
         const val QUIET_MS = 10_000L
+        const val MAX_SPEAKER_TRIES = 2
+        const val SPEAKER_QUIET_MS = 3_000L
+        const val SPEAKER_RETRY_MS = 8_000L
         const val MAX_BUSY_MS = 2 * 60 * 60_000L
         const val BY_HAND_MS = 10_000L
         const val LATE_TOUCH_MS = 5_000L

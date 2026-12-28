@@ -314,6 +314,64 @@ class FocusRulesTest {
     }
 
     @Test
+    fun aCallOnTheSpeakerBringsItBackDuringTheCall() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(phoneBusy = true, inCall = true)
+        w.report(HearingRun.PAUSED, HearingCause.PHONE_CALL)
+        w.run(60_000)
+        assertEquals("not while the call is in the glasses", emptyList<KeepStep>(), w.sends())
+        w.view = w.view.copy(speaker = true)
+        val took = w.untilSend(60_000, w.turnsOn)
+        assertTrue("soon after she presses Speaker, took $took", took in 0..5_000L)
+        w.run(60_000)
+        assertEquals(KeepNote.ON, w.rules.note)
+    }
+
+    @Test
+    fun aSpeakerCallTheGlassesRefuseIsTriedTwiceAndForgottenWhenItEnds() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(phoneBusy = true, inCall = true, speaker = true)
+        w.report(HearingRun.PAUSED, HearingCause.PHONE_CALL)
+        w.run(10 * 60_000L)
+        assertEquals("two tries in ten minutes", listOf(KeepStep.RESUME, KeepStep.START), w.sends())
+        w.report(HearingRun.OFF, HearingCause.PHONE_CALL, HearingRefusal.ENABLE_FAILED)
+        w.run(10_000)
+        w.clearSteps()
+        w.view = w.view.copy(phoneBusy = false, inCall = false, speaker = false)
+        val took = w.untilSend(60_000, w.turnsOn)
+        assertTrue("soon after she hangs up, took $took", took in 0..15_000L)
+    }
+
+    @Test
+    fun answeringACallWithATapIsNoStopByHand() {
+        val w = World()
+        w.wornAndOn()
+        w.view = w.view.copy(phoneBusy = true, inCall = true, touchedAt = w.now)
+        w.report(HearingRun.OFF)
+        w.run(60_000)
+        w.view = w.view.copy(phoneBusy = false, inCall = false)
+        val took = w.untilSend(60_000, w.turnsOn)
+        assertTrue("soon after she hangs up, took $took", took in 0..15_000L)
+    }
+
+    @Test
+    fun aFewShortCallsDoNotKeepItOff() {
+        val w = World()
+        w.wornAndOn()
+        repeat(4) {
+            w.view = w.view.copy(phoneBusy = true, inCall = true)
+            w.report(HearingRun.PAUSED, HearingCause.PHONE_CALL)
+            w.run(10_000)
+            w.view = w.view.copy(phoneBusy = false, inCall = false)
+            val took = w.untilSend(5 * 60_000L, w.turnsOn)
+            assertTrue("back soon after call $it, took $took", took in 0..15_000L)
+            w.run(5_000)
+        }
+    }
+
+    @Test
     fun aResumeThatDoesNotTakeBecomesAStart() {
         val w = World()
         w.wornAndOn()
