@@ -38,6 +38,8 @@ class GlassesEars(
     private val onPartial: ((String) -> Unit)? = null,
     /** The recogniser's confidence in the utterance [onUtterance] gets next, from 0 to 1, when it says. */
     private val onConfidence: (Float) -> Unit = {},
+    /** Speech began; its words come with [onUtterance]. */
+    private val onBegan: () -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -286,6 +288,7 @@ class GlassesEars(
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() {
             speechFrom = clockMs
+            onBegan()
         }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit

@@ -219,14 +219,14 @@ class Assistant(
                     partnerUtterance(l, partner, text, startMs, endMs)
                     return@utterance
                 }
+                l.followUp.came()
                 val now = System.currentTimeMillis()
                 lastWord.set(now)
                 val began = now - (endMs - startMs)
                 val followUp = micInteraction in l.answered
                 // The microphone is open while the answer is spoken, and hears it.
                 if (followUp && l.floor.spokeAt(began)) return@utterance say("Heard something while an answer was being spoken: not a question")
-                if (followUp) l.followUp += text
-                val pieces = l.followUp.size
+                val piece = if (followUp) l.followUp.add(text) else 0
                 if ((l.foreign || micInteraction !in l.answered) && !onlyWake(text)) words += text
                 scope.launch {
                     val interaction = l.partnerInteraction(micInteraction)
@@ -238,8 +238,13 @@ class Assistant(
                         // After an answer: a follow-up, a sub-interaction of its own as the server opens one.
                         interaction in l.answered -> {
                             // Said in pieces, it is one question: the last piece brings them all.
-                            if (!followUp || l.followUp.size != pieces) return@launch
-                            val text = synchronized(l.followUp) { l.followUp.joinToString(" ").also { l.followUp.clear() } }
+                            if (!followUp) return@launch
+                            while (true) {
+                                val wait = l.followUp.waitMs(piece) ?: return@launch
+                                if (wait == 0L) break
+                                delay(wait)
+                            }
+                            val text = l.followUp.take(piece) ?: return@launch
                             if (l.askedAt >= began - ASKED_SLACK_MS) return@launch say("The glasses asked this follow-up themselves")
                             l.followUps.withLock {
                                 withTimeoutOrNull(TURN_WAIT_MS) { while (answering(l)) delay(200) }
@@ -287,6 +292,8 @@ class Assistant(
                     l.heard.getOrPut(micInteraction) { CompletableDeferred() }.complete(asked())
                 }
             },
+            onPartial = { l.followUp.speaking() },
+            onBegan = { l.followUp.speaking() },
         ).also { it.start() }
     }
 
@@ -471,7 +478,7 @@ class Assistant(
         // When the glasses last sent a question of their own, ev57.
         @Volatile var askedAt = 0L
         // A follow-up as the phone hears it, in pieces, until no more come.
-        val followUp: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val followUp = InPieces()
         // Interactions an answer path has claimed: no other path answers them.
         val claimed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Questions asked with the wake word rather than as a follow-up: they continue a conversation only right after it.
@@ -1819,6 +1826,11 @@ class Assistant(
         if (listen && ASKS.containsMatchIn(text)) return
         scope.launch {
             delay(if (listen) cardMs(text) else SHOWN_MS)
+            // Words the phone is still gathering are the next question: ending the session now would lose them.
+            if (l.followUp.waiting) {
+                withTimeoutOrNull(OPEN_MIC_WAIT_MS) { while (l.followUp.waiting) delay(200) }
+                delay(500)
+            }
             val m0 = l.m0
             if (m0 == null || link !== l || interaction in l.closed || l.sessionOf[interaction]?.let { it in l.closed } == true || (l.latest.isNotEmpty() && l.latest != interaction)) return@launch
             runCatching { sendNetEvent(l, m0, voiceComplete(interaction, text, listen = false, card = null, streamed = true)) }
