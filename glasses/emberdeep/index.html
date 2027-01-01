@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mrbd-web-app-capable" content="yes">
-<meta name="description" content="A small first-person dungeon crawler for the glasses and the browser.">
+<meta name="description" content="A first-person dungeon tale for the glasses and the browser.">
 <title>Emberdeep</title>
 <link rel="icon" href="icon.png">
 <style>
@@ -14,13 +14,15 @@
 </style>
 </head>
 <body>
-<canvas id="c" tabindex="0" role="application" aria-label="Emberdeep, a dungeon crawler"></canvas>
+<canvas id="c" tabindex="0" role="application" aria-label="Emberdeep, a dungeon tale"></canvas>
 <script>
 "use strict";
 /* =====================================================================
-   EMBERDEEP - a tiny first-person dungeon crawler
+   EMBERDEEP - a first-person dungeon tale in three chapters
 
-   This one file is both the browser game and the app on the glasses.
+   This one file is the whole game, in the browser and on the glasses.
+   Its pictures are in art/, its sounds in sound/ and music/ beside it.
+   Who made those is in CREDITS.md.
 
    CONTROLS (only four actions, everywhere)
                KEYBOARD       PHONE         GLASSES
@@ -31,24 +33,25 @@
      The glasses' own Back works too. Twice in a row leaves the game.
 
    WHERE TO CHANGE THINGS
-     Section 1  the map, enemies, spells, items, companions, hero stats
-     Section 2  saving and loading
-     Section 3  sound
-     Section 4  drawing helpers and the shared menu row
-     Section 5  first-person view and minimap
-     Section 6  sprites (enemies, companions, chest, stairs)
+     Section 1  floors and maps, enemies, spells, items, gear, companions, hero
+     Section 2  the story: every word of it
+     Section 3  saving and loading
+     Section 4  sound and music
+     Section 5  drawing helpers, pictures and the shared menu row
+     Section 6  the stone: textures and the first-person view
      Section 7  battle rules
-     Section 8  screens (title, town, inn, shop, tavern, dungeon, win)
+     Section 8  screens
      Section 9  input and main loop
 
    DESIGN CHOICES (the simpler option was picked each time)
      - Nothing needs Back, since on the glasses it can also leave the app:
        Confirm while facing a wall opens the menu, and menus list Back.
-     - Black is see-through on the glasses, so backgrounds stay dark.
+     - Black is see-through on the glasses, so the dark stays dark.
      - Companions cannot be hurt. Enemies only target the hero.
      - Companions are paid once, then swapped freely. Two come along.
-     - Hero stats are worked out from the level, so edits apply to old saves.
-     - Falling in battle costs half your gold. XP and items are kept.
+     - Hero stats are worked out from level and gear, so edits apply to old saves.
+     - Falling in battle costs half your gold. Lamps you lit stay lit.
+     - Lamps tell the story in order, whichever one you find first.
      - Battle messages move on by themselves. Confirm hurries them along.
    ===================================================================== */
 
@@ -56,64 +59,124 @@
    SECTION 1 - CONTENT. This is the part to tweak.
    ===================================================================== */
 
-/* MAP FORMAT
+/* FLOORS, from the top down. MAP FORMAT
    Each line is one row, north at the top. One character is one tile.
      #  wall
      .  floor
      S  start, also the stairs back to town (exactly one)
-     B  boss (exactly one)
+     L  cold lamp. Lighting it mends you and tells a piece of the story
+     D  sealed door. It opens when every lamp on the floor is lit
+     B  boss (exactly one, put it behind the D)
      T  treasure chest (as many as you like, each opens once)
-   The map can be any size. Anything outside it counts as wall.
-   Keep a solid # border so it reads well on the minimap. */
-const MAP = [
-  "############",
-  "#S...#....T#",
-  "#.##.#.##.##",
-  "#.#..#.#...#",
-  "#.#.##.#.#.#",
-  "#...#..#.#.#",
-  "###.#.##.#.#",
-  "#T#...#..#.#",
-  "#.###.#.##.#",
-  "#.....#.#..#",
-  "#.##.T#.T#B#",
-  "############",
-];
-const START_FACING = 1;          // 0 north, 1 east, 2 south, 3 west
-
-/* CHESTS. Opened in this order. Extra chests reuse the last entry. */
-const CHESTS = [
-  { gold: 25, items: { potion: 1 } },
-  { gold: 10, items: { ether: 1 } },
-  { gold: 40, items: { potion: 1 } },
-  { gold: 20, items: { potion: 1, ether: 1 } },
+   A map can be any size. Anything outside it counts as wall.
+   look is a name from LOOKS in section 6. enemies has one list for each
+   third of the floor, from the stairs to the boss. Groups hold 1 to 3. */
+const FLOORS = [
+  {
+    name: "The Watch Halls", look: "halls", music: "halls", boss: "orrin", facing: 1,
+    map: [
+      "#############",
+      "#S.........T#",
+      "#.#.###.#.###",
+      "#.......#..L#",
+      "#.###.###.###",
+      "#...#T#T#.#B#",
+      "###.###.#.#D#",
+      "#L#.....#.#.#",
+      "#.#####.#.#.#",
+      "#.......#...#",
+      "#.#.#.###.#.#",
+      "#.........#L#",
+      "#############",
+    ],
+    enemies: [
+      [["rat"], ["bat"], ["rat", "rat"]],
+      [["mudling"], ["skeleton"], ["bat", "bat"], ["rat", "bat"]],
+      [["skeleton"], ["mudling", "rat"], ["skeleton", "bat"], ["rat", "bat", "rat"]],
+    ],
+    chests: [{ gold: 25, items: { potion: 1 } }, { gold: 10, items: { ether: 1 } }, { gold: 40, items: { potion: 1 } }],
+  },
+  {
+    name: "The Drowned Vault", look: "vault", music: "vault", boss: "nameless", facing: 1,
+    map: [
+      "#############",
+      "#S...T#L....#",
+      "#.#.#####.#.#",
+      "#.#.........#",
+      "#.#######.#.#",
+      "#...#T....#.#",
+      "###.###.#.#.#",
+      "#L#.#T......#",
+      "#.#.#####.#.#",
+      "#.#.........#",
+      "#.#.###.###.#",
+      "#...#BD.#L..#",
+      "#############",
+    ],
+    enemies: [
+      [["drowned"], ["ghost"], ["bat", "bat", "bat"]],
+      [["lobster"], ["drowned", "ghost"], ["ghost", "ghost"]],
+      [["spectre"], ["lobster", "drowned"], ["ghost", "spectre"], ["drowned", "drowned"]],
+    ],
+    chests: [{ gold: 60, items: { potion: 1 } }, { gold: 45, items: { ether: 2 } }, { gold: 80, items: { potion: 2 } }],
+  },
+  {
+    name: "The Ember Heart", look: "heart", music: "heart", boss: "warden", facing: 1,
+    map: [
+      "#############",
+      "#S..#.......#",
+      "#.#.#.#.###.#",
+      "#T#.#.......#",
+      "###.#.###.###",
+      "#.....#...#T#",
+      "#.#####.#.#.#",
+      "#....T#.....#",
+      "#.#.###.#.#.#",
+      "#...#B#...#L#",
+      "#.#.#D#.#####",
+      "#T#L#......L#",
+      "#############",
+    ],
+    enemies: [
+      [["cinder"], ["ant", "ant"], ["ashguard"]],
+      [["ashguard", "ant"], ["cinder", "cinder"], ["hollow"]],
+      [["hollow", "ant"], ["ashguard", "cinder"], ["ant", "cinder", "ant"], ["hollow", "ashguard"]],
+    ],
+    chests: [{ gold: 90, items: { potion: 2 } }, { gold: 70, items: { ether: 2 } }, { gold: 120, items: { potion: 2 } }, { gold: 80, items: { potion: 1, ether: 1 } }],
+  },
 ];
 
 /* ENEMIES. To add one:
      1. copy a line here and give it a new key
-     2. set draw to a name from SPRITES in section 6 (reuse one or add one)
-     3. put its key in ENCOUNTERS below
+     2. set art to the name of a picture in art/ (reuse one, or add a .webp
+        with a see-through background)
+     3. put its key in a floor's enemies above
    atk is damage before the hero's defence, def is taken off hits on it.
-   special (optional): every so many rounds it hits harder. */
+   size is its height on the screen. fly lifts it off the ground.
+   hit and die are sounds, move is the sound of its attack.
+   special (optional): every so many rounds it hits harder, mp also drains MP. */
 const ENEMIES = {
-  slime:    { name: "Slime",    hp: 13, atk: 8,  def: 0, xp: 6,  gold: 6,  draw: "slime",    color: "#5fe08a" },
-  bat:      { name: "Bat",      hp: 10, atk: 9,  def: 0, xp: 6,  gold: 5,  draw: "bat",      color: "#c58bff" },
-  skeleton: { name: "Skeleton", hp: 22, atk: 12, def: 2, xp: 12, gold: 11, draw: "skeleton", color: "#f2ead2" },
-  wraith:   { name: "Wraith",   hp: 20, atk: 14, def: 1, xp: 15, gold: 14, draw: "wraith",   color: "#7fd6ff" },
-  warden:   { name: "Ember Warden", hp: 210, atk: 22, def: 3, xp: 100, gold: 150, draw: "warden", color: "#ff7a3c",
+  rat:      { name: "Cellar Rat",   hp: 12,  atk: 8,  def: 0, xp: 6,  gold: 5,  art: "rat",      size: 150, hit: "squish", die: "squish", move: "bite" },
+  bat:      { name: "Cave Bat",     hp: 10,  atk: 9,  def: 0, xp: 6,  gold: 5,  art: "bat",      size: 170, fly: 120, hit: "bat", die: "bat", move: "bite" },
+  mudling:  { name: "Mudling",      hp: 24,  atk: 10, def: 1, xp: 11, gold: 9,  art: "mudling",  size: 220, hit: "mud", die: "mud", move: "mud" },
+  skeleton: { name: "Lost Watchman", hp: 22, atk: 12, def: 2, xp: 12, gold: 11, art: "skeleton", size: 320, hit: "bones", die: "bonesdie", move: "axe" },
+  drowned:  { name: "Drowned Man",  hp: 44,  atk: 19, def: 2, xp: 24, gold: 17, art: "drowned",  size: 310, hit: "squish", die: "groan", move: "claws" },
+  ghost:    { name: "Pale Voice",   hp: 34,  atk: 21, def: 3, xp: 24, gold: 16, art: "ghost",    size: 300, fly: 20, hit: "wailsmall", die: "wail", move: "dark" },
+  lobster:  { name: "Vault Lobster", hp: 58, atk: 20, def: 7, xp: 32, gold: 26, art: "lobster",  size: 300, hit: "pincers", die: "bonesdie", move: "pincers" },
+  spectre:  { name: "Grey Reaper",  hp: 56,  atk: 24, def: 4, xp: 38, gold: 28, art: "spectre",  size: 335, fly: 10, hit: "wailsmall", die: "waillong", move: "sword" },
+  cinder:   { name: "Cinderling",   hp: 64,  atk: 29, def: 4, xp: 46, gold: 30, art: "cinder",   size: 290, hit: "torch", die: "burn", move: "fire" },
+  ant:      { name: "Ember Ant",    hp: 46,  atk: 27, def: 6, xp: 34, gold: 22, art: "ant",      size: 190, hit: "pincers", die: "squish", move: "bite" },
+  ashguard: { name: "Ash Guard",    hp: 84,  atk: 31, def: 7, xp: 56, gold: 38, art: "ashguard", size: 325, hit: "bones", die: "bonesdie", move: "axe" },
+  hollow:   { name: "Hollow Knight", hp: 104, atk: 33, def: 9, xp: 70, gold: 48, art: "hollow",  size: 340, hit: "sword", die: "orrindie", move: "axe" },
+  orrin:    { name: "Captain Orrin", hp: 190, atk: 21, def: 3, xp: 90, gold: 120, art: "orrin",  size: 375, hit: "bones", die: "orrindie", move: "axe",
+              boss: true, special: { every: 3, name: "None Shall Pass", mult: 1.6 } },
+  nameless: { name: "The Nameless", hp: 490, atk: 45, def: 5, xp: 220, gold: 260, art: "nameless", size: 380, fly: 6, hit: "wailsmall", die: "waillong", move: "claws",
+              boss: true, special: { every: 3, name: "Forget", mult: 1.4, mp: 6 } },
+  warden:   { name: "Ember Warden", hp: 840, atk: 64, def: 8, xp: 400, gold: 400, art: "warden", size: 385, hit: "torch", die: "boom", move: "fire",
               boss: true, special: { every: 3, name: "Ember Breath", mult: 1.6 } },
 };
-const BOSS = "warden";
-
-/* ENCOUNTERS. One list per third of the dungeon, from the stairs to the
-   boss. One group is picked at random. Groups hold 1 to 3 enemies. */
-const ENCOUNTERS = [
-  [["slime"], ["bat"], ["slime", "bat"]],
-  [["slime", "slime"], ["skeleton"], ["bat", "bat"], ["skeleton", "bat"]],
-  [["wraith"], ["skeleton", "slime"], ["skeleton", "skeleton"], ["bat", "wraith", "bat"]],
-];
-const SAFE_STEPS = 2;            // steps after a fight with no new fight
-const ENCOUNTER_RISE = 0.10;     // chance added by each step after that
+const SAFE_STEPS = 3;            // steps after a fight with no new fight
+const ENCOUNTER_RISE = 0.07;     // chance added by each step after that
 const RUN_CHANCE = 0.65;
 
 /* SPELLS. kind is "damage" (one enemy) or "heal" (the hero).
@@ -123,36 +186,57 @@ const SPELLS = {
   heal: { name: "Heal", cost: 4, kind: "heal",   power: 14 },
 };
 
-/* ITEMS. hp or mp is how much it restores. price is the shop price. */
+/* ITEMS. hp or mp is the part of your full bar it restores (0.5 is half),
+   and never less than least. price is the shop price. */
 const ITEMS = {
-  potion: { name: "Potion", price: 12, hp: 35, about: "Restores 35 HP" },
-  ether:  { name: "Ether",  price: 18, mp: 15, about: "Restores 15 MP" },
+  potion: { name: "Potion", price: 12, hp: 0.5, least: 35, about: "Restores half your HP" },
+  ether:  { name: "Ether",  price: 18, mp: 0.6, least: 15, about: "Restores most of your MP" },
+};
+
+/* GEAR. Bought in order from Dorrin. Each one replaces the last. */
+const GEAR = {
+  blade: [
+    { name: "Lamp Pole",     atk: 0 },
+    { name: "Watch Sword",   atk: 4,  price: 90 },
+    { name: "Tideforged",    atk: 10, price: 240 },
+    { name: "Ember Edge",    atk: 18, price: 520 },
+  ],
+  coat: [
+    { name: "Wool Coat",     def: 0 },
+    { name: "Watch Mail",    def: 3,  price: 80 },
+    { name: "Shell Plate",   def: 7,  price: 220 },
+    { name: "Ashcloak",      def: 12, price: 480 },
+  ],
 };
 
 /* COMPANIONS. They act on their own, right after the hero.
-   Their strength = power + 1.5 for each hero level.
-   What each role does is in companionTurn() in section 7. */
+   Their strength = power + 1.9 for each hero level.
+   What each role does is in companionTurn() in section 7.
+   Their words are in section 2, by the same key. */
 const COMPANIONS = {
-  healer: { name: "Healer",      short: "Healer", price: 40, power: 5, color: "#ffffff", trim: "#ffd45e", about: "Mends you when you are hurt" },
-  archer: { name: "Archer",      short: "Archer", price: 40, power: 6, color: "#5fd07a", trim: "#d9a35a", about: "Hits hard, never misses" },
-  thief:  { name: "Thief",       short: "Thief",  price: 30, power: 3, color: "#f0a04b", trim: "#8f5bd6", about: "Quick stabs, steals gold" },
-  necro:  { name: "Necromancer", short: "Necro",  price: 50, power: 4, color: "#a678ff", trim: "#8dff9b", about: "Raises a shade to block hits" },
+  wren:   { name: "Wren",   role: "healer", price: 40, power: 5, about: "Healer. Mends you when you are hurt" },
+  hale:   { name: "Hale",   role: "archer", price: 40, power: 6, about: "Archer. Hits hard, never misses" },
+  corin:  { name: "Corin",  role: "thief",  price: 30, power: 3, about: "Thief. Quick stabs, steals gold" },
+  vesper: { name: "Vesper", role: "necro",  price: 50, power: 4, about: "Necromancer. Her shade blocks hits" },
 };
 const PARTY_LIMIT = 2;
+const COMPANION_GAIN = 1.9;
 
 /* HERO. Stats at level 1, plus the gain for each level after. */
-const HERO_BASE = { hp: 34, mp: 12, atk: 9, def: 2, mag: 5 };
-const HERO_GAIN = { hp: 8,  mp: 3,  atk: 2, def: 1, mag: 2 };
+const HERO_BASE = { hp: 36, mp: 12, atk: 9, def: 2, mag: 5 };
+const HERO_GAIN = { hp: 9,  mp: 3,  atk: 2, def: 1, mag: 3 };
 const START_GOLD = 50;
 const START_ITEMS = { potion: 2, ether: 0 };
-const MAX_LEVEL = 20;
+const MAX_LEVEL = 30;
 const INN_PRICE = 10;
-function xpForNext(level) { return 12 + level * 10; }
+function xpForNext(level) { return 12 + level * 10 + Math.floor(level * level * 1.2); }
 
 /* FEEL */
-const MESSAGE_MS = 850;          // how long each battle message stays
-const STEP_MS = 230;
-const TURN_MS = 200;
+const MESSAGE_MS = 950;          // how long each battle message stays
+const STEP_MS = 300;
+const TURN_MS = 240;
+const LETTER_MS = 18;            // story text speed, time for each letter
+const MUSIC_VOLUME = 0.45;
 /* What hints call Confirm. The glasses are known by their exact 600 x 600 page. */
 function confirmName() {
   if (innerWidth === 600 && innerHeight === 600) return "Pinch";
@@ -161,62 +245,276 @@ function confirmName() {
 const GAME_TITLE = "EMBERDEEP";
 
 /* =====================================================================
-   SECTION 2 - STATE, SAVE, LOAD
+   SECTION 2 - THE STORY
+   SCENES holds every scene. A scene has a picture (bg, a name from art/
+   without "bg-") and lines. Each line is [who, words, when]:
+     who    a key from PEOPLE, or "" for the narrator
+     words  keep it under about 150 letters, so it fits the glasses
+     when   optional: "with wren" or "without wren" shows the line only
+            if that companion is in the party, or is not
+   A last line of { choose: [[label, next scene, about], ...] } asks.
+   ===================================================================== */
+const PEOPLE = {
+  hesper: { name: "Mother Hesper", art: "hesper" },
+  bram:   { name: "Bram",          art: "bram" },
+  dorrin: { name: "Dorrin",        art: "dorrin" },
+  aldric: { name: "Keeper Aldric", art: "aldric" },
+  wren:   { name: "Wren",          art: "wren" },
+  hale:   { name: "Hale",          art: "hale" },
+  corin:  { name: "Corin",         art: "corin" },
+  vesper: { name: "Vesper",        art: "vesper" },
+  orrin:  { name: "Captain Orrin", art: "orrin" },
+  nameless: { name: "The Nameless", art: "nameless" },
+  warden: { name: "Ember Warden",  art: "warden" },
+  ember:  { name: "The Ember" },
+};
+const SCENES = {
+  intro: { bg: "isle", music: "tale", lines: [
+    ["", "On Harrow Isle, every lamp was lit from one fire: the Ember, deep under the old keep."],
+    ["", "While the Ember burned, the fog stayed off the shore. That was the bargain. No one remembered making it."],
+  ], next: "intro2" },
+  intro2: { bg: "fog", music: "tale", lines: [
+    ["", "Seven nights ago, Keeper Aldric went below to tend it. He raised you. He did not come back."],
+    ["", "Now the lamps go out, house by house. And where the fog comes in, people forget their own names."],
+  ], next: "intro3" },
+  intro3: { bg: "keep", music: "tale", lines: [
+    ["hesper", "You are the last lamplighter on the isle, child. There is no one else to send."],
+    ["hesper", "There are cold lamps down there. Light them, and they will show you what they saw."],
+    ["hesper", "Find Aldric. Find out what he did. And do not go alone. Ask at the tavern."],
+  ] },
+
+  /* CHAPTER 1 */
+  enter1: { bg: "hall", music: "tale", lines: [
+    ["", "CHAPTER ONE. The Watch Halls."],
+    ["", "Thirty men kept these halls. Their cloaks still hang by the door. The air smells of cold iron."],
+  ] },
+  lamp1_1: { bg: "bones", lines: [
+    ["", "The wick catches. In its light, the room is as it was seven nights ago."],
+    ["aldric", "First night. The Watch has left its posts. Their boots are here. I called the roll, and no one answered."],
+    ["aldric", "Then I looked at the roll. The ink is there. The names are not."],
+  ] },
+  lamp1_2: { bg: "bones", lines: [
+    ["", "The flame steadies. The captain of the Watch stands in it, one hand on his axe."],
+    ["orrin", "Thirty years I have kept this door, Keeper. Who is it you think we are keeping out?"],
+    ["aldric", "I said: thieves, Captain. He looked at me a long time. I do not think he believed me."],
+  ] },
+  lamp1_3: { bg: "ember", lines: [
+    ["", "This lamp is older than the others. It burns low and red."],
+    ["aldric", "I have carried oil down here all my life. Tonight I measured it. The Ember has never taken a drop."],
+    ["aldric", "So what, in all these years, have I been feeding?"],
+  ] },
+  boss1: { bg: "bones", lines: [
+    ["orrin", "HALT. None shall pass. Who goes there? Who... who stands here?"],
+    ["orrin", "I had a name. It was on the roll."],
+    ["hale", "Orrin! It is Hale. Your brother. Put down the axe. Please.", "with hale"],
+    ["orrin", "NONE. SHALL. PASS."],
+  ] },
+  after1: { bg: "bones", lines: [
+    ["orrin", "Orrin. That was it. My name was Orrin. Thank you, lamplighter."],
+    ["hale", "Rest, brother. I have the watch.", "with hale"],
+    ["orrin", "Listen. We were never guarding the Ember from you. We were guarding you from what it eats."],
+    ["", "He sets his helm on the floor, as carefully as a man going to bed. Behind him, stairs go down into the sound of water."],
+  ] },
+
+  /* CHAPTER 2 */
+  enter2: { bg: "vault", music: "tale", lines: [
+    ["", "CHAPTER TWO. The Drowned Vault."],
+    ["", "The sea got in, long ago. Under the dripping you can hear voices, asking each other something, over and over."],
+  ] },
+  lamp2_1: { bg: "vault", lines: [
+    ["aldric", "Third night. I found the first Keepers' book. Now I know what the Ember burns."],
+    ["aldric", "It burns names. One whole life, everything a person was, for one year of light."],
+    ["aldric", "They chose someone each winter. They wrote it down. And then, of course, they forgot."],
+  ] },
+  lamp2_2: { bg: "vault", lines: [
+    ["", "The vault walls are covered in tally marks. There are more of them than there are houses on the isle."],
+    ["aldric", "They are all still here. Bakers. Sailors. Somebody's grandmother. They ask me who they are."],
+    ["aldric", "I tell them I am sorry. It is a small thing to say."],
+  ] },
+  lamp2_3: { bg: "ember", lines: [
+    ["aldric", "Fourth night. The Ember has asked for this winter's name. It did not ask for mine."],
+    ["aldric", "It asked for Wren."],
+    ["aldric", "I said no. I am her father. I said no, and then I heard the lamps begin to go out."],
+    ["wren", "He never told me. He kissed me goodnight, and he never told me.", "with wren"],
+  ] },
+  boss2: { bg: "vault", lines: [
+    ["nameless", "We were bakers. We were sailors. We were somebody's."],
+    ["nameless", "Light us, or put us out. Do not leave us in between."],
+    ["vesper", "They are not dead. I know the dead. These have only been forgotten. It is much worse.", "with vesper"],
+  ] },
+  after2: { bg: "vault", lines: [
+    ["nameless", "There. Warm. Someone carried a lamp for us. We will remember that one thing."],
+    ["nameless", "Your Keeper went on to the heart. He feeds it himself, a little each night, so that it will not ask again."],
+    ["nameless", "Hurry, lamplighter. There is not much of him left."],
+  ] },
+
+  /* CHAPTER 3 */
+  enter3: { bg: "lava", music: "tale", lines: [
+    ["", "CHAPTER THREE. The Ember Heart."],
+    ["", "No oil, no wood, and the stone itself is burning. Far below, something breathes in its sleep."],
+  ] },
+  lamp3_1: { bg: "ember", lines: [
+    ["aldric", "Fifth night. It takes the small things first. What I had for breakfast. The word for the bird on the chimney."],
+    ["aldric", "It is not so bad. I keep thinking: the isle has one more day."],
+  ] },
+  lamp3_2: { bg: "ember", lines: [
+    ["aldric", "Sixth night. There is a girl in my mind, laughing on some stairs. And a child with a lamp too big to carry."],
+    ["aldric", "I have written WREN on one hand, and LAMPLIGHTER on the other. I do not know why they matter."],
+    ["aldric", "I know that they matter."],
+  ] },
+  lamp3_3: { bg: "lava", lines: [
+    ["aldric", "Seventh night. I found the old Warden's armor. When I forget why I came, the armor will remember for me."],
+    ["aldric", "Let no one near the fire. Let no one near the fire. Let no one"],
+    ["", "The lamp shows nothing more."],
+  ] },
+  boss3: { bg: "lava", lines: [
+    ["warden", "NO ONE. NEAR. THE FIRE."],
+    ["wren", "Father? Father, it is me. Look at your hand!", "with wren"],
+    ["", "The burning hand turns over. There was a word there once. It lifts the other hand, and the fire comes with it."],
+  ] },
+  after3: { bg: "ember", lines: [
+    ["", "The armor cracks like a kiln. Inside it is an old man with soot in his beard."],
+    ["aldric", "You have a lamp. I knew someone who carried a lamp. It was much too big for them."],
+    ["wren", "Read your hand, Father.", "with wren"],
+    ["aldric", "Wren. You are Wren. Oh, my girl. There you are.", "with wren"],
+    ["aldric", "Is there a girl up there? Is she well? Good. Then I did one thing right.", "without wren"],
+  ], next: "choice" },
+  choice: { bg: "ember", lines: [
+    ["ember", "A FIRE MUST BE FED. THE OLD ONE IS SPENT. WHO WILL KEEP ME?"],
+    { choose: [["I will keep you", "endkeep", "Stay below, and feed it yourself"], ["All of us will", "endshare", "Carry it up, and share it out"]] },
+  ] },
+  endkeep: { bg: "hall", music: "end", lines: [
+    ["", "You sit down where Aldric sat. The Ember leans toward you, and every lamp on Harrow Isle comes back."],
+    ["", "Each winter you forget a little. The taste of bread. A song. The color of the door you grew up behind."],
+    ["", "And each winter someone comes down all those stairs, sits beside you, and tells you who you are."],
+    ["wren", "Your name is Lamplighter. You found my father. Shall I start from the beginning?"],
+    ["", "ENDING ONE OF TWO. The Keeper."],
+  ] },
+  endshare: { bg: "ember", music: "end", lines: [
+    ["", "You light your lamp from the Ember. Then you light another, and another, until your hands are full of fire."],
+    ["ember", "ONE LIFE. THAT IS THE BARGAIN."],
+    ["", "No. One life was the price when one life paid it. You carry the fire up, and out, to every door on the isle."],
+  ], next: "endshare2" },
+  endshare2: { bg: "dawn", music: "end", lines: [
+    ["hesper", "And what does it want from us, child?"],
+    ["", "A little, from everyone. A bread recipe. A bad joke. The name of a dog, forty years gone."],
+    ["", "Shared by all, it asked almost nothing of anyone. And what one house forgot, the next one remembered for them."],
+  ], next: "endshare3" },
+  endshare3: { bg: "isle", music: "end", lines: [
+    ["", "In the morning there was no fog. Just the sea, and the light on it, all the way out."],
+    ["aldric", "That bird on the chimney. What is it called?"],
+    ["", "A wren, you tell him. He laughs until he cries, and asks you to tell him again."],
+    ["", "ENDING TWO OF TWO. The Shared Fire."],
+  ] },
+
+  /* ALL LAMPS LIT */
+  gate: { bg: "hall", lines: [["", "Far off, iron grinds on stone. The sealed door is open."]] },
+
+  /* TAVERN, the first time each one joins */
+  meet_wren: { bg: "forge", lines: [
+    ["wren", "You were going down there without me? He is my father. I have packed bandages. Do not argue."]] },
+  meet_hale: { bg: "forge", lines: [
+    ["hale", "My brother Orrin is captain of the Watch. He has never once been late for supper. It has been seven nights."]] },
+  meet_corin: { bg: "forge", lines: [
+    ["corin", "I was robbing the keep the night Aldric went down. He walked right past me. He was not carrying a lamp."],
+    ["corin", "He looked at me and said, go home, son. Nobody has called me that in years. So. I owe him one."]] },
+  meet_vesper: { bg: "forge", lines: [
+    ["vesper", "The dead are noisy, lamplighter. One gets used to it. But under that keep there is a silence shaped like people."],
+    ["vesper", "I would like to know what makes a silence like that. I will carry my own bag."]] },
+
+  /* TOWN, Mother Hesper, by how far you have come */
+  talk1: { bg: "keep", lines: [
+    ["hesper", "The cold lamps first. When all of them on a floor are lit, the sealed door opens. That is how the Keepers built it."],
+    ["hesper", "And rest when you must. What you have lit stays lit."]] },
+  talk2: { bg: "keep", lines: [
+    ["hesper", "Orrin. I held him at his naming, and this morning I could not have told you who he was."],
+    ["hesper", "Say their names out loud down there, child. I think it helps."]] },
+  talk3: { bg: "keep", lines: [
+    ["hesper", "A name every winter. And we hung our lamps, and sang, and never asked what oil it was."],
+    ["hesper", "Bring him home if you can. If you can not, then bring him one good memory, and leave it with him."]] },
+  talk4: { bg: "dawn", lines: [
+    ["hesper", "They still walk below, the lost ones. But they look up now when a lamp goes by."],
+    ["hesper", "There was another way it could have ended, I think. There usually is."]] },
+};
+/* What a companion says after a lamp. One line for each floor. */
+const BANTER = {
+  wren:   ["He hums when he is frightened. Listen. In the lamp. He was humming.", "I was seven when I last asked him what the Ember burns. He said: oil, little bird.", "Whatever we find down there, I am taking him home."],
+  hale:   ["That is Orrin's cloak on the third hook. I mended that tear myself.", "Mind your footing. Something with claws has been at these stones.", "I have hunted bear and boar. I never hunted anything that was this sorry."],
+  corin:  ["Nothing worth stealing. That is how you know a place is cursed.", "I have picked every lock on the isle. I never once asked who locked them.", "For the record, if we live, I am going straight. Straight-ish."],
+  vesper: ["No ghosts. There should be ghosts. That is what worries me.", "They keep asking me their names. I have started making some up. They seem to like it.", "Oh, this one is old. It does not hate us, you know. It is only hungry."],
+};
+/* Said in town, by who you have your cursor on. */
+const GREETING = {
+  bram: "Bed's warm. Pay what you can.",
+  dorrin: "Steel, or something for the nerves?",
+  tavern: "Four people who should know better.",
+};
+
+/* =====================================================================
+   SECTION 3 - STATE, SAVE, LOAD
    S is everything that matters and is plain data. It is changed first,
    saved at once, and only then animated, so quitting loses nothing.
    ui is throwaway: cursor, animations, messages.
    ===================================================================== */
-const SAVE_KEY = "emberdeep-save-1";
+const SAVE_KEY = "emberdeep-save-2";
+const OLD_KEY = "emberdeep-save-1";          // the first version of the game
 let S = null;
 let saveWorks = true;
 const ui = {
   title: true, sel: 0, menu: null, anim: null, play: null, notices: [], drawUntil: 0,
-  queued: null, townSel: 0, shown: "", fadeAt: 0, fadeKind: "fade", say: "",
+  queued: null, townSel: 0, shown: "", fadeAt: 0, fadeKind: "fade", say: "", lineAt: 0, lineAll: false,
 };
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-const tileAt = (x, y) => (MAP[y] && MAP[y][x]) || "#";
-const isWall = (x, y) => tileAt(x, y) === "#";
-function findTiles(ch) {
-  const out = [];
-  MAP.forEach((row, y) => [...row].forEach((c, x) => { if (c === ch) out.push({ x, y }); }));
-  return out;
-}
-const START = findTiles("S")[0], BOSS_AT = findTiles("B")[0], CHEST_AT = findTiles("T");
-
-/* Walking distance from the start, used to pick the encounter list. */
-const DEPTH = {};
-if (START) {
-  const todo = [START];
-  DEPTH[START.x + "," + START.y] = 0;
-  while (todo.length) {
-    const p = todo.shift();
-    for (const [dx, dy] of DIRS) {
-      const x = p.x + dx, y = p.y + dy, k = x + "," + y;
-      if (!isWall(x, y) && !(k in DEPTH)) { DEPTH[k] = DEPTH[p.x + "," + p.y] + 1; todo.push({ x, y }); }
+/* Everything worked out from each floor's map, once. */
+const PLACES = FLOORS.map(f => {
+  const find = ch => { const out = []; f.map.forEach((row, y) => [...row].forEach((c, x) => { if (c === ch) out.push({ x, y }); })); return out; };
+  const p = { start: find("S")[0], boss: find("B")[0], lamps: find("L"), chests: find("T"), starts: find("S").length, bosses: find("B").length, depth: {} };
+  const at = (x, y) => (f.map[y] && f.map[y][x]) || "#";
+  if (p.start) {                             // walking distance from the start, to pick the encounters
+    const todo = [p.start];
+    p.depth[p.start.x + "," + p.start.y] = 0;
+    while (todo.length) {
+      const c = todo.shift();
+      for (const [dx, dy] of DIRS) {
+        const x = c.x + dx, y = c.y + dy, k = x + "," + y;
+        if (at(x, y) !== "#" && !(k in p.depth)) { p.depth[k] = p.depth[c.x + "," + c.y] + 1; todo.push({ x, y }); }
+      }
     }
   }
-}
+  return p;
+});
 function mapProblem() {
-  if (findTiles("S").length !== 1) return "The map needs exactly one S.";
-  if (findTiles("B").length !== 1) return "The map needs exactly one B.";
-  if (!((BOSS_AT.x + "," + BOSS_AT.y) in DEPTH)) return "The boss cannot be reached.";
+  for (let i = 0; i < FLOORS.length; i++) {
+    const p = PLACES[i], n = "Floor " + (i + 1) + " ";
+    if (p.starts !== 1) return n + "needs exactly one S.";
+    if (p.bosses !== 1) return n + "needs exactly one B.";
+    if (!((p.boss.x + "," + p.boss.y) in p.depth)) return n + "boss cannot be reached.";
+    if (p.lamps.some(l => !((l.x + "," + l.y) in p.depth))) return n + "has a lamp out of reach.";
+  }
   return "";
 }
+const place = () => PLACES[S.floor], here = () => S.floors[S.floor];
+const tileAt = (x, y) => (FLOORS[S.floor].map[y] && FLOORS[S.floor].map[y][x]) || "#";
+const doorOpen = () => here().lit.length >= place().lamps.length;
+const isWall = (x, y) => { const t = tileAt(x, y); return t === "#" || (t === "D" && !doorOpen()); };
 
 function stats(level = S.level) {
   const o = {};
   for (const k in HERO_BASE) o[k] = HERO_BASE[k] + HERO_GAIN[k] * (level - 1);
+  o.atk += GEAR.blade[S.gear.blade].atk; o.def += GEAR.coat[S.gear.coat].def;
   return o;
 }
+const freshFloor = () => ({ lit: [], opened: [], seen: [], entered: false, beaten: false });
 function newGame() {
   S = {
     screen: "town", level: 1, xp: 0, gold: START_GOLD, hp: HERO_BASE.hp, mp: HERO_BASE.mp,
-    items: { ...START_ITEMS }, owned: [], party: [],
-    x: START.x, y: START.y, dir: START_FACING, seen: [], opened: [],
-    sinceFight: 0, map: true, battle: null, sound: S ? S.sound : true,
+    items: { ...START_ITEMS }, gear: { blade: 0, coat: 0 }, owned: [], party: [],
+    floor: 0, open: 1, floors: FLOORS.map(freshFloor), x: 1, y: 1, dir: 1, done: false, ending: "",
+    scene: { ids: ["intro"], i: 0 }, sinceFight: 0, map: true, battle: null, sound: S ? S.sound : "all",
     count: { steps: 0, fights: 0, falls: 0 },
   };
+  S.x = place().start.x; S.y = place().start.y; S.dir = FLOORS[0].facing;
   save();
 }
 function save() {
@@ -224,66 +522,145 @@ function save() {
   catch (e) { saveWorks = false; }
 }
 function load() {
-  let text = null;
-  try { text = localStorage.getItem(SAVE_KEY); } catch (e) { saveWorks = false; }
-  if (!text) return false;
+  let text = null, old = null;
+  try { text = localStorage.getItem(SAVE_KEY); old = localStorage.getItem(OLD_KEY); } catch (e) { saveWorks = false; }
   try {
     const d = JSON.parse(text);
-    if (!d || typeof d.level !== "number" || !d.count) return false;
-    S = d;
-  } catch (e) { return false; }
+    if (d && typeof d.level === "number" && d.floors && d.gear) S = d;
+  } catch (e) { /* not a save */ }
+  if (!S) return old ? bringOld(old) : false;
   // Tidy anything that no longer fits after the content was edited.
   for (const k in ITEMS) if (!(k in S.items)) S.items[k] = 0;
+  for (const k in GEAR) S.gear[k] = Math.min(S.gear[k] || 0, GEAR[k].length - 1);
   S.owned = S.owned.filter(k => COMPANIONS[k]);
   S.party = S.party.filter(k => COMPANIONS[k]).slice(0, PARTY_LIMIT);
+  while (S.floors.length < FLOORS.length) S.floors.push(freshFloor());
+  S.floor = Math.min(S.floor, FLOORS.length - 1);
+  S.floors.forEach((f, i) => { const at = (x, y) => (FLOORS[i] && FLOORS[i].map[y] || "")[x]; f.lit = f.lit.filter(k => at(...k.split(",")) === "L"); });
   if (S.battle && !S.battle.foes.every(f => ENEMIES[f.key])) { S.battle = null; S.screen = "dungeon"; }
-  if (isWall(S.x, S.y)) { S.x = START.x; S.y = START.y; S.seen = []; }
+  if (S.scene && !S.scene.ids.every(sceneOf)) S.scene = null;
+  if (isWall(S.x, S.y)) { S.x = place().start.x; S.y = place().start.y; here().seen = []; }
   S.hp = Math.min(S.hp, stats().hp); S.mp = Math.min(S.mp, stats().mp);
   return true;
 }
+/* A hero from the first version keeps level, gold, items and friends. */
+function bringOld(text) {
+  try {
+    const d = JSON.parse(text), names = { healer: "wren", archer: "hale", thief: "corin", necro: "vesper" };
+    if (!d || typeof d.level !== "number" || !d.items) return false;
+    newGame();
+    S.level = Math.min(MAX_LEVEL, d.level); S.xp = d.xp || 0; S.gold = d.gold || 0;
+    for (const k in ITEMS) S.items[k] = d.items[k] || 0;
+    S.owned = (d.owned || []).map(k => names[k]).filter(Boolean); S.party = (d.party || []).map(k => names[k]).filter(Boolean);
+    if (d.sound === false) S.sound = "off";
+    S.hp = stats().hp; S.mp = stats().mp;
+    save();
+    return true;
+  } catch (e) { S = null; return false; }
+}
 
 /* =====================================================================
-   SECTION 3 - SOUND. Short beeps, no files.
-   Each sound is a list of notes: [frequency, seconds, wave shape].
+   SECTION 4 - SOUND AND MUSIC
+   sfx("bow") plays sound/bow.ogg. Names in TONES are made on the spot.
+   Music is music/NAME.ogg and fades from one piece to the next.
    ===================================================================== */
-const SOUNDS = {
-  move:    [[330, 0.04, "square"]],
-  pick:    [[520, 0.05, "square"], [780, 0.06, "square"]],
-  no:      [[160, 0.12, "square"]],
-  step:    [[90, 0.06, "triangle"]],
-  hit:     [[220, 0.05, "sawtooth"], [120, 0.08, "sawtooth"]],
-  hurt:    [[140, 0.08, "square"], [80, 0.12, "square"]],
-  fire:    [[300, 0.06, "sawtooth"], [500, 0.06, "sawtooth"], [240, 0.12, "sawtooth"]],
-  heal:    [[523, 0.08, "sine"], [659, 0.08, "sine"], [784, 0.14, "sine"]],
-  coin:    [[988, 0.06, "square"], [1319, 0.12, "square"]],
-  fight:   [[196, 0.09, "square"], [233, 0.09, "square"], [196, 0.09, "square"], [311, 0.18, "square"]],
-  level:   [[392, 0.09, "square"], [523, 0.09, "square"], [659, 0.09, "square"], [784, 0.22, "square"]],
-  fall:    [[330, 0.16, "triangle"], [262, 0.16, "triangle"], [196, 0.32, "triangle"]],
-  win:     [[523, 0.12, "square"], [523, 0.12, "square"], [659, 0.12, "square"], [784, 0.24, "square"], [659, 0.12, "square"], [1047, 0.4, "square"]],
+const FILES = window.EMBERDEEP_FILES || {};      // only the one-file copy of the game has these
+const fileUrl = path => FILES[path] || path;
+const TONES = {                                  // [frequency, seconds, loudness]
+  move: [[420, 0.035, 0.05]], pick: [[520, 0.05, 0.07], [780, 0.07, 0.06]], no: [[150, 0.12, 0.16]],
+  level: [[392, 0.1, 0.1], [523, 0.1, 0.1], [659, 0.1, 0.1], [784, 0.3, 0.12]],
 };
+const LOUD = { bow: 0.7, coin: 0.5, torch: 0.9, wail: 0.5, waillong: 0.5, wailsmall: 0.45, quake: 0.8 };
 let audio = null;
-function sfx(name) {
-  if (!S || !S.sound || !SOUNDS[name]) return;
+const clips = {};
+const soundOn = () => S && S.sound !== "off", musicOn = () => S && S.sound === "all";
+function wakeAudio() {
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    if (audio.state === "suspended") audio.resume();
-    let t = audio.currentTime + 0.01;
-    for (const [freq, len, wave] of SOUNDS[name]) {
-      const o = audio.createOscillator(), g = audio.createGain();
-      o.type = wave; o.frequency.value = freq;
-      g.gain.setValueAtTime(wave === "sine" || wave === "triangle" ? 0.16 : 0.06, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + len);
-      o.connect(g); g.connect(audio.destination);
-      o.start(t); o.stop(t + len);
-      t += len * 0.9;
+    if (audio.state === "suspended") audio.resume().catch(() => {});
+  } catch (e) { audio = null; }
+}
+function clip(name) {
+  const c = clips[name] = clips[name] || {};
+  if (c.asked || !audio) return c;
+  c.asked = true;
+  fetch(fileUrl("sound/" + name + ".ogg")).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(b => { c.buffer = b; })
+    .catch(() => { try { c.tag = new Audio(fileUrl("sound/" + name + ".ogg")); } catch (e) { /* silent */ } });
+  return c;
+}
+function sfx(name) {
+  if (!name || !soundOn()) return;
+  wakeAudio();
+  if (!audio) return;
+  try {
+    if (name === "step") return footstep();
+    if (TONES[name]) {
+      let t = audio.currentTime + 0.01;
+      for (const [freq, len, loud] of TONES[name]) {
+        const o = audio.createOscillator(), v = audio.createGain();
+        o.type = "triangle"; o.frequency.value = freq;
+        v.gain.setValueAtTime(loud, t); v.gain.exponentialRampToValueAtTime(0.001, t + len);
+        o.connect(v); v.connect(audio.destination); o.start(t); o.stop(t + len);
+        t += len * 0.9;
+      }
+      return;
     }
+    const c = clip(name);
+    if (c.buffer) {
+      const s = audio.createBufferSource(), v = audio.createGain();
+      s.buffer = c.buffer; s.playbackRate.value = 0.94 + Math.random() * 0.12; v.gain.value = LOUD[name] || 0.8;
+      s.connect(v); v.connect(audio.destination); s.start();
+    } else if (c.tag) { c.tag.currentTime = 0; c.tag.play().catch(() => {}); }
   } catch (e) { /* no sound here, play on in silence */ }
+}
+function footstep() {                            // a soft thud and a little grit
+  const n = Math.floor(audio.sampleRate * 0.13), b = audio.createBuffer(1, n, audio.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 5);
+  const s = audio.createBufferSource(), f = audio.createBiquadFilter(), v = audio.createGain();
+  s.buffer = b; f.type = "lowpass"; f.frequency.value = 380 + Math.random() * 260; v.gain.value = 0.5;
+  s.connect(f); f.connect(v); v.connect(audio.destination); s.start();
+}
+/* Get a battle's sounds ready before they are needed. */
+function readySounds(keys) {
+  if (!soundOn() || !audio) return;
+  for (const k of keys) for (const w of ["hit", "die", "move"]) if (ENEMIES[k][w]) clip(ENEMIES[k][w]);
+  for (const k of ["sword", "fire", "heal", "hurt", "miss", "light", "bow", "knife", "dark"]) clip(k);
+}
+const music = { name: "", tag: null, leaving: [] };
+function wantedMusic() {
+  if (!musicOn() || document.hidden) return "";
+  if (ui.title) return "tale";
+  const sc = S.scene && sceneOf(S.scene.ids[0]);
+  if (sc && shownScreen() === "scene" && sc.music) return sc.music;
+  if (S.screen === "battle" || ui.play) return (S.battle || ui.play.was).foes.some(f => ENEMIES[f.key].boss) ? "boss" : "battle";
+  if (S.screen === "win") return "end";
+  return S.screen === "dungeon" ? FLOORS[S.floor].music : "town";
+}
+function tendMusic(dt) {
+  const want = wantedMusic();
+  if (want !== music.name && (audio || !want)) {
+    if (music.tag) music.leaving.push(music.tag);
+    music.name = want; music.tag = null;
+    if (want) {
+      try {
+        const a = new Audio(fileUrl("music/" + want + ".ogg"));
+        a.loop = true; a.volume = 0; a.play().catch(() => { if (music.tag === a) { music.tag = null; music.name = ""; } });
+        music.tag = a;
+      } catch (e) { /* no music here */ }
+    }
+  }
+  if (music.tag && music.tag.volume < MUSIC_VOLUME) music.tag.volume = Math.min(MUSIC_VOLUME, music.tag.volume + dt * 0.0005);
+  music.leaving = music.leaving.filter(a => {
+    a.volume = Math.max(0, a.volume - dt * 0.0006);
+    if (a.volume > 0 && !document.hidden) return true;
+    a.pause(); a.removeAttribute("src"); return false;
+  });
 }
 
 let now = 0;                     // the time of the frame being drawn, in milliseconds
 
 /* =====================================================================
-   SECTION 4 - DRAWING HELPERS AND THE MENU ROW
+   SECTION 5 - DRAWING HELPERS, PICTURES AND THE MENU ROW
    Everything is drawn in a fixed 600 x 600 space.
    ===================================================================== */
 const W = 600;
@@ -294,11 +671,13 @@ function fitCanvas() {
   const scale = Math.max(1, Math.min(2, css * (devicePixelRatio || 1) / W));
   canvas.width = canvas.height = Math.round(W * scale);
   g.setTransform(canvas.width / W, 0, 0, canvas.width / W, 0, 0);
-  ui.drawUntil = now + 500;
+  rest(500);
 }
+/* A still screen is redrawn for this much longer, then rests. */
+function rest(ms) { ui.drawUntil = Math.max(ui.drawUntil, now + ms); }
 addEventListener("resize", fitCanvas);
 
-const INK = "#ffffff", GOLD = "#ffd45e", DIM = "#b9b4d0", RED = "#ff6b6b", GREEN = "#6be38b", BLUE = "#6bb8ff";
+const INK = "#ffffff", GOLD = "#ffd45e", DIM = "#c3bed8", RED = "#ff6b6b", GREEN = "#6be38b", BLUE = "#6bb8ff";
 const FONT = "system-ui, 'Segoe UI', Roboto, Arial, sans-serif";
 function setFont(size, weight = 700) { g.font = weight + " " + size + "px " + FONT; }
 /* Text shrinks to fit maxW rather than running off the screen. */
@@ -311,6 +690,22 @@ function text(str, x, y, size = 28, color = INK, align = "center", maxW = 570) {
   g.strokeText(str, x, y);
   g.fillStyle = color; g.fillText(str, x, y);
 }
+function wrap(str, maxW) {
+  const out = []; let line = "";
+  for (const word of str.split(" ")) {
+    const more = line ? line + " " + word : word;
+    if (line && g.measureText(more).width > maxW) { out.push(line); line = word; } else line = more;
+  }
+  out.push(line);
+  return out;
+}
+/* A paragraph, cut off after so many letters while it is being told. */
+function paragraph(str, x, y, maxW, maxH, letters = 1e9, color = INK, align = "left") {
+  let size = 31, lines;
+  do { size--; setFont(size, 600); lines = wrap(str, maxW); } while (lines.length * size * 1.24 > maxH && size > 24);
+  g.textAlign = align; g.textBaseline = "middle"; g.fillStyle = color;
+  lines.forEach((l, i) => { const part = l.slice(0, Math.max(0, letters)); letters -= l.length + 1; if (part) g.fillText(part, x, y + (i + 0.5) * size * 1.24); });
+}
 function box(x, y, w, h, fill, line, lw = 3, r = 12) {
   g.beginPath(); g.roundRect(x, y, w, h, r);
   if (fill) { g.fillStyle = fill; g.fill(); }
@@ -322,19 +717,92 @@ function bar(x, y, w, h, part, color) {
   if (p > 0) box(x, y, Math.max(h, w * p), h, color, null, 0, h / 2);
   box(x, y, w, h, null, "#ffffff", 2, h / 2);
 }
-function poly(points, fill, line, lw = 4) {
-  g.beginPath();
-  points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
-  g.closePath();
-  if (fill) { g.fillStyle = fill; g.fill(); }
-  if (line) { g.strokeStyle = line; g.lineWidth = lw; g.lineJoin = "round"; g.stroke(); }
+function poly(points, fill, line, lw = 4, c = g) {
+  c.beginPath();
+  points.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]));
+  c.closePath();
+  if (fill) { c.fillStyle = fill; c.fill(); }
+  if (line) { c.strokeStyle = line; c.lineWidth = lw; c.lineJoin = "round"; c.stroke(); }
 }
 function disc(x, y, rx, ry, fill, line, lw = 4) {
   g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7);
   if (fill) { g.fillStyle = fill; g.fill(); }
   if (line) { g.strokeStyle = line; g.lineWidth = lw; g.stroke(); }
 }
-const mix = (a, b, t) => "rgb(" + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",") + ")";
+/* A soft ball of light, added to what is under it. */
+function glow(x, y, r, color, strength = 1, c = g) {
+  if (strength <= 0 || r <= 0) return;
+  const q = c.createRadialGradient(x, y, 0, x, y, r);
+  q.addColorStop(0, "rgba(" + color + "," + strength + ")"); q.addColorStop(0.4, "rgba(" + color + "," + strength * 0.35 + ")"); q.addColorStop(1, "rgba(" + color + ",0)");
+  c.save(); c.globalCompositeOperation = "lighter"; c.fillStyle = q; c.fillRect(x - r, y - r, r * 2, r * 2); c.restore();
+}
+function shadeBox(y0, y1, dark = 0.9) {          // black from y1 down, fading in from y0
+  const q = g.createLinearGradient(0, y0, 0, y1);
+  q.addColorStop(0, "rgba(0,0,0,0)"); q.addColorStop(1, "rgba(0,0,0," + dark + ")");
+  g.fillStyle = q; g.fillRect(0, y0, W, W - y0);
+}
+const pseudo = n => { const v = Math.sin(n * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };    // the same "random" every time
+
+/* PICTURES. pic("wren") is art/wren.webp. It is null until it has loaded.
+   dark is the same shape in black, which hides the wall behind a figure. */
+const pics = {};
+function newCanvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function pic(name) {
+  let p = pics[name];
+  if (!p) {
+    p = pics[name] = { ready: false };
+    const im = new Image();
+    im.onload = () => {
+      p.w = im.naturalWidth; p.h = im.naturalHeight; p.img = im;
+      if (!name.startsWith("bg-")) {
+        p.dark = newCanvas(p.w, p.h);
+        const c = p.dark.getContext("2d");
+        c.drawImage(im, 0, 0); c.globalCompositeOperation = "source-in"; c.fillStyle = "#000"; c.fillRect(0, 0, p.w, p.h);
+      }
+      p.ready = true; rest(600);
+    };
+    im.src = fileUrl("art/" + name + ".webp");
+  }
+  return p.ready ? p : null;
+}
+function readyPictures() {
+  for (const p of Object.values(PEOPLE)) if (p.art) pic(p.art);
+  for (const e of Object.values(ENEMIES)) pic(e.art);
+  for (const s of Object.values(SCENES)) pic("bg-" + s.bg);
+}
+/* Draws a figure with its feet at y. light is 0 to 1. */
+function figure(name, x, y, height, light = 1, alpha = 1, maxW = 9999) {
+  const p = pic(name);
+  if (!p) return;
+  const k = Math.min(height / p.h, maxW / p.w), w = p.w * k, h = p.h * k;
+  g.globalAlpha = alpha; g.drawImage(p.dark, x - w / 2, y - h, w, h);
+  g.globalAlpha = alpha * light; g.drawImage(p.img, x - w / 2, y - h, w, h);
+  g.globalAlpha = 1;
+}
+function backdrop(name, light = 1, drift = 0) {
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
+  const p = pic("bg-" + name);
+  if (!p) return;
+  const k = 1 + drift * 0.05;
+  g.globalAlpha = light; g.drawImage(p.img, 300 - 300 * k, 300 - 300 * k, W * k, W * k); g.globalAlpha = 1;
+}
+/* Where each companion's face is in their picture: x, y and half the width. */
+const FACES = { wren: [229, 75, 74], hale: [144, 112, 74], corin: [190, 74, 74], vesper: [178, 76, 76] };
+function face(key, x, y, r, lit) {
+  const p = pic(COMPANIONS[key] && PEOPLE[key] ? PEOPLE[key].art : key), f = FACES[key];
+  g.save();
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#15122a"; g.fill(); g.clip();
+  if (p) { const k = r / (f ? f[2] : p.w / 2), c = f || [p.w / 2, p.w / 2]; g.drawImage(p.img, x - c[0] * k, y - c[1] * k, p.w * k, p.h * k); }
+  g.restore();
+  disc(x, y, r, r, null, lit ? GOLD : "#7d74ab", lit ? 5 : 3);
+}
+function embers(t, n, color = "255,150,60", top = 0) {          // sparks drifting up
+  for (let i = 0; i < n; i++) {
+    const life = (t * (0.08 + pseudo(i) * 0.1) + pseudo(i + 50)) % 1;
+    const x = pseudo(i + 99) * W + Math.sin(t * 0.8 + i * 2) * 22, y = 420 - life * (420 - top);
+    glow(x, y, 5 + pseudo(i + 7) * 7, color, Math.sin(life * Math.PI) * 0.9);
+  }
+}
 
 /* The one menu used on every screen: a row of up to 5 choices.
    An item is { label, sub, about, off, run }. off = shown but not usable. */
@@ -360,221 +828,345 @@ function drawRow(items, sel) {
   });
 }
 function heroBars(y, hp, mp, st = stats()) {
-  text("HP " + hp + "/" + st.hp, 14, y, 26, hp <= st.hp * 0.3 ? RED : INK, "left");
+  text("HP " + hp + "/" + st.hp, 14, y, 26, hp <= st.hp * 0.3 ? RED : INK, "left", 205);
   bar(14, y + 18, 200, 16, hp / st.hp, hp <= st.hp * 0.3 ? RED : GREEN);
-  text("MP " + mp + "/" + st.mp, 232, y, 26, INK, "left");
+  text("MP " + mp + "/" + st.mp, 232, y, 26, INK, "left", 165);
   bar(232, y + 18, 130, 16, mp / st.mp, BLUE);
 }
 
 /* =====================================================================
-   SECTION 5 - FIRST-PERSON VIEW AND MINIMAP
-   Each wall face is a flat polygon. Far faces are drawn first.
+   SECTION 6 - THE STONE: TEXTURES AND THE FIRST-PERSON VIEW
+   The stone is made here when a floor opens: no picture files. Then each
+   column of the screen is traced to the first wall it meets, and every
+   dot is lit by your lamp and by the lamps you have lit.
    ===================================================================== */
-const SIGHT = 7;                 // how many tiles you can see
+/* LOOKS. Colors are red, green, blue. stone runs between its two colors.
+   lamp is the color of your light. moss, tally and veins are 0 to 1. */
+const LOOKS = {
+  halls: { stone: [[122, 92, 66], [188, 148, 104]], floor: [[84, 68, 58], [132, 106, 84]], lamp: [1.12, 0.92, 0.68], moss: 0, tally: 0, veins: 0, banner: 1 },
+  vault: { stone: [[58, 84, 92], [112, 142, 138]],  floor: [[46, 70, 80], [96, 128, 132]],  lamp: [1.35, 1.3, 1.12], moss: 1, tally: 1, veins: 0, banner: 0 },
+  heart: { stone: [[62, 50, 54], [112, 88, 86]],    floor: [[46, 36, 42], [88, 68, 68]],    lamp: [1.14, 0.84, 0.62], moss: 0, tally: 0, veins: 1, banner: 0 },
+};
+const TEX = 256, FINE = TEX / 128;            // stone is described on a 128 grid and drawn finer
+function noiseField(seed, cells) {               // smooth bumps that repeat at the edges
+  const v = new Float32Array(cells * cells), out = new Float32Array(TEX * TEX);
+  for (let i = 0; i < v.length; i++) v[i] = pseudo(seed * 91.7 + i);
+  for (let y = 0; y < TEX; y++) for (let x = 0; x < TEX; x++) {
+    const fx = x / TEX * cells, fy = y / TEX * cells, ix = Math.floor(fx), iy = Math.floor(fy);
+    let a = fx - ix, b = fy - iy; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b);
+    const x1 = (ix + 1) % cells, y1 = (iy + 1) % cells;
+    out[y * TEX + x] = (v[iy * cells + ix] * (1 - a) + v[iy * cells + x1] * a) * (1 - b) + (v[y1 * cells + ix] * (1 - a) + v[y1 * cells + x1] * a) * b;
+  }
+  return out;
+}
+/* kind is "wall", "floor", "roof", "mark" (a wall with a banner, tally marks or more veins) or "door". */
+function makeTexture(look, kind, seed) {
+  const L = LOOKS[look], n = TEX * TEX, h = new Float32Array(n), tone = new Float32Array(n), glowing = new Float32Array(n);
+  const big = noiseField(seed, 4), mid = noiseField(seed + 1, 11), fine = noiseField(seed + 2, 42), rough = noiseField(seed + 3, 110);
+  const flat = kind === "floor" || kind === "roof", rows = flat ? 2 : 4;
+  for (let j = 0; j < TEX; j++) for (let q = 0; q < TEX; q++) {
+    const i = j * TEX + q, x = q / FINE, y = j / FINE, wob = (mid[i] - 0.5) * 5 + (fine[i] - 0.5) * 2, rh = 128 / rows, bw = 64;
+    const row = Math.floor(y / rh), sx = (x + (row % 2 ? bw / 2 : 0) + pseudo(seed + row * 7) * (flat ? 0 : 14) + 128) % 128, col = Math.floor(sx / bw);
+    const ex = Math.min(sx % bw, bw - sx % bw) + wob * 0.5, ey = Math.min(y % rh, rh - y % rh) + wob * 0.4;
+    const edge = Math.min(1, Math.max(0, (Math.min(ex, ey) - 0.8) / 4.2));
+    h[i] = edge * 5 + big[i] * 2.2 + mid[i] * 2 + fine[i] * 1.5 + rough[i] * 0.9;
+    tone[i] = (0.42 + 0.58 * edge) * (0.72 + pseudo(seed + row * 13 + col * 5) * 0.4) * (0.82 + fine[i] * 0.36);
+    const crack = Math.abs(mid[i] - 0.5) + Math.abs(big[i] - 0.5) * 0.6;
+    if (L.veins && kind !== "door") {            // burning cracks
+      const v = Math.max(0, 1 - crack * (kind === "mark" ? 9 : kind === "roof" ? 30 : 17)) + (1 - edge) * Math.max(0, big[i] - 0.56) * 2.4;
+      glowing[i] = Math.min(1, v); h[i] -= v * 3;
+    } else if (crack < 0.05) { h[i] -= 2.5; tone[i] *= 0.6; }
+  }
+  const pal = flat ? L.floor : L.stone, out = { rgb: new Float32Array(n * 3), glow: new Float32Array(n * 3) };
+  for (let y = 0; y < TEX; y++) for (let x = 0; x < TEX; x++) {
+    const i = y * TEX + x, r = y * TEX + (x + 1) % TEX, d = ((y + 1) % TEX) * TEX + x;
+    const slope = ((h[i] - h[r]) * -0.55 + (h[i] - h[d]) * -0.8) * FINE * 0.8;          // light from up and to the left
+    const lit = Math.max(0.28, Math.min(1.75, 1 + slope * 0.34)) * tone[i] * (kind === "roof" ? 0.5 : 1);
+    const m = Math.min(1, Math.max(0, big[i] * 0.7 + mid[i] * 0.5 - 0.1));
+    let c = [0, 1, 2].map(k => (pal[0][k] + (pal[1][k] - pal[0][k]) * m) * lit);
+    if (L.moss && kind !== "door") {             // green that gathers low and in the joints
+      const low = flat ? 0.25 : Math.pow(y / TEX, 1.6), w = Math.min(0.85, Math.max(0, (big[i] * 0.9 + fine[i] * 0.6 + low * 0.8 - 1.02) * 2.4));
+      c = [c[0] * (1 - w) + 44 * lit * w, c[1] * (1 - w) + 92 * lit * w, c[2] * (1 - w) + 52 * lit * w];
+      if (!flat && fine[i] * 0.5 + pseudo(x * 3 + seed) * 0.6 > 0.86) c = c.map((q, k) => q + [8, 20, 24][k]);      // wet streaks
+    }
+    for (let k = 0; k < 3; k++) { out.rgb[i * 3 + k] = c[k]; out.glow[i * 3 + k] = glowing[i] * glowing[i] * [255, 96, 22][k]; }
+  }
+  const put = (x, y, c, a = 1) => { x = Math.floor(x * FINE); y = Math.floor(y * FINE); if (x < 0 || y < 0 || x >= TEX || y >= TEX) return; const i = (y * TEX + x) * 3; for (let k = 0; k < 3; k++) out.rgb[i + k] = out.rgb[i + k] * (1 - a) + c[k] * a; };
+  if (kind === "mark" && L.banner) {             // a watch cloak on an iron hook
+    for (let y = 16; y < 104; y += 1 / FINE) {
+      const half = 15 + (y - 16) * 0.16 + Math.sin(y * 0.14) * 1.5, tail = 96 + Math.sin(seed) * 3;
+      for (let x = Math.floor(64 - half); x <= 64 + half; x += 1 / FINE) {
+        if (y > tail - Math.abs(Math.sin(x * 0.42)) * 9) continue;
+        const fold = 0.62 + 0.38 * Math.sin((x - 64) * 0.52 + Math.sin(y * 0.05) * 1.4), wear = 0.7 + fine[Math.floor(y * FINE) * TEX + Math.floor(x * FINE)] * 0.3 + rough[Math.floor(y * FINE) * TEX + Math.floor(x * FINE)] * 0.3;
+        put(x, y, [132 * fold * wear, 34 * fold * wear, 32 * fold * wear]);
+        if (Math.abs(x - 64) < 7 && y > 36 && y < 60 && Math.abs(x - 64) + Math.abs(y - 48) * 0.6 < 7) put(x, y, [214 * wear, 168 * wear, 72 * wear]);
+      }
+    }
+    for (let x = 42; x < 87; x += 1 / FINE) for (let y = 13; y < 17; y += 1 / FINE) put(x, y, [70, 62, 58]);
+  }
+  if (kind === "mark" && L.tally) {              // years, counted in fives
+    for (let r = 0; r < 5; r++) for (let q = 0; q < 4; q++) {
+      const x0 = 12 + q * 28 + pseudo(r * 9 + q + seed) * 5, y0 = 12 + r * 21 + pseudo(r + q * 7) * 4;
+      if (pseudo(r * 5 + q * 3 + seed) > 0.88) continue;
+      const cut = (x, y) => { put(x, y, [186, 206, 198], 0.55); put(x + 0.5, y, [186, 206, 198], 0.4); put(x + 1, y, [14, 20, 24], 0.7); };
+      for (let s = 0; s < 4; s++) for (let y = 0; y < 15; y += 1 / FINE) cut(x0 + s * 5 + y * 0.06, y0 + y);
+      for (let x = -3; x < 20; x += 1 / FINE) cut(x0 + x, y0 + 12 - x * 0.55);
+    }
+  }
+  if (kind === "door") {                         // oak, iron straps, and a cold lamp sign
+    for (let j = 0; j < TEX; j++) for (let p = 0; p < TEX; p++) {
+      const x = p / FINE, y = j / FINE, inside = x > 13 && x < 114 && y > 12, i = j * TEX + p;
+      if (!inside) continue;
+      const plank = (x - 14) % 20, grain = (0.5 + 0.5 * fine[Math.floor(j / 7) * TEX + p] + 0.35 * rough[Math.floor(j / 5) * TEX + p]) * (0.85 + pseudo(Math.floor((x - 14) / 20)) * 0.3), gap = plank < 2 ? 0.25 : 1;
+      let c = [96 * grain * gap, 60 * grain * gap, 36 * grain * gap];
+      const strap = (y > 30 && y < 41) || (y > 92 && y < 103);
+      if (strap || x < 18 || x > 109 || y < 17) { const s = 0.7 + fine[i] * 0.6 + (strap && (y < 32 || (y > 92 && y < 94)) ? 0.5 : 0); c = [58 * s, 60 * s, 68 * s]; const nail = Math.hypot(plank - 10, (y > 60 ? y - 98 : y - 36)); if (strap && nail < 3) c = [150 - nail * 30, 150 - nail * 30, 158 - nail * 30]; }
+      const r = Math.hypot(x - 64, y - 66);
+      if (r < 17 && r > 12) { const s = 1.1 - (y - 50) * 0.02 + fine[i] * 0.3; c = [150 * s, 112 * s, 54 * s]; } else if (r <= 12) c = [26, 24, 34];
+      if (Math.abs(x - 64) < 5 - Math.abs(y - 66) * 0.5) c = [120, 190, 230];
+      put(x, y, c);
+    }
+  }
+  return shrink(out);
+}
+/* Smaller copies for far away, so distant stone does not glitter. */
+function shrink(full) {
+  const out = [{ size: TEX, ...full }];
+  while (out.length < 5) {
+    const a = out[out.length - 1], s = a.size / 2, b = { size: s, rgb: new Float32Array(s * s * 3), glow: new Float32Array(s * s * 3) };
+    for (const part of ["rgb", "glow"]) for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) for (let k = 0; k < 3; k++) {
+      const at = (p, q) => a[part][((y * 2 + q) * a.size + x * 2 + p) * 3 + k];
+      b[part][(y * s + x) * 3 + k] = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4;
+    }
+    out.push(b);
+  }
+  return out;
+}
+const textures = {};
+function texturesFor(look) {
+  return textures[look] = textures[look] || {
+    wall: [makeTexture(look, "wall", 3), makeTexture(look, "wall", 17)], mark: makeTexture(look, "mark", 29),
+    floor: makeTexture(look, "floor", 41), roof: makeTexture(look, "roof", 53), door: makeTexture(look, "door", 61),
+  };
+}
+
+/* LIGHT MAP. How much lamplight reaches each bit of floor: GRID spots a tile. */
+const GRID = 8, LAMP_REACH = 4.6;
+let lightMap = { key: "" };
+function lightsFor() {
+  const key = S.floor + ":" + here().lit.join(";");
+  if (lightMap.key === key) return lightMap;
+  const map = FLOORS[S.floor].map, w = Math.max(...map.map(r => r.length)) * GRID, h = map.length * GRID, a = new Float32Array(w * h);
+  const lamps = here().lit.map(k => { const [x, y] = k.split(",").map(Number); return [x + 0.5, y + 0.5, 1.25]; });
+  lamps.push([place().start.x + 0.5, place().start.y + 0.5, 0.5]);      // a little daylight on the stairs
+  for (const [lx, ly, power] of lamps) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const px = (x + 0.5) / GRID, py = (y + 0.5) / GRID, d = Math.hypot(px - lx, py - ly);
+    if (d > LAMP_REACH || isWall(Math.floor(px), Math.floor(py))) continue;
+    let clear = true;
+    for (let s = 0.1; s < d && clear; s += 0.12) clear = !isWall(Math.floor(lx + (px - lx) * s / d), Math.floor(ly + (py - ly) * s / d));
+    if (clear) a[y * w + x] += power / (1 + d * d * 0.55) * (1 - d / LAMP_REACH);
+  }
+  return lightMap = { key, w, h, a };
+}
+function lampLight(m, x, y) {
+  const ix = Math.floor(x * GRID), iy = Math.floor(y * GRID);
+  return ix < 0 || iy < 0 || ix >= m.w || iy >= m.h ? 0 : m.a[iy * m.w + ix];
+}
+
+const SIGHT = 9;                 // how many tiles you can see
 const FOCAL = 330;               // bigger = narrower view
 const HORIZON = 262;
 const EYE_BACK = 0.36;           // camera sits a little behind the middle of the tile
-const NEAR = 0.06;
-const COLORS = {                 // [close, far] as red, green, blue
-  wall:  [[205, 158, 104], [40, 30, 70]],
-  side:  [[158, 114, 84],  [30, 23, 56]],
-  floor: [[92, 76, 92],    [16, 12, 30]],
-  floor2:[[72, 58, 78],    [12, 9, 24]],
-  roof:  [[38, 30, 54],    [5, 4, 12]],
-  line:  [[92, 62, 44],    [22, 16, 42]],
-};
-function drawDungeon(cx, cy, angle) {
-  const fx = Math.sin(angle), fy = -Math.cos(angle), rx = -fy, ry = fx;
+const view = { canvas: newCanvas(W, W), res: 0, key: "", reach: new Float32Array(W) };
+const yourLight = d => 1.55 / (1 + d * d * 0.42);
+/* Draws walls, floor and roof into view.canvas, res dots wide. */
+function traceStone(cx, cy, angle, res) {
+  const key = [S.floor, here().lit.length, cx, cy, angle, res].join(",");
+  if (view.key === key) return;
+  view.key = key;
+  if (view.res !== res) { view.res = res; view.canvas.width = view.canvas.height = res; view.ctx = view.canvas.getContext("2d"); view.image = view.ctx.createImageData(res, res); view.dots = new Uint32Array(view.image.data.buffer); }
+  const tx = texturesFor(FLOORS[S.floor].look), lamp = LOOKS[FLOORS[S.floor].look].lamp, lm = lightsFor(), dots = view.dots;
+  const fx = Math.sin(angle), fy = -Math.cos(angle), rx = -fy, ry = fx, k = res / W, F = FOCAL * k, H = HORIZON * k;
   const ex = cx + 0.5 - fx * EYE_BACK, ey = cy + 0.5 - fy * EYE_BACK;
-  const toCam = p => { const dx = p[0] - ex, dy = p[1] - ey; return [dx * rx + dy * ry, p[2], dx * fx + dy * fy]; };
-  const toScreen = p => [W / 2 + p[0] / p[2] * FOCAL, HORIZON - (p[1] - 0.5) / p[2] * FOCAL];
-  const project = pts => {       // cut off whatever is behind the camera
-    const c = pts.map(toCam), out = [];
-    c.forEach((a, i) => {
-      const b = c[(i + 1) % c.length], ain = a[2] >= NEAR, bin = b[2] >= NEAR;
-      if (ain) out.push(a);
-      if (ain !== bin) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]); }
-    });
-    return out.length > 2 ? out.map(toScreen) : null;
+  const lr = lamp[0], lg = lamp[1], lb = lamp[2];
+  const smooth = res >= W;                       // blend between dots of stone when you stand still
+  const dot = (t, u, v, light, warm) => {
+    const all = light + warm, soft = all > 1.05 ? (1.05 + (all - 1.05) * 0.22) / all : 1;      // never glaring
+    light *= soft; warm *= soft;
+    const s = t.size, n = s - 1, c = t.rgb, e = t.glow, wr = light * lr + warm * 1.2, wg = light * lg + warm * 0.86, wb = light * lb + warm * 0.5;
+    let r, q, b;
+    if (smooth) {
+      const x = u * s - 0.5 + s, y = v * s - 0.5 + s, x0 = x | 0, y0 = y | 0, a = x - x0, d = y - y0;
+      const i = ((y0 & n) * s + (x0 & n)) * 3, j = ((y0 & n) * s + (x0 + 1 & n)) * 3, k = ((y0 + 1 & n) * s + (x0 & n)) * 3, l = ((y0 + 1 & n) * s + (x0 + 1 & n)) * 3;
+      const p = (1 - a) * (1 - d), o = a * (1 - d), m = (1 - a) * d, z = a * d;
+      r = (c[i] * p + c[j] * o + c[k] * m + c[l] * z) * wr + e[i] * p + e[j] * o + e[k] * m + e[l] * z;
+      q = (c[i + 1] * p + c[j + 1] * o + c[k + 1] * m + c[l + 1] * z) * wg + e[i + 1] * p + e[j + 1] * o + e[k + 1] * m + e[l + 1] * z;
+      b = (c[i + 2] * p + c[j + 2] * o + c[k + 2] * m + c[l + 2] * z) * wb + e[i + 2] * p + e[j + 2] * o + e[k + 2] * m + e[l + 2] * z;
+    } else {
+      const i = ((v * s & n) * s + (u * s & n)) * 3;
+      r = c[i] * wr + e[i]; q = c[i + 1] * wg + e[i + 1]; b = c[i + 2] * wb + e[i + 2];
+    }
+    if (r > 255) r = 255; if (q > 255) q = 255; if (b > 255) b = 255;
+    return 0xff000000 | (b << 16) | (q << 8) | r;
   };
-  const shade = (name, d) => mix(COLORS[name][0], COLORS[name][1], Math.min(1, Math.max(0, (d - 0.5) / (SIGHT - 1.5))));
+  const level = d => { const q = d * TEX / F; return q < 1.5 ? 0 : q < 3 ? 1 : q < 6 ? 2 : q < 12 ? 3 : 4; };      // which size of stone
+  for (let x = 0; x < res; x++) {
+    const side = ((x + 0.5) / k - W / 2) / FOCAL, dx = fx + rx * side, dy = fy + ry * side, long = Math.hypot(1, side);
+    let mx = Math.floor(ex), my = Math.floor(ey), face = 0, depth = 0;
+    const ax = Math.abs(1 / dx), ay = Math.abs(1 / dy), sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    let nx = (dx < 0 ? ex - mx : mx + 1 - ex) * ax, ny = (dy < 0 ? ey - my : my + 1 - ey) * ay;
+    while (depth < SIGHT + 3) {
+      if (nx < ny) { depth = nx; nx += ax; mx += sx; face = 0; } else { depth = ny; ny += ay; my += sy; face = 1; }
+      if (isWall(mx, my)) break;
+    }
+    view.reach[x] = depth;
+    const hx = ex + dx * depth, hy = ey + dy * depth, along = face ? hx - Math.floor(hx) : hy - Math.floor(hy);
+    const flip = face ? sy > 0 : sx < 0, u01 = flip ? along : 1 - along;
+    const pick = pseudo(mx * 7 + my * 31 + face * 3 + (flip ? 5 : 0) + S.floor * 11);
+    const mips = tileAt(mx, my) === "D" ? tx.door : pick > 0.74 ? tx.mark : tx.wall[pick > 0.37 ? 1 : 0];
+    const t = mips[level(depth)], half = 0.5 * F / depth, top = H - half, tall = half * 2;
+    const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(res, Math.ceil(top + tall));
+    const turnAway = face ? Math.abs(dy) / long : Math.abs(dx) / long;
+    const light = yourLight(depth * long) * (0.45 + 0.55 * turnAway) * (face ? 1 : 0.9), warm = lampLight(lm, hx - (face ? 0 : sx * 0.07), hy - (face ? sy * 0.07 : 0));
+    let i = y0 * res + x;
+    for (let y = y0; y < y1; y++, i += res) {
+      const v = (y + 0.5 - top) / tall, low = v > 0.9 ? 1 - (v - 0.9) * 4 : v < 0.08 ? 0.6 + v * 5 : 1;      // darker in the corners
+      dots[i] = dot(t, u01, v, light * low, warm * low);
+    }
+    for (let pass = 0; pass < 2; pass++) {       // floor, then roof
+      const from = pass ? 0 : y1, to = pass ? y0 : res, tex = pass ? tx.roof : tx.floor;
+      for (let y = from; y < to; y++) {
+        const d = 0.5 * F / Math.abs(y + 0.5 - H), px = ex + dx * d, py = ey + dy * d, m = tex[level(d)];
+        dots[y * res + x] = d > SIGHT + 3 ? 0xff000000 : dot(m, px - Math.floor(px), py - Math.floor(py), yourLight(d * long) * 0.85, lampLight(lm, px, py));
+      }
+    }
+  }
+  view.ctx.putImageData(view.image, 0, 0);
+}
 
-  g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
-  const tx = Math.floor(ex), ty = Math.floor(ey), things = [];
-  for (let y = ty - SIGHT; y <= ty + SIGHT; y++) for (let x = tx - SIGHT; x <= tx + SIGHT; x++) {
-    if (isWall(x, y)) continue;
-    const dx = x + 0.5 - ex, dy = y + 0.5 - ey, dist = Math.hypot(dx, dy);
-    if (dist > SIGHT || dx * fx + dy * fy < -1) continue;
-    for (const h of [0, 1]) {
-      const q = project([[x, y, h], [x + 1, y, h], [x + 1, y + 1, h], [x, y + 1, h]]);
-      if (q) { const c = shade(h ? "roof" : (x + y) % 2 ? "floor" : "floor2", dist); poly(q, c, c, 1); }
-    }
-    DIRS.forEach(([wx, wy], d) => {
-      if (!isWall(x + wx, y + wy)) return;
-      const mx = x + 0.5 + wx / 2, my = y + 0.5 + wy / 2;
-      if ((mx - ex) * wx + (my - ey) * wy <= 0) return;      // facing away
-      const px = -wy / 2, py = wx / 2;
-      things.push({ dist: Math.hypot(mx - ex, my - ey), a: [mx - px, my - py], b: [mx + px, my + py], side: d % 2 });
-    });
-    const t = tileAt(x, y), depth = dx * fx + dy * fy;
-    let sprite = null;
-    if (t === "T") sprite = S.opened.includes(x + "," + y) ? "chestOpen" : "chest";
-    if (t === "S") sprite = "stairs";
-    if (t === "B") sprite = ENEMIES[BOSS].draw;
-    if (sprite && depth > 0.7) things.push({ dist, sprite, x: x + 0.5, y: y + 0.5, boss: t === "B" });
+/* THINGS that stand in the dungeon, painted once each on a 240 x 240 canvas. */
+const PROPS = {
+  chest(c, open) {
+    const wood = c.createLinearGradient(0, 110, 0, 226); wood.addColorStop(0, "#a8713c"); wood.addColorStop(0.5, "#7a4a24"); wood.addColorStop(1, "#3c220f");
+    const iron = c.createLinearGradient(0, 90, 0, 226); iron.addColorStop(0, "#b9bcc8"); iron.addColorStop(0.4, "#6c7080"); iron.addColorStop(1, "#2c2e38");
+    c.fillStyle = "rgba(0,0,0,0.6)"; c.beginPath(); c.ellipse(120, 224, 104, 12, 0, 0, 7); c.fill();
+    if (open) { poly([[36, 142], [28, 78], [212, 78], [204, 142]], "#2a170b", iron, 7, c); const q = c.createLinearGradient(0, 90, 0, 150); q.addColorStop(0, "#1c0f07"); q.addColorStop(1, "#050302"); c.fillStyle = q; c.fillRect(40, 92, 160, 52); }
+    else { c.beginPath(); c.moveTo(28, 144); c.bezierCurveTo(28, 92, 56, 84, 120, 84); c.bezierCurveTo(184, 84, 212, 92, 212, 144); c.closePath(); c.fillStyle = wood; c.fill(); }
+    c.fillStyle = wood; c.fillRect(30, 142, 180, 80);
+    c.strokeStyle = "rgba(20,8,0,0.55)"; c.lineWidth = 2;
+    for (const y of [162, 182, 202]) { c.beginPath(); c.moveTo(30, y); c.lineTo(210, y + 1); c.stroke(); }
+    for (let i = 0; i < 60; i++) { c.strokeStyle = "rgba(" + (i % 2 ? "255,210,150" : "20,8,0") + ",0.10)"; const x = 32 + pseudo(i) * 150, y = 146 + pseudo(i + 70) * 72; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 24, y + 1); c.stroke(); }
+    c.fillStyle = iron; for (const x of [28, 74, 154, 198]) { c.fillRect(x, open ? 140 : 96, 14, open ? 84 : 128); } c.fillRect(26, 138, 188, 9); c.fillRect(26, 214, 188, 10);
+    const brass = c.createRadialGradient(114, 146, 2, 120, 154, 24); brass.addColorStop(0, "#fff0b0"); brass.addColorStop(0.5, "#d09a38"); brass.addColorStop(1, "#6a4412");
+    c.fillStyle = brass; c.beginPath(); c.roundRect(104, 136, 32, 36, 6); c.fill(); c.fillStyle = "#1a0e04"; c.beginPath(); c.arc(120, 150, 5, 0, 7); c.fill(); c.fillRect(118, 152, 4, 12);
+  },
+  chestOpen(c) { PROPS.chest(c, true); },
+  lamp(c, lit) {
+    const stone = c.createLinearGradient(70, 0, 170, 0); stone.addColorStop(0, "#4b4448"); stone.addColorStop(0.35, "#a89c94"); stone.addColorStop(1, "#2c282e");
+    c.fillStyle = "rgba(0,0,0,0.6)"; c.beginPath(); c.ellipse(120, 230, 62, 9, 0, 0, 7); c.fill();
+    c.fillStyle = stone; c.fillRect(72, 212, 96, 18); c.fillRect(84, 200, 72, 14); poly([[94, 200], [146, 200], [140, 132], [100, 132]], stone, null, 0, c); c.fillRect(86, 120, 68, 14);
+    const brass = c.createLinearGradient(84, 0, 156, 0); brass.addColorStop(0, "#5a3a10"); brass.addColorStop(0.3, "#f0c868"); brass.addColorStop(0.6, "#a87428"); brass.addColorStop(1, "#3c2608");
+    c.fillStyle = brass; c.beginPath(); c.moveTo(82, 92); c.bezierCurveTo(86, 124, 154, 124, 158, 92); c.closePath(); c.fill(); c.fillRect(78, 84, 84, 10);
+    c.fillStyle = lit ? "#fff3c0" : "#101018"; c.beginPath(); c.ellipse(120, 85, 36, 7, 0, 0, 7); c.fill();
+    c.strokeStyle = brass; c.lineWidth = 5; for (const s of [-1, 1]) { c.beginPath(); c.moveTo(120 + s * 36, 86); c.quadraticCurveTo(120 + s * 42, 34, 120, 22); c.stroke(); }
+  },
+  lampLit(c) { PROPS.lamp(c, true); },
+  up(c) {                                        // stairs to town, daylight at the top
+    const sky = c.createRadialGradient(120, 40, 4, 120, 60, 130); sky.addColorStop(0, "rgba(220,235,255,0.9)"); sky.addColorStop(0.4, "rgba(130,160,220,0.35)"); sky.addColorStop(1, "rgba(60,80,140,0)");
+    c.fillStyle = sky; c.fillRect(0, 0, 240, 240);
+    for (let i = 0; i < 8; i++) { const w = 200 - i * 15, y = 222 - i * 22, b = 64 + i * 20; c.fillStyle = "rgb(" + [b * 0.5, b * 0.5, b * 0.56].map(Math.round) + ")"; c.fillRect(120 - w / 2, y, w, 18); c.fillStyle = "rgb(" + [b + 20, b + 18, b + 26].map(Math.round) + ")"; c.fillRect(120 - w / 2, y - 6, w, 8); }
+  },
+  down(c) {                                      // stairs to the next floor
+    c.fillStyle = "rgba(0,0,0,0.8)"; c.beginPath(); c.ellipse(120, 206, 112, 32, 0, 0, 7); c.fill();
+    for (let i = 0; i < 5; i++) { const b = 150 - i * 30, w = 190 - i * 26; c.fillStyle = "rgb(" + [b, b * 0.9, b * 0.8].map(Math.round) + ")"; c.beginPath(); c.ellipse(120, 196 + i * 5, w / 2, 24 - i * 4, 0, 0, 7); c.fill(); c.fillStyle = "#050306"; c.beginPath(); c.ellipse(120, 201 + i * 5, w / 2 - 6, 21 - i * 4, 0, 0, 7); c.fill(); }
+  },
+  ember(c) {                                     // what is left when the Warden is gone
+    glow(120, 130, 118, "255,110,30", 0.9, c); glow(120, 140, 60, "255,220,120", 1, c);
+    poly([[120, 76], [156, 134], [120, 192], [84, 134]], "#ff8a3c", "#ffe08a", 4, c); poly([[120, 102], [138, 134], [120, 168], [102, 134]], "#fff0b0", null, 0, c);
+  },
+};
+const props = {};
+function prop(name) {
+  if (!props[name]) {
+    const img = newCanvas(240, 240), dark = newCanvas(240, 240);
+    PROPS[name](img.getContext("2d"));
+    const c = dark.getContext("2d"); c.drawImage(img, 0, 0); c.globalCompositeOperation = "source-in"; c.fillStyle = "#000"; c.fillRect(0, 0, 240, 240);
+    props[name] = { img, dark, w: 240, h: 240, glows: name === "up" || name === "ember" };
   }
-  things.sort((a, b) => b.dist - a.dist);
-  for (const o of things) {
-    if (o.sprite) {
-      const c = toCam([o.x, o.y, 0]), [sx, sy] = toScreen(c), size = FOCAL / c[2] * (o.boss ? 0.95 : 0.6);
-      g.save(); g.translate(sx, sy - size * 0.5); g.scale(size / 200, size / 200);
-      g.globalAlpha = Math.max(0.35, 1 - c[2] / (SIGHT + 2));
-      SPRITES[o.sprite](o.boss ? ENEMIES[BOSS].color : GOLD, 0);
-      g.restore();
-      continue;
-    }
-    const [ax, ay] = o.a, [bx, by] = o.b;
-    const q = project([[ax, ay, 0], [bx, by, 0], [bx, by, 1], [ax, ay, 1]]);
-    if (!q) continue;
-    poly(q, shade(o.side ? "side" : "wall", o.dist), shade("line", o.dist), 3);
-    if (o.dist > 4.5) continue;
-    const at = (u, h) => [ax + (bx - ax) * u, ay + (by - ay) * u, h];       // stone courses
-    const seam = (u0, h0, u1, h1) => {
-      const l = project([at(u0, h0), at(u1, h1), at(u1, h1)]);
-      if (l) { g.beginPath(); g.moveTo(...l[0]); l.slice(1).forEach(p => g.lineTo(...p)); g.stroke(); }
-    };
-    g.strokeStyle = shade("line", o.dist); g.lineWidth = Math.max(1, 3.5 - o.dist * 0.7);
-    for (let r = 1; r < 4; r++) seam(0, r / 4, 1, r / 4);
-    for (let r = 0; r < 4; r++) for (const u of r % 2 ? [0.25, 0.75] : [0.5]) seam(u, r / 4, u, (r + 1) / 4);
+  return props[name];
+}
+function flame(x, y, s, t) {                     // s is its height
+  const f = 1 + Math.sin(t * 11) * 0.06 + Math.sin(t * 17.3) * 0.05, lean = Math.sin(t * 5.1) * s * 0.06;
+  glow(x, y - s * 0.4, s * 2.4 * f, "255,150,50", 0.75);
+  for (const [k, color] of [[1, "rgba(255,110,30,0.9)"], [0.7, "rgba(255,190,70,0.95)"], [0.4, "#fff6d0"]]) {
+    const h = s * k * f, w = s * 0.3 * k;
+    g.beginPath(); g.moveTo(x - w, y - h * 0.22); g.quadraticCurveTo(x - w * 0.9, y - h * 0.62, x + lean * k, y - h); g.quadraticCurveTo(x + w * 1.1, y - h * 0.55, x + w, y - h * 0.22); g.quadraticCurveTo(x, y + h * 0.1, x - w, y - h * 0.22);
+    g.fillStyle = color; g.fill();
   }
+}
+/* The whole view: stone, then the things in it from far to near. */
+function drawDungeon(cx, cy, angle, t, moving, hideBoss) {
+  const began = performance.now(), sharp = !moving && now - (ui.stoodAt || 0) > 70;
+  traceStone(cx, cy, angle, sharp ? W : view.slow ? 200 : 300);
+  if (moving) { const took = performance.now() - began; view.took = (view.took || 8) * 0.8 + took * 0.2; if (view.took > 24) view.slow = true; }
+  g.imageSmoothingEnabled = true;
+  g.drawImage(view.canvas, 0, 0, W, W);
+  const fx = Math.sin(angle), fy = -Math.cos(angle), rx = -fy, ry = fx, ex = cx + 0.5 - fx * EYE_BACK, ey = cy + 0.5 - fy * EYE_BACK, k = view.res / W;
+  const spots = [[place().start, "up", 0.86]];
+  for (const c of place().chests) spots.push([c, here().opened.includes(c.x + "," + c.y) ? "chestOpen" : "chest", 0.44]);
+  for (const c of place().lamps) spots.push([c, here().lit.includes(c.x + "," + c.y) ? "lampLit" : "lamp", 0.62]);
+  if (!here().beaten) { if (!hideBoss) spots.push([place().boss, "boss", 0.92]); } else spots.push([place().boss, S.floor < FLOORS.length - 1 ? "down" : "ember", 0.8]);
+  const seen = spots.map(([c, name, size]) => { const dx = c.x + 0.5 - ex, dy = c.y + 0.5 - ey; return { c, name, size, side: dx * rx + dy * ry, depth: dx * fx + dy * fy }; })
+    .filter(o => o.depth > 0.5 && o.depth < SIGHT).sort((a, b) => b.depth - a.depth);
+  for (const o of seen) {
+    const p = o.name === "boss" ? pic(ENEMIES[FLOORS[S.floor].boss].art) : prop(o.name);
+    if (!p) continue;
+    const h = FOCAL / o.depth * o.size, w = h * p.w / p.h, x = W / 2 + o.side / o.depth * FOCAL, y = HORIZON + FOCAL * 0.5 / o.depth;
+    const light = p.glows ? 1 : Math.min(1, 0.22 + yourLight(o.depth) * 1.25 + lampLight(lightsFor(), o.c.x + 0.5, o.c.y + 0.5) * 0.8);
+    // Only the columns that no wall hides.
+    let from = -1;
+    const a = Math.max(0, Math.floor((x - w / 2) * k)), b = Math.min(view.res, Math.ceil((x + w / 2) * k));
+    for (let i = a; i <= b; i++) {
+      const open = i < b && view.reach[i] > o.depth;
+      if (open && from < 0) from = i;
+      if (!open && from >= 0) {
+        g.save(); g.beginPath(); g.rect(from / k, 0, (i - from) / k, W); g.clip();
+        if (!p.glows) g.drawImage(p.dark, x - w / 2, y - h, w, h);
+        g.globalAlpha = light; g.drawImage(p.img, x - w / 2, y - h, w, h); g.globalAlpha = 1;
+        g.restore(); from = -1;
+      }
+    }
+    const mid = Math.floor(x * k), clear = mid >= 0 && mid < view.res && view.reach[mid] > o.depth;
+    if (o.name === "lampLit" && clear) flame(x, y - h * 0.63, h * 0.32, t);
+    if (o.name === "lamp" && clear) glow(x, y - h * 0.63, h * 0.3, "110,190,255", 0.5 + Math.sin(t * 2) * 0.15);
+    if (o.name === "chest" && clear) glow(x, y - h * 0.35, h * 0.35, "255,210,110", 0.25);
+  }
+  const q = g.createRadialGradient(300, 280, 190, 300, 280, 430);       // darker at the edges
+  q.addColorStop(0, "rgba(0,0,0,0)"); q.addColorStop(1, "rgba(0,0,0,0.7)"); g.fillStyle = q; g.fillRect(0, 0, W, W);
+  glow(300, 520, 330 + Math.sin(t * 7) * 8, "255,140,50", 0.10 + Math.sin(t * 9.1) * 0.012);            // your own lamp, flickering
 }
 /* The minimap shows tiles you have stood on or next to. */
 function markSeen() {
   for (const [dx, dy] of [[0, 0], ...DIRS]) {
     const k = (S.x + dx) + "," + (S.y + dy);
-    if (!isWall(S.x + dx, S.y + dy) && !S.seen.includes(k)) S.seen.push(k);
+    if (tileAt(S.x + dx, S.y + dy) !== "#" && !here().seen.includes(k)) here().seen.push(k);
   }
 }
 function drawMinimap() {
-  const cols = Math.max(...MAP.map(r => r.length)), rows = MAP.length;
+  const map = FLOORS[S.floor].map, cols = Math.max(...map.map(r => r.length)), rows = map.length;
   const size = 198 / Math.max(cols, rows), x0 = W - 8 - size * cols, y0 = 8;
-  box(x0, y0, size * cols, size * rows, "rgba(0,0,0,0.8)", "#fff", 2, 6);
-  for (const k of S.seen) {
-    const [x, y] = k.split(",").map(Number), t = tileAt(x, y);
+  box(x0, y0, size * cols, size * rows, "rgba(0,0,0,0.82)", "#c9b98a", 2, 6);
+  for (const k of here().seen) {
+    const [x, y] = k.split(",").map(Number), t = tileAt(x, y), lit = here().lit.includes(k);
     if (t === "#") continue;
-    g.fillStyle = t === "S" ? GREEN : t === "B" ? RED : t === "T" && !S.opened.includes(k) ? GOLD : "#8d86bd";
+    g.fillStyle = t === "S" ? GREEN : t === "B" ? RED : t === "D" ? (doorOpen() ? "#8d86bd" : "#b0703a") : "#8d86bd";
     g.fillRect(x0 + x * size + 1, y0 + y * size + 1, size - 2, size - 2);
+    const dot = t === "L" ? (lit ? "#ff9a3c" : "#7fd0ff") : t === "T" && !here().opened.includes(k) ? GOLD : "";
+    if (dot) disc(x0 + (x + 0.5) * size, y0 + (y + 0.5) * size, size * 0.42, size * 0.42, dot, "#000", 2);
   }
   g.save();
   g.translate(x0 + (S.x + 0.5) * size, y0 + (S.y + 0.5) * size); g.rotate(S.dir * Math.PI / 2);
   poly([[0, -size * 0.62], [size * 0.5, size * 0.5], [-size * 0.5, size * 0.5]], "#fff", "#000", 3);
-  g.restore();
-}
-
-/* =====================================================================
-   SECTION 6 - SPRITES
-   Each sprite draws itself in a 200 x 200 space centred on 0,0, so the
-   feet are near y = 90. It gets a main color and a time in seconds for
-   idle movement. To add one, add a function here and name it in ENEMIES.
-   ===================================================================== */
-function eyes(x, y, gap, r, color = "#fff") {
-  for (const s of [-1, 1]) { disc(x + s * gap, y, r, r, color); disc(x + s * gap, y + r * 0.2, r * 0.45, r * 0.45, "#000"); }
-}
-const SPRITES = {
-  slime(c, t) {
-    const w = Math.sin(t * 3) * 5;
-    g.beginPath(); g.moveTo(-80 - w, 88);
-    g.bezierCurveTo(-90, 0, -45, -52 + w, 0, -54 + w);
-    g.bezierCurveTo(45, -52 + w, 90, 0, 80 + w, 88); g.closePath();
-    g.fillStyle = c; g.fill(); g.strokeStyle = "#0b3b1e"; g.lineWidth = 5; g.stroke();
-    disc(-34, -8, 13, 20, "rgba(255,255,255,0.55)");
-    eyes(4, 18, 26, 14);
-    g.beginPath(); g.arc(4, 44, 16, 0.2, 2.9); g.strokeStyle = "#0b3b1e"; g.lineWidth = 5; g.stroke();
-  },
-  bat(c, t) {
-    const f = Math.sin(t * 9) * 26;
-    for (const s of [-1, 1]) poly([[s * 18, -8], [s * 58, -50 - f], [s * 98, -18 - f], [s * 80, 4 - f * 0.4], [s * 66, -4], [s * 48, 26], [s * 20, 22]], "#7a46b8", "#2a1247");
-    poly([[-26, -26], [-22, -60], [-4, -38]], c); poly([[26, -26], [22, -60], [4, -38]], c);
-    disc(0, 0, 34, 38, c, "#2a1247");
-    eyes(0, -8, 14, 10, "#ffe45e");
-    poly([[-12, 14], [-6, 30], [0, 14]], "#fff"); poly([[12, 14], [6, 30], [0, 14]], "#fff");
-  },
-  skeleton(c, t) {
-    const b = Math.sin(t * 2.5) * 3, dark = "#3a3324";
-    g.strokeStyle = c; g.lineCap = "round"; g.lineWidth = 10;
-    const line = (...p) => { g.beginPath(); g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); };
-    line(-10, 38, -22, 64, -20, 90); line(10, 38, 22, 64, 20, 90);
-    line(0, -20 + b, 0, 38);
-    g.lineWidth = 7;
-    for (let i = 0; i < 3; i++) line(-28 + i * 5, -12 + i * 15 + b, 28 - i * 5, -12 + i * 15 + b);
-    line(-20, 38, 20, 38);
-    line(-28, -14 + b, -50, 14, -38, 34); line(28, -14 + b, 52, 6, 60, -10 + b);
-    poly([[56, -4 + b], [64, -4 + b], [74, -88 + b], [64, -98 + b], [56, -86 + b]], "#cfe3ff", "#34465e", 3);
-    line(46, -6 + b, 76, -4 + b);
-    disc(0, -56 + b, 32, 30, c, dark); box(-17, -40 + b, 34, 20, c, dark, 3, 5);
-    disc(-12, -56 + b, 9, 10, "#000"); disc(12, -56 + b, 9, 10, "#000");
-    disc(-12, -55 + b, 3.5, 3.5, "#ff5a5a"); disc(12, -55 + b, 3.5, 3.5, "#ff5a5a");
-    g.strokeStyle = dark; g.lineWidth = 3; for (const x of [-8, 0, 8]) line(x, -34 + b, x, -24 + b);
-    g.lineCap = "butt";
-  },
-  wraith(c, t) {
-    const b = Math.sin(t * 2) * 7;
-    const hem = [-56, -34, -12, 12, 34, 56].map((x, i) => [x, (i % 2 ? 62 : 90) + b + Math.sin(t * 4 + i) * 5]);
-    poly([[0, -92 + b], [-34, -66 + b], [-48, 0 + b], ...hem, [48, 0 + b], [34, -66 + b]], c, "#123a55", 5);
-    for (const s of [-1, 1]) poly([[s * 40, -20 + b], [s * 82, 6 + b], [s * 92, 32 + b], [s * 76, 26 + b], [s * 70, 40 + b], [s * 44, 18 + b]], c, "#123a55");
-    disc(0, -46 + b, 24, 28, "#04121d"); disc(-9, -48 + b, 5, 7, "#fff"); disc(9, -48 + b, 5, 7, "#fff");
-  },
-  warden(c, t) {
-    const b = Math.sin(t * 1.6) * 3, fl = Math.sin(t * 7) * 6;
-    poly([[-60, 90], [-54, 30], [-20, 30], [-16, 90]], "#4a3440", "#ffb27a"); poly([[60, 90], [54, 30], [20, 30], [16, 90]], "#4a3440", "#ffb27a");
-    poly([[-74, -34 + b], [74, -34 + b], [56, 44], [0, 58], [-56, 44]], "#5d4150", "#ffb27a", 5);
-    poly([[0, -22 + b], [20, 4 + b], [0, 34 + b], [-20, 4 + b]], c, "#ffe08a");
-    for (const s of [-1, 1]) {
-      disc(s * 76, -26 + b, 24, 22, "#4a3440", "#ffb27a");
-      poly([[s * 70, -8 + b], [s * 94, -6 + b], [s * 98, 48], [s * 72, 52]], "#5d4150", "#ffb27a");
-      poly([[s * 20, -70 + b], [s * 50, -98 + b], [s * 36, -58 + b]], "#ffe9c4", "#5a3a20", 3);
-    }
-    poly([[-26, -36 + b], [-32, -72 + b], [0, -84 + b], [32, -72 + b], [26, -36 + b]], "#3a2834", "#ffb27a", 5);
-    poly([[-22, -60 + b], [-6, -54 + b], [-20, -48 + b]], "#fff07a"); poly([[22, -60 + b], [6, -54 + b], [20, -48 + b]], "#fff07a");
-    poly([[-16, -80 + b], [-10, -100 + b - fl], [0, -86 + b], [8, -104 + b + fl], [16, -80 + b]], c, "#ffe08a", 3);
-  },
-  chest() {
-    box(-60, 20, 120, 68, "#b8672c", "#ffe08a", 6, 6); poly([[-60, 24], [-50, -16], [50, -16], [60, 24]], "#d98440", "#ffe08a", 6);
-    box(-12, 14, 24, 28, "#ffe08a", "#5a3010", 4, 4);
-  },
-  chestOpen() {
-    poly([[-56, 20], [-60, -34], [60, -34], [56, 20]], "#4a2a14", "#a08a5a", 5); box(-60, 20, 120, 68, "#7c4a26", "#a08a5a", 5, 6);
-  },
-  stairs() {
-    for (let i = 0; i < 5; i++) box(-70 + i * 9, 70 - i * 30, 140 - i * 18, 22, mix([70, 150, 100], [190, 255, 210], i / 4), "#0b3b1e", 3, 3);
-  },
-  shade(c, t) {
-    const b = Math.sin(t * 3) * 5;
-    poly([[0, -70 + b], [-36, -30 + b], [-40, 80], [-14, 60], [0, 84], [14, 60], [40, 80], [36, -30 + b]], "rgba(120,255,150,0.45)", "#8dff9b", 5);
-    disc(-12, -24 + b, 6, 8, "#fff"); disc(12, -24 + b, 6, 8, "#fff");
-  },
-};
-/* Companions share one body and differ by color and what they hold. */
-function drawPerson(key, t) {
-  const p = COMPANIONS[key], b = Math.sin(t * 2.2 + p.price) * 2;
-  poly([[-20, -14 + b], [20, -14 + b], [42, 88], [-42, 88]], p.color, "#000", 5);
-  poly([[-26, 30 + b], [26, 30 + b], [29, 44 + b], [-29, 44 + b]], p.trim);
-  disc(0, -42 + b, 27, 27, "#f1c9a0", "#000", 5);
-  g.beginPath(); g.arc(0, -44 + b, 31, Math.PI * 0.95, Math.PI * 2.05); g.closePath(); g.fillStyle = p.color; g.fill(); g.strokeStyle = "#000"; g.lineWidth = 4; g.stroke();
-  if (key === "necro") poly([[-31, -46 + b], [0, -98 + b], [31, -46 + b]], p.color, "#000");
-  if (key === "thief") box(-26, -36 + b, 52, 18, p.trim, "#000", 3, 6);
-  disc(-9, -44 + b, 4, 5, "#000"); disc(9, -44 + b, 4, 5, "#000");
-  g.lineCap = "round";
-  const stick = (x1, y1, x2, y2, c, w) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = c; g.lineWidth = w; g.stroke(); };
-  if (key === "healer") { stick(54, 80, 54, -56, p.trim, 8); stick(38, -36, 70, -36, p.trim, 8); }
-  if (key === "archer") { g.beginPath(); g.arc(34, 10, 52, -1.2, 1.2); g.strokeStyle = p.trim; g.lineWidth = 8; g.stroke(); stick(53, -38, 53, 58, "#fff", 3); }
-  if (key === "thief") { stick(44, 46, 68, -4, "#e6f1ff", 9); stick(38, 34, 56, 44, p.trim, 8); }
-  if (key === "necro") { stick(56, 86, 56, -34, "#7a5a3a", 8); disc(56, -44, 14, 14, p.trim, "#000"); }
-  g.lineCap = "butt";
-}
-function sprite(name, x, y, size, color, t) {
-  g.save(); g.translate(x, y); g.scale(size / 200, size / 200);
-  if (COMPANIONS[name]) drawPerson(name, t); else (SPRITES[name] || SPRITES.slime)(color, t);
   g.restore();
 }
 
@@ -586,70 +1178,73 @@ function sprite(name, x, y, size, color, t) {
 const rnd = n => Math.floor(Math.random() * n);
 const vary = n => n * (0.85 + Math.random() * 0.3);
 const blow = (atk, def) => Math.max(1, Math.round(vary(atk) - def));
-const companionPower = key => COMPANIONS[key].power + S.level * 1.5;
+const companionPower = key => COMPANIONS[key].power + S.level * COMPANION_GAIN;
 
 function startBattle(keys) {
   S.battle = { foes: keys.map(key => ({ key, hp: ENEMIES[key].hp })), round: 1, shade: false, shadeWait: 0, loot: 0 };
   S.screen = "battle"; S.sinceFight = 0; S.count.fights++;
+  readySounds(keys);
 }
 function rollEncounter() {
   S.sinceFight++;
   if (Math.random() >= (S.sinceFight - SAFE_STEPS) * ENCOUNTER_RISE) return;
-  const part = DEPTH[S.x + "," + S.y] / (DEPTH[BOSS_AT.x + "," + BOSS_AT.y] + 1);
-  const list = ENCOUNTERS[Math.min(ENCOUNTERS.length - 1, Math.floor(part * ENCOUNTERS.length))];
+  const p = place(), part = p.depth[S.x + "," + S.y] / (p.depth[p.boss.x + "," + p.boss.y] + 1), lists = FLOORS[S.floor].enemies;
+  const list = lists[Math.min(lists.length - 1, Math.floor(part * lists.length))];
   startBattle(list[rnd(list.length)]);
 }
 const living = () => S.battle.foes.map((f, i) => ({ ...f, i })).filter(f => f.hp > 0);
 const foeName = i => ENEMIES[S.battle.foes[i].key].name;
 
 let events = [];
-/* fx is a list of { on: "hero" or an enemy number, n: text, color }. */
+/* fx is a list of { on: "hero" or an enemy number, n: text, color, look }.
+   look is the picture of the blow: slash, arrow, fire, light, dark, heal. */
 function event(msg, sound, fx = [], by = null) {
   const b = S.battle;
   events.push({ msg, sound, fx, by, hp: S.hp, mp: S.mp, max: stats(), shade: b.shade, foes: b.foes.map(f => ({ ...f })) });
 }
-function hitFoe(i, dmg, msg, sound, by) {
+function hitFoe(i, dmg, msg, sound, by, look) {
   const f = S.battle.foes[i];
   f.hp = Math.max(0, f.hp - dmg);
-  event(msg, sound, [{ on: i, n: dmg, color: INK, died: f.hp === 0 }], by);
+  event(msg, sound, [{ on: i, n: dmg, color: INK, died: f.hp === 0, look }], by);
 }
 function healHero(n, msg, by) {
   const got = Math.min(n, stats().hp - S.hp);
   S.hp += got;
-  event(msg, "heal", [{ on: "hero", n: "+" + got, color: GREEN }], by);
+  event(msg, "heal", [{ on: "hero", n: "+" + got, color: GREEN, look: "heal" }], by);
 }
 /* What each companion does on its turn. */
 function companionTurn(key) {
   const p = COMPANIONS[key], b = S.battle, foes = living(), power = companionPower(key);
   const weakest = foes.reduce((a, f) => f.hp < a.hp ? f : a), any = foes[rnd(foes.length)];
   const def = f => ENEMIES[f.key].def;
-  if (key === "healer") {
+  if (p.role === "healer") {
     if (S.hp < stats().hp * 0.65) healHero(Math.round(vary(power * 1.3)), p.name + " mends you", key);
-    else hitFoe(any.i, blow(power * 0.6, def(any)), p.name + " casts Light", "hit", key);
-  } else if (key === "archer") {
-    hitFoe(weakest.i, blow(power, 0), p.name + " looses an arrow", "hit", key);
-  } else if (key === "thief") {
-    const coins = 1 + rnd(3) + Math.floor(S.level / 2);
+    else hitFoe(any.i, blow(power * 0.7, def(any) / 2), p.name + " calls down light", "light", key, "light");
+  } else if (p.role === "archer") {
+    hitFoe(weakest.i, blow(power, 0), p.name + " looses an arrow", "bow", key, "arrow");
+  } else if (p.role === "thief") {
+    const coins = 1 + rnd(3) + Math.floor(S.level / 2), crit = Math.random() < 0.25;
     b.loot += coins;
-    const crit = Math.random() < 0.25;
-    hitFoe(any.i, blow(power * (crit ? 2 : 1), def(any)), crit ? "Thief backstabs, +" + coins + " gold" : "Thief stabs, +" + coins + " gold", "coin", key);
-  } else if (key === "necro") {
-    if (!b.shade && b.shadeWait <= 0) { b.shade = true; b.shadeWait = 3; event(p.name + " raises a shade", "fire", [], key); }
-    else hitFoe(any.i, blow(power, def(any)), p.name + " casts Bone Spike", "fire", key);
+    hitFoe(any.i, blow(power * (crit ? 2.2 : 1.1), def(any) / 2), p.name + (crit ? " backstabs, +" : " stabs, +") + coins + " gold", "knife", key, "slash");
+  } else if (p.role === "necro") {
+    if (!b.shade && b.shadeWait <= 0) { b.shade = true; b.shadeWait = 3; event(p.name + " raises a shade", "dark", [], key); }
+    else hitFoe(any.i, blow(power, def(any) / 2), p.name + " sends the cold", "dark", key, "dark");
   }
 }
 function foeTurn(i) {
   const f = S.battle.foes[i], e = ENEMIES[f.key], b = S.battle;
   const big = e.special && b.round % e.special.every === 0;
-  const act = e.name + (big ? " uses " + e.special.name : " attacks");
-  if (b.shade) { b.shade = false; event("The shade blocks " + e.name, "no", [{ on: "hero", n: "Block", color: GREEN }], i); return; }
-  const dmg = blow(e.atk * (big ? e.special.mult : 1), stats().def);
+  const act = e.name + (big ? ": " + e.special.name : " attacks");
+  if (b.shade) { b.shade = false; event("The shade takes the blow", "miss", [{ on: "hero", n: "Block", color: GREEN }], i); return; }
+  const dmg = blow(e.atk * (big ? e.special.mult : 1), stats().def), fx = [{ on: "hero", n: "-" + dmg, color: RED }];
   S.hp = Math.max(0, S.hp - dmg);
-  event(act, big ? "fire" : "hurt", [{ on: "hero", n: "-" + dmg, color: RED }], i);
+  if (big && e.special.mp) S.mp = Math.max(0, S.mp - e.special.mp);
+  event(act, big ? "quake" : e.move, fx, i);
 }
-function useItem(key) {          // true if it did something
+function useItem(key) {          // what it did, or null
   const it = ITEMS[key], st = stats();
-  const hp = Math.min(it.hp || 0, st.hp - S.hp), mp = Math.min(it.mp || 0, st.mp - S.mp);
+  const gives = (part, max, now) => part ? Math.min(Math.max(it.least || 0, Math.round(part * max)), max - now) : 0;
+  const hp = gives(it.hp, st.hp, S.hp), mp = gives(it.mp, st.mp, S.mp);
   if (!S.items[key] || hp + mp <= 0) return null;
   S.items[key]--; S.hp += hp; S.mp += mp;
   return [hp && "+" + hp + " HP", mp && "+" + mp + " MP"].filter(Boolean).join(" ");
@@ -660,60 +1255,104 @@ function playRound(action) {
   events = [];
   if (action.type === "attack") {
     const crit = Math.random() < 0.1, e = ENEMIES[b.foes[action.target].key];
-    hitFoe(action.target, blow(st.atk * (crit ? 1.8 : 1), e.def), crit ? "Critical hit!" : "You strike " + e.name, "hit", "hero");
+    hitFoe(action.target, blow(st.atk * (crit ? 1.8 : 1), e.def), crit ? "Critical hit!" : "You strike " + e.name, "sword", "hero", "slash");
   } else if (action.type === "spell") {
     const sp = SPELLS[action.key];
     S.mp -= sp.cost;
     if (sp.kind === "heal") healHero(Math.round(vary(sp.power + st.mag)), "You cast " + sp.name, "hero");
-    else hitFoe(action.target, blow(sp.power + st.mag, 0), "You cast " + sp.name, "fire", "hero");
+    else hitFoe(action.target, blow(sp.power + st.mag, 0), "You cast " + sp.name, "fire", "hero", "fire");
   } else if (action.type === "item") {
     const got = useItem(action.key);
-    event("You use " + ITEMS[action.key].name, "heal", [{ on: "hero", n: got, color: GREEN }], "hero");
+    event("You use " + ITEMS[action.key].name, "potion", [{ on: "hero", n: got, color: GREEN, look: "heal" }], "hero");
   } else if (Math.random() < RUN_CHANCE) {
-    event("You got away", "step");
+    event("You got away", "miss");
     S.gold += b.loot; S.battle = null; S.screen = "dungeon";
-    return finishRound();
+    return finishRound(b);
   } else event("You could not get away", "no");
 
   if (action.type !== "run") for (const key of S.party) if (living().length) companionTurn(key);
   if (living().length) for (const f of living()) if (S.hp > 0) foeTurn(f.i);
   b.shadeWait--; b.round++;
   if (S.hp <= 0) fall(); else if (!living().length) win();
-  finishRound();
+  finishRound(b);
 }
-function finishRound() {
+function finishRound(was) {
   save();
-  ui.play = { list: events, i: 0, at: now }; ui.menu = null; ui.sel = 0;
+  ui.play = { list: events, i: 0, at: now, was }; ui.menu = null; ui.sel = 0;
   sfx(events[0].sound);
 }
 function win() {
   const b = S.battle, boss = b.foes.some(f => ENEMIES[f.key].boss);
   const xp = b.foes.reduce((n, f) => n + ENEMIES[f.key].xp, 0), gold = b.foes.reduce((n, f) => n + ENEMIES[f.key].gold, 0) + b.loot;
   S.xp += xp; S.gold += gold;
-  notice("Victory", ["+" + xp + " XP", "+" + gold + " gold"], "coin");
+  notice("Victory", ["+" + xp + " XP", "+" + gold + " gold"], boss ? "fanfare" : "coin");
   while (S.level < MAX_LEVEL && S.xp >= xpForNext(S.level)) {
     S.xp -= xpForNext(S.level); S.level++;
     S.hp += HERO_GAIN.hp; S.mp += HERO_GAIN.mp;
     notice("Level " + S.level, ["HP +" + HERO_GAIN.hp + "   MP +" + HERO_GAIN.mp, "Attack +" + HERO_GAIN.atk + "   Magic +" + HERO_GAIN.mag, "Defence +" + HERO_GAIN.def], "level");
   }
-  S.battle = null; S.screen = boss ? "win" : "dungeon";
+  S.battle = null; S.screen = "dungeon";
+  if (boss) {
+    here().beaten = true; S.open = Math.max(S.open, Math.min(FLOORS.length, S.floor + 2));
+    S.hp = stats().hp; S.mp = stats().mp;
+    tell("after" + (S.floor + 1));
+  }
 }
 function fall() {
   const lost = Math.floor(S.gold / 2);
   S.gold -= lost; S.count.falls++; S.battle = null; S.screen = "town";
   S.hp = stats().hp; S.mp = stats().mp;
-  notice("You fell", ["You wake at the inn, rested.", lost ? "Lost " + lost + " gold." : "You had no gold to lose."], "fall");
+  notice("You fell", ["You wake at Bram's inn.", lost ? "Lost " + lost + " gold." : "You had no gold to lose."], "groan");
 }
 
 /* =====================================================================
    SECTION 8 - SCREENS
    A screen has items() for its menu row, draw(), and back().
    The dungeon view has no row until its menu is open.
+   A scene plays over whatever screen comes next.
    ===================================================================== */
 function notice(title, lines, sound) { ui.notices.push({ title, lines, sound, heard: false }); }
 function openMenu(name) { ui.menu = name; ui.sel = 0; ui.say = ""; }
 function go(screen) { if (S.screen === "town") ui.townSel = ui.sel; S.screen = screen; ui.menu = null; ui.sel = 0; ui.say = ""; save(); }
 const backItem = (run, label = "Back") => ({ label, about: "", run });
+
+/* STORY. tell("lamp1_1", "say wren 0") plays scenes one after another.
+   "say wren 0" is the companion's line for the first floor, from BANTER. */
+function sceneOf(id) {
+  if (SCENES[id]) return SCENES[id];
+  const m = /^say (\w+) (\d+)$/.exec(id), line = m && BANTER[m[1]] && BANTER[m[1]][m[2]];
+  return line ? { bg: { halls: "hall", vault: "vault", heart: "lava" }[FLOORS[m[2]].look] || "hall", lines: [[m[1], line]] } : null;
+}
+function linesOf(scene) {
+  return scene.lines.filter(l => {
+    const m = /^(with|without) (\w+)$/.exec(l[2] || "");
+    return !m || S.party.includes(m[2]) === (m[1] === "with");
+  });
+}
+function tell(...ids) {
+  ids = ids.filter(sceneOf);
+  if (!ids.length) return;
+  if (S.scene) S.scene.ids.push(...ids); else S.scene = { ids, i: 0 };
+  ui.lineAt = 0; ui.lineAll = false;
+}
+const lineNow = () => linesOf(sceneOf(S.scene.ids[0]))[S.scene.i];
+function newLine() { ui.lineAt = now; ui.lineAll = false; ui.say = ""; ui.sel = 0; rest(6000); }
+function nextLine() {
+  const sc = sceneOf(S.scene.ids[0]);
+  S.scene.i++;
+  if (S.scene.i >= linesOf(sc).length) {
+    const was = S.scene.ids.shift();
+    S.scene.i = 0;
+    if (sc.next) S.scene.ids.unshift(sc.next);
+    if (!S.scene.ids.length) { S.scene = null; sceneDone(was); }
+    else { ui.shown = ""; }                      // fade to the next picture
+  }
+  newLine(); save();
+}
+function sceneDone(id) {
+  if (id.startsWith("end")) { S.done = true; S.ending = id; S.screen = "win"; }
+  else if (S.screen === "dungeon" && id.startsWith("after")) openMenu("down");
+}
 
 function itemRow(use, back) {
   return [...Object.keys(ITEMS).map(k => ({
@@ -729,94 +1368,137 @@ function header(title) {
 function aboutLine(fallback, y = 470) { text(ui.say || fallback || "", 300, y, 28, INK); }
 function townStatus(y) {
   heroBars(y, S.hp, S.mp);
-  text("Lv " + S.level, 586, y, 28, INK, "right");
-  text("XP " + S.xp + "/" + xpForNext(S.level), 586, y + 28, 24, DIM, "right");
+  text("Level " + S.level, 586, y, 26, INK, "right", 200);
+  text("XP " + S.xp + "/" + xpForNext(S.level), 586, y + 28, 24, DIM, "right", 200);
 }
+const breath = (t, n = 0) => Math.sin(t * 1.7 + n) * 3;
+const SOUND_NAMES = { all: "All", fx: "Effects", off: "Off" };
+const lampsLit = f => S.floors[f].lit.length + " of " + PLACES[f].lamps.length + " lamps lit";
 
 const SCREENS = {
   title: {
     items() {
+      if (ui.menu === "credits") return [backItem(() => openMenu(null))];
       const list = [];
-      if (S.fresh) list.push({ label: "Start", about: "A lamp, a sword, and the dark below", run: startNew });
+      if (S.fresh) list.push({ label: "Begin", about: "One lamp. One name. All the way down.", run: startNew });
       else if (ui.menu === "sure") return [
         { label: "Keep it", about: "This erases your hero. Sure?", run: () => openMenu(null) },
         { label: "Start over", about: "This erases your hero. Sure?", run: startNew }];
       else list.push(
-        { label: "Continue", about: "Level " + S.level + ", " + S.gold + " gold", run: () => { ui.title = false; ui.menu = null; ui.sel = 0; } },
-        { label: "New game", about: "Start over with a new hero", run: () => openMenu("sure") });
-      list.push({ label: "Sound", sub: S.sound ? "On" : "Off", about: "Turn beeps on or off", run: () => { S.sound = !S.sound; if (!S.fresh) save(); sfx("pick"); } });
+        { label: "Continue", about: "Level " + S.level + ", chapter " + S.open + (S.done ? ", tale told" : ""), run: () => { ui.title = false; ui.menu = null; ui.sel = 0; } },
+        { label: "Restart", about: "Start over with a new hero", run: () => openMenu("sure") });
+      list.push({ label: "Sound", sub: SOUND_NAMES[S.sound], about: "All, effects only, or off", run: () => { S.sound = { all: "fx", fx: "off", off: "all" }[S.sound] || "all"; if (!S.fresh) save(); sfx("pick"); } });
+      list.push({ label: "Credits", about: "Who painted and played all this", run: () => openMenu("credits") });
       return list;
     },
     back() { if (ui.menu) openMenu(null); },
     draw(t, items) {
-      g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
-      for (let i = 0; i < 5; i++) {                       // an archway going down
-        const s = 1 - i * 0.17, w = 190 * s, y = 445 - i * 14;
-        g.beginPath(); g.moveTo(300 - w, y); g.lineTo(300 - w, y - 150 * s); g.arc(300, y - 150 * s, w, Math.PI, 0); g.lineTo(300 + w, y); g.closePath();
-        g.fillStyle = i === 4 ? mix([255, 120, 50], [255, 160, 70], (Math.sin(t * 2.5) + 1) / 2) : mix([120, 88, 80], [44, 30, 62], i / 4); g.fill();
-        g.strokeStyle = "#000"; g.lineWidth = 4; g.stroke();
+      backdrop("ember", 0.95, Math.sin(t * 0.15) * 0.5 + 0.5);
+      glow(300, 300, 210, "255,130,40", 0.25 + Math.sin(t * 2.3) * 0.06); embers(t, 16);
+      shadeBox(330, 470);
+      if (ui.menu === "credits") {
+        g.fillStyle = "rgba(0,0,0,0.75)"; g.fillRect(0, 0, W, W);
+        text("Credits", 300, 60, 46, GOLD);
+        paragraph("Portraits, paintings, sounds and music are by the artists of The Battle for Wesnoth, a free game at wesnoth.org. Music by Mattias Westlund, Aleksi Aubry-Carlson, Tyler Johnson, Gianmarco Leone, Stephen Rozanc and Tomek Szczesny. Shared under the GPL and CC BY-SA. More in CREDITS.md, beside the game.", 40, 105, 520, 370);
+        return;
       }
-      text(GAME_TITLE, 300, 62, 72, GOLD);
+      text(GAME_TITLE, 300, 76, 78, GOLD);
+      text("The Last Lamplighter", 300, 136, 32, INK);
       if (!saveWorks) text("Saving is blocked in this browser", 300, 425, 24, RED);
       aboutLine(items[ui.sel] && items[ui.sel].about);
     },
   },
 
-  town: {
-    items: () => [
-      { label: "Inn", sub: innPrice() + " gold", about: "Rest and restore HP and MP", run: sleep },
-      { label: "Shop", about: "Buy potions", run: () => go("shop") },
-      { label: "Tavern", about: "Find companions", run: () => go("tavern") },
-      { label: "Dungeon", about: "Go down the stairs", run: enterDungeon },
-    ],
-    back() { ui.title = true; ui.sel = 0; ui.menu = null; },
+  scene: {
+    items() {
+      const l = S.scene && lineNow();
+      if (!l || !l.choose) return [];
+      return l.choose.map(([label, next, about]) => ({ label, about, run() {
+        if (now - ui.lineAt < 800) return;       // a hurried pinch does not decide this
+        S.scene = { ids: [next], i: 0 }; ui.shown = ""; newLine(); save(); sfx("torch");
+      } }));
+    },
+    back() { if (S.scene.i > 0) { S.scene.i--; newLine(); ui.lineAll = true; save(); } },
+    press(action) {                              // true if it was dealt with here
+      const l = lineNow();
+      if (!l || l.choose) return false;
+      if (action === "left" || action === "back") { this.back(); return true; }
+      if (!ui.lineAll && (now - ui.lineAt) / LETTER_MS < l[1].length) { ui.lineAll = true; return true; }
+      sfx("move"); nextLine(); return true;
+    },
     draw(t, items) {
-      g.fillStyle = "#07051a"; g.fillRect(0, 0, W, W);
-      for (let i = 0; i < 26; i++) { g.fillStyle = i % 3 ? "#7f7ab0" : "#fff"; g.fillRect((i * 137) % 600, 70 + (i * 53) % 130, 3, 3); }
-      disc(520, 110, 26, 26, "#fff3c4"); disc(509, 102, 22, 22, "#07051a");
-      g.fillStyle = "#1c2a24"; g.fillRect(0, 345, W, 45);
-      items.forEach((it, i) => {
-        const { x, w } = rowBox(i, 4), on = i === ui.sel, cx = x + w / 2, lit = on ? GOLD : "#8a6a3a", line = on ? "#fff" : "#4b4470";
-        if (i < 3) {
-          const h = [120, 96, 108][i], wall = ["#5a4468", "#3f5570", "#6a4a40"][i];
-          box(x + 8, 355 - h, w - 16, h, wall, line, 3, 2);
-          poly([[x - 2, 358 - h], [cx, 300 - h], [x + w + 2, 358 - h]], "#7a3f3f", line, 3);
-          box(cx - 15, 355 - 48, 30, 48, "#1b1226", line, 2, 3);
-          for (const s of [-1, 1]) box(cx + s * 38 - 12, 372 - h, 24, 26, lit, "#000", 2, 2);
-        } else {
-          g.beginPath(); g.moveTo(cx - 58, 355); g.lineTo(cx - 58, 290); g.arc(cx, 290, 58, Math.PI, 0); g.lineTo(cx + 58, 355); g.closePath();
-          g.fillStyle = "#6f6a80"; g.fill(); g.strokeStyle = line; g.lineWidth = 3; g.stroke();
-          g.beginPath(); g.moveTo(cx - 36, 355); g.lineTo(cx - 36, 294); g.arc(cx, 294, 36, Math.PI, 0); g.lineTo(cx + 36, 355); g.closePath();
-          g.fillStyle = on ? "#ff7a3c" : "#2a1420"; g.fill();
-        }
-      });
-      header("Town"); townStatus(400);
+      const id = S.scene.ids[0], sc = sceneOf(id), l = lineNow(), age = Math.min(1, (now - ui.lineAt) / 350);
+      if (!l) { nextLine(); return; }
+      if (!ui.lineAt) newLine();
+      backdrop(sc.bg, 0.9, 0.5 + Math.sin(t * 0.12) * 0.5);
+      if (/^lamp/.test(id)) { glow(300, 230, 320, "255,170,80", 0.22 + Math.sin(t * 6) * 0.02); embers(t, 10); }
+      if (sc.bg === "lava" || sc.bg === "ember") embers(t, 14);
+      const list = linesOf(sc), shown = l.choose ? list[S.scene.i - 1] : l;
+      const who = PEOPLE[shown[0]], same = S.scene.i > 0 && list[S.scene.i - 1] && list[S.scene.i - 1][0] === shown[0];
+      if (who && who.art) {
+        const a = same || l.choose ? 1 : age, past = /^lamp/.test(id) && !/wren|hale|corin|vesper/.test(shown[0]);
+        glow(300, 250, 260, past ? "255,190,110" : "90,110,190", 0.28 * a);
+        figure(who.art, 300 + (1 - a) * 30, 392 + breath(t) * 0.5, 350, 1, past ? a * 0.86 : a, 430);
+      }
+      if (shown[0] === "ember") glow(300, 240, 230 + Math.sin(t * 3) * 12, "255,140,50", 0.8);
+      shadeBox(290, 388, 1);
+      if (l.choose) { text("Who will keep the fire?", 300, 412, 36, GOLD); aboutLine(items[ui.sel] && items[ui.sel].about, 462); return; }
+      if (who) text(who.name, 24, 392, 30, GOLD, "left", 380);
+      const letters = ui.lineAll ? 1e9 : (now - ui.lineAt) / LETTER_MS;
+      paragraph(l[1], 24, who ? 412 : 392, 552, who ? 176 : 190, letters);
+      if (letters < l[1].length) rest(1500);
+      else poly([[566, 578 + Math.sin(t * 5) * 3], [588, 578 + Math.sin(t * 5) * 3], [577, 592 + Math.sin(t * 5) * 3]], GOLD);
+    },
+  },
+
+  town: {
+    items() {
+      if (ui.menu === "floors") return [...FLOORS.slice(0, S.open).map((f, i) => ({
+        label: ["First", "Second", "Third", "Fourth"][i] || "Floor " + (i + 1), sub: S.floors[i].beaten ? "Cleared" : S.floors[i].lit.length + "/" + PLACES[i].lamps.length + " lit",
+        about: f.name, run: () => enterDungeon(i) })), backItem(() => { openMenu(null); ui.sel = 4; })];
+      return [
+        { label: "Inn", sub: innPrice() + " gold", who: "bram", about: GREETING.bram, run: sleep },
+        { label: "Shop", who: "dorrin", about: GREETING.dorrin, run: () => go("shop") },
+        { label: "Tavern", who: "tavern", about: GREETING.tavern, run: () => go("tavern") },
+        { label: "Talk", who: "hesper", about: "Mother Hesper is at the gate", run: () => { tell("talk" + (S.done ? FLOORS.length + 1 : S.open)); ui.townSel = 3; save(); } },
+        { label: "Below", about: S.open > 1 ? "Choose how deep to go" : "Take your lamp to the " + FLOORS[0].name.replace("The ", ""), run: () => S.open > 1 ? (openMenu("floors"), ui.sel = S.open - 1) : enterDungeon(0) },
+      ];
+    },
+    back() { if (ui.menu) { openMenu(null); ui.sel = 4; } else { ui.title = true; ui.sel = 0; ui.menu = null; } },
+    draw(t, items) {
+      backdrop(S.done ? "dawn" : "keep", 1);
+      shadeBox(300, 392, 0.94);
+      const who = items[ui.sel].who;
+      if (who === "tavern") Object.keys(COMPANIONS).forEach((k, i) => figure(k, 96 + i * 136, 378 + breath(t, i) * 0.4, 235, S.party.includes(k) ? 1 : 0.72, 1, 190));
+      else if (who) figure(PEOPLE[who].art, 300, 380 + breath(t) * 0.4, 300);
+      else { glow(300, 290, 190, "255,140,50", 0.5 + Math.sin(t * 5) * 0.04); const p = prop("lampLit"); g.drawImage(p.img, 180, 140, 240, 240); flame(300, 229, 74, t); }
+      header(S.done ? "Harrow, free" : "Harrow Town"); townStatus(402);
       aboutLine(items[ui.sel].about);
     },
   },
 
   shop: {
-    items: () => [...Object.keys(ITEMS).map(k => ({
-      label: ITEMS[k].name, sub: ITEMS[k].price + " gold", about: ITEMS[k].about + ". You have " + S.items[k],
-      off: S.gold < ITEMS[k].price, why: "Not enough gold",
-      run: () => { S.gold -= ITEMS[k].price; S.items[k]++; save(); sfx("coin"); },
-    })), backItem(() => go("town"))],
+    items() {
+      const gear = (kind, label, word, stat) => {
+        const at = S.gear[kind], up = GEAR[kind][at + 1];
+        if (!up) return { label, sub: "Best", about: GEAR[kind][at].name + ". I can not do better", off: true, why: "You carry my best work" };
+        return { label, sub: up.price + "g", about: up.name + ", " + word + " +" + (up[stat] - GEAR[kind][at][stat]), off: S.gold < up.price, why: up.name + " is " + up.price + " gold",
+          run: () => { S.gold -= up.price; S.gear[kind]++; save(); ui.say = up.name + " is yours"; sfx(kind === "blade" ? "sword" : "coin"); } };
+      };
+      return [...Object.keys(ITEMS).map(k => ({
+        label: ITEMS[k].name, sub: ITEMS[k].price + "g", about: ITEMS[k].about + ". You have " + S.items[k],
+        off: S.gold < ITEMS[k].price, why: "Not enough gold",
+        run: () => { S.gold -= ITEMS[k].price; S.items[k]++; save(); sfx("coin"); },
+      })), gear("blade", "Blade", "attack", "atk"), gear("coat", "Coat", "defence", "def"), backItem(() => go("town"))];
+    },
     back() { go("town"); },
     draw(t, items) {
-      g.fillStyle = "#0a0714"; g.fillRect(0, 0, W, W);
-      box(30, 350, 540, 40, "#7a4a2a", "#d9a35a", 3, 4); box(30, 120, 540, 14, "#7a4a2a", "#d9a35a", 2, 3);
-      const n = items.length;
-      items.slice(0, -1).forEach((it, i) => {
-        const { x, w } = rowBox(i, n), cx = x + w / 2, on = i === ui.sel, key = Object.keys(ITEMS)[i], c = ITEMS[key].hp ? "#ff5a6e" : "#5aa8ff";
-        const k = on ? 1.2 : 1;
-        g.save(); g.translate(cx, 350); g.scale(k, k);
-        box(-15, -140, 30, 54, "#cfe3ff", "#fff", 4, 4); box(-19, -156, 38, 20, "#a5713f", "#fff", 3, 4);
-        disc(0, -52, 50, 48, c, on ? "#fff" : "#b9b4d0", 5); disc(-18, -68, 9, 14, "rgba(255,255,255,0.7)");
-        g.restore();
-      });
-      header("Shop");
-      text("Fresh from the still", 300, 90, 26, DIM);
-      aboutLine(items[ui.sel].about, 440);
+      backdrop("forge", 0.95); embers(t, 8, "255,150,60", 120);
+      figure("dorrin", 300, 400 + breath(t) * 0.4, 330);
+      shadeBox(320, 400, 0.94);
+      header("Dorrin's Forge");
+      text(GEAR.blade[S.gear.blade].name + " and " + GEAR.coat[S.gear.coat].name, 300, 420, 26, DIM);
+      aboutLine(items[ui.sel].about, 464);
     },
   },
 
@@ -825,70 +1507,76 @@ const SCREENS = {
       const p = COMPANIONS[k], own = S.owned.includes(k), inParty = S.party.includes(k);
       const full = !inParty && S.party.length >= PARTY_LIMIT;
       return {
-        label: p.short, sub: inParty ? "Joined" : own ? "Ready" : p.price + " gold", about: p.about,
+        label: p.name, sub: inParty ? "Joined" : own ? "Ready" : p.price + " gold", about: p.about, who: k,
         off: full || (!own && S.gold < p.price), why: full ? "Two is the limit. Leave one first" : "Not enough gold",
         run() {
           if (inParty) { S.party = S.party.filter(x => x !== k); ui.say = p.name + " stays at the tavern"; sfx("pick"); }
-          else { if (!own) { S.gold -= p.price; S.owned.push(k); } S.party.push(k); ui.say = p.name + " joins you"; sfx("coin"); }
+          else { S.party.push(k); ui.say = p.name + " joins you"; sfx("coin"); if (!own) { S.gold -= p.price; S.owned.push(k); tell("meet_" + k); ui.tavernSel = ui.sel; } }
           save();
         },
       };
     }), backItem(() => go("town"))],
     back() { go("town"); },
     draw(t, items) {
-      g.fillStyle = "#120912"; g.fillRect(0, 0, W, W);
-      g.fillStyle = "#3a2230"; g.fillRect(0, 330, W, 60);
-      const keys = Object.keys(COMPANIONS);
-      keys.forEach((k, i) => {
-        const { x, w } = rowBox(i, items.length), cx = x + w / 2, on = i === ui.sel;
-        if (S.party.includes(k)) { disc(cx, 352, 50, 14, null, GREEN, 5); }
-        sprite(k, cx, on ? 268 : 280, on ? 185 : 150, null, on ? t : 0);
-      });
+      backdrop("forge", 0.6);
+      const on = items[ui.sel].who;
+      if (on) { glow(300, 220, 280, "255,170,90", 0.3); figure(on, 300, 400 + breath(t) * 0.4, 335, 1, 1, 420); }
+      else Object.keys(COMPANIONS).forEach((k, i) => figure(k, 96 + i * 136, 392, 240, S.party.includes(k) ? 1 : 0.45, 1, 190));
+      shadeBox(320, 400, 0.94);
       header("Tavern");
-      const p = COMPANIONS[keys[ui.sel]];
-      text(p ? p.name : "Party " + S.party.length + " of " + PARTY_LIMIT, 300, 120, 38, INK);
-      aboutLine(items[ui.sel].about, 440);
+      text(on ? COMPANIONS[on].name + (S.party.includes(on) ? ", at your side" : "") : "Party " + S.party.length + " of " + PARTY_LIMIT, 300, 418, 34, on && S.party.includes(on) ? GREEN : INK);
+      aboutLine(items[ui.sel].about, 464);
     },
   },
 
   dungeon: {
     items() {
+      const k = S.x + "," + S.y, t = tileAt(S.x, S.y), lamp = t === "L" && here().lit.includes(k);
       if (ui.menu === "main") {
         const heal = Object.keys(SPELLS).find(k => SPELLS[k].kind === "heal"), sp = SPELLS[heal], full = S.hp >= stats().hp;
         const list = [
-          { label: "Map", sub: S.map ? "On" : "Off", about: "Show or hide the minimap", run: () => { S.map = !S.map; save(); } },
-          { label: "Items", about: "Use a potion", run: () => openMenu("items") }];
+          { label: "Map", sub: S.map ? "On" : "Off", about: FLOORS[S.floor].name + ", " + lampsLit(S.floor), run: () => { S.map = !S.map; save(); } },
+          { label: "Items", about: "Use a potion or an ether", run: () => openMenu("items") }];
         if (sp) list.push({ label: sp.name, sub: sp.cost + " MP", about: "Cast " + sp.name + " on yourself", off: full || S.mp < sp.cost, why: full ? "You are already full" : "Not enough MP",
           run: () => { const got = Math.min(stats().hp - S.hp, Math.round(vary(sp.power + stats().mag))); S.mp -= sp.cost; S.hp += got; ui.say = "+" + got + " HP"; save(); sfx("heal"); } });
-        if (tileAt(S.x, S.y) === "S") list.push({ label: "Leave", about: "Climb back to town", run: leaveDungeon });
+        if (t === "S" || lamp) list.push({ label: "Town", about: lamp ? "Go up. You can come back to this lamp" : "Climb back to town", run: leaveDungeon });
+        if (t === "B" && here().beaten && S.floor < FLOORS.length - 1) list.push({ label: "Down", about: "Stairs to " + FLOORS[S.floor + 1].name, run: () => enterDungeon(S.floor + 1) });
         list.push(backItem(() => openMenu(null), "Close"));
         return list;
       }
-      if (ui.menu === "items") return itemRow(k => { ui.say = useItem(k); save(); sfx("heal"); }, () => openMenu("main"));
+      if (ui.menu === "items") return itemRow(k => { ui.say = useItem(k); save(); sfx("potion"); }, () => openMenu("main"));
       if (ui.menu === "stairs") return [
         { label: "Stay", about: "The stairs lead back to town", run: () => openMenu(null) },
-        { label: "Leave", about: "The stairs lead back to town", run: leaveDungeon }];
+        { label: "Town", about: "The stairs lead back to town", run: leaveDungeon }];
+      if (ui.menu === "down" && S.floor < FLOORS.length - 1) return [
+        { label: "Go down", about: "Stairs to " + FLOORS[S.floor + 1].name, run: () => enterDungeon(S.floor + 1) },
+        { label: "Town", about: "Rest first. The way stays open", run: leaveDungeon },
+        { label: "Stay", about: "Look around a little longer", run: () => openMenu(null) }];
       return [];
     },
     back() { if (ui.menu === "items") openMenu("main"); else openMenu(ui.menu ? null : "main"); },
     draw(t, items) {
-      let x = S.x, y = S.y, a = S.dir * Math.PI / 2;
+      let x = S.x, y = S.y, a = S.dir * Math.PI / 2, bob = 0;
       if (ui.anim) {
         const m = ui.anim, p = Math.min(1, (now - m.at) / m.ms), e = p * p * (3 - 2 * p);
         x = m.x + (S.x - m.x) * e; y = m.y + (S.y - m.y) * e; a = m.a + m.turn * e;
+        if (!m.turn) bob = Math.sin(p * Math.PI * 2) * 4;
       }
-      drawDungeon(x, y, a);
+      g.save(); if (bob) { g.translate(0, bob); }
+      drawDungeon(x, y, a, t, !!ui.anim);
+      g.restore();
+      if (FLOORS[S.floor].look === "heart") embers(t, 8);
       box(6, 8, 106, 48, "rgba(0,0,0,0.85)", null, 0, 10);    // dark, so the word reads over a lit wall
-      text(["North", "East", "South", "West"][S.dir], 14, 32, 32, GOLD, "left");
+      text(["North", "East", "South", "West"][S.dir], 14, 32, 32, GOLD, "left", 94);
       if (S.map) drawMinimap();
       if (items.length) {
-        box(0, 390, W, 210, "rgba(0,0,0,0.82)", null, 0, 0);
-        heroBars(412, S.hp, S.mp); text(S.gold + " gold", 586, 412, 26, GOLD, "right");
+        box(0, 390, W, 210, "rgba(0,0,0,0.85)", null, 0, 0);
+        heroBars(412, S.hp, S.mp); text(S.gold + " gold", 586, 412, 26, GOLD, "right", 190);
         aboutLine(items[ui.sel].about);
       } else {
-        box(0, 522, W, 78, "rgba(0,0,0,0.72)", null, 0, 0);
+        box(0, 522, W, 78, "rgba(0,0,0,0.78)", null, 0, 0);
         heroBars(544, S.hp, S.mp);
-        text(confirmName() + (blocked() ? ": menu" : ": step"), 586, 562, 28, GOLD, "right", 210);
+        text(confirmName() + (facingDoor() ? ": door" : blocked() ? ": menu" : ": step"), 586, 562, 28, GOLD, "right", 205);
       }
     },
   },
@@ -905,92 +1593,156 @@ const SCREENS = {
           off: S.mp < sp.cost || full, why: full ? "You are already full" : "Not enough MP", run: () => sp.kind === "heal" ? playRound({ type: "spell", key: k }) : aim("spell", k) };
       }), backItem(() => openMenu(null))];
       if (ui.menu === "items") return itemRow(k => playRound({ type: "item", key: k }), () => openMenu(null));
-      const boss = S.battle.foes.some(f => ENEMIES[f.key].boss);
+      const boss = S.battle.foes.some(f => ENEMIES[f.key].boss), names = [...new Set(foes.map(f => foeName(f.i)))].join(", ");
       return [
-        { label: "Attack", about: "What will you do?", run: () => aim("attack") },
+        { label: "Attack", about: names, run: () => aim("attack") },
         { label: "Spell", about: "Cast a spell", run: () => openMenu("spells") },
-        { label: "Item", about: "Use a potion", run: () => openMenu("items") },
+        { label: "Item", about: "Use a potion or an ether", run: () => openMenu("items") },
         { label: "Run", about: boss ? "There is no way out" : "Try to get away", off: boss, why: "There is no way out", run: () => playRound({ type: "run" }) }];
     },
     back() { openMenu(null); },
     draw(t, items) {
       const ev = ui.play && ui.play.list[ui.play.i], v = ev || { hp: S.hp, mp: S.mp, shade: S.battle.shade, foes: S.battle.foes, fx: [], by: null };
-      const p = ev ? Math.min(1, (now - ui.play.at) / MESSAGE_MS) : 1, pop = Math.sin(Math.min(1, p * 3) * Math.PI);
-      const hurt = v.fx.some(f => f.on === "hero" && f.color === RED);
+      const p = ev ? Math.min(1, (now - ui.play.at) / MESSAGE_MS) : 1, pop = Math.sin(Math.min(1, p * 2.6) * Math.PI);
+      const hurt = v.fx.some(f => f.on === "hero" && f.color === RED), come = Math.min(1, (now - ui.fadeAt) / 700);
       g.save();
-      if (hurt) g.translate(Math.sin(p * 40) * 9 * Math.max(0, 1 - p * 2.5), 0);
-      drawDungeon(S.x, S.y, S.dir * Math.PI / 2);
-      g.fillStyle = "rgba(0,0,0,0.62)"; g.fillRect(-20, 0, 640, W);
+      if (hurt) g.translate(Math.sin(p * 40) * 11 * Math.max(0, 1 - p * 2.5), 0);
+      drawDungeon(S.x, S.y, S.dir * Math.PI / 2, t, false, true);
+      g.fillStyle = "rgba(0,0,0,0.5)"; g.fillRect(-20, 0, 640, W);
       const n = v.foes.length, aimed = items[ui.sel] && items[ui.sel].target;
-      const place = v.foes.map((f, i) => {
-        const boss = ENEMIES[f.key].boss;
-        return { x: n === 1 ? 300 : n === 2 ? 175 + i * 250 : 108 + i * 192, y: 185, size: boss ? 300 : n === 3 ? 170 : 205 };
+      const spot = v.foes.map((f, i) => {
+        const e = ENEMIES[f.key], k = n === 1 ? 1 : n === 2 ? 0.86 : 0.72, q = pic(e.art), h = e.size * k;
+        const wide = n === 1 ? 470 : n === 2 ? 285 : 196, tall = q ? Math.min(h, wide * q.h / q.w) : h;
+        return { x: n === 1 ? 300 : n === 2 ? 158 + i * 284 : 102 + i * 198, h, wide, tall, y: 376 - (e.fly || 0) * k };
       });
       v.foes.forEach((f, i) => {
-        const e = ENEMIES[f.key], fx = v.fx.find(q => q.on === i), dying = fx && fx.died, at = place[i];
+        const e = ENEMIES[f.key], fx = v.fx.find(q => q.on === i), dying = fx && fx.died, at = spot[i], acts = v.by === i;
         if (f.hp <= 0 && !dying) return;
-        g.save();
-        g.globalAlpha = dying ? Math.max(0, 1 - p * 1.4) : fx && p < 0.35 && Math.floor(p * 24) % 2 ? 0.3 : 1;
-        sprite(e.draw, at.x, at.y + (v.by === i ? pop * 26 : 0), at.size * (v.by === i ? 1 + pop * 0.12 : 1), e.color, t + i);
-        g.restore();
-        if (dying) return;
-        bar(at.x - 62, 322, 124, 14, f.hp / e.hp, e.boss ? "#ff7a3c" : RED);
-        if (aimed === i) poly([[at.x - 20, 30], [at.x + 20, 30], [at.x, 62]], GOLD, "#000");
+        const late = ev && fx && fx.look ? Math.max(0, (p - 0.22) / 0.78) : p, bobbing = (e.fly ? Math.sin(t * 2.4 + i) * 8 : breath(t, i) * 0.7);
+        const shove = fx && late > 0 && late < 0.5 ? Math.sin(late * 50) * 7 * (0.5 - late) * 2 : 0, big = acts ? 1 + pop * 0.16 : 1;
+        const x = at.x + shove, y = at.y + bobbing + (acts ? pop * 24 : 0) + 14, alpha = dying ? Math.max(0, 1 - late * 1.25) : 1;
+        if (!e.fly) { g.fillStyle = "rgba(0,0,0,0.5)"; g.beginPath(); g.ellipse(at.x, 384, at.wide * 0.4, 12, 0, 0, 7); g.fill(); }
+        figure(e.art, x, y, at.h * big, come, alpha, at.wide * big);
+        const q = pic(e.art);
+        if (q && fx && late > 0 && late < 0.22) {       // a flash when struck
+          const k = Math.min(at.h / q.h, at.wide / q.w);
+          g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.9 * (1 - late / 0.22); g.drawImage(q.img, x - q.w * k / 2, y - q.h * k, q.w * k, q.h * k); g.restore();
+        }
+        if (dying) { for (let j = 0; j < 26; j++) glow(at.x + (pseudo(j) - 0.5) * at.wide * 0.7, at.y - pseudo(j + 30) * at.tall - late * (60 + pseudo(j + 9) * 120), 12, "255,140,50", Math.sin(Math.min(1, late * 1.1) * Math.PI) * 0.9); return; }
+        bar(at.x - 62, 374, 124, 14, f.hp / e.hp, e.boss ? "#ff7a3c" : RED);
+        if (aimed === i) { const y0 = Math.max(12, at.y - at.tall - 44) + Math.sin(t * 5) * 4; poly([[at.x - 22, y0], [at.x + 22, y0], [at.x, y0 + 34]], GOLD, "#000"); }
       });
+      if (v.shade) { g.save(); g.globalCompositeOperation = "lighter"; const q = pic("ghost"); if (q) { g.globalAlpha = 0.35 + Math.sin(t * 2) * 0.08; g.drawImage(q.img, 360, 190, 200, 209); } g.restore(); glow(460, 320, 130, "120,255,160", 0.25); }
+      const mate = ev && COMPANIONS[v.by] && v.by, first = v.fx.find(f => f.on !== "hero");
+      if (mate) {                                        // the friend who is acting steps in
+        const left = !first || spot[first.on].x >= 300, in1 = Math.min(1, p * 5) * Math.min(1, (1 - p) * 6);
+        figure(mate, left ? -110 + in1 * 215 : 710 - in1 * 215, 398, 300, 1, 1, 250);
+      }
+      for (const f of v.fx) if (f.look) drawBlow(f.look, f.on === "hero" ? { x: 110, y: 400, size: 120 } : { x: spot[f.on].x, y: spot[f.on].y - spot[f.on].tall * 0.5, size: Math.min(300, spot[f.on].tall) }, p);
       g.restore();
-      if (v.shade) sprite("shade", 395, 350, 90, null, t);
-      if (hurt) { g.strokeStyle = "rgba(255,70,70," + Math.max(0, 1 - p * 1.6) + ")"; g.lineWidth = 18; g.strokeRect(0, 0, W, W); }
-      box(0, 396, W, 204, "rgba(0,0,0,0.8)", null, 0, 0);
+      if (hurt) { const q = g.createRadialGradient(300, 260, 160, 300, 260, 400); q.addColorStop(0, "rgba(255,30,20,0)"); q.addColorStop(1, "rgba(255,40,30," + Math.max(0, 0.8 - p * 1.3) + ")"); g.fillStyle = q; g.fillRect(0, 0, W, W); }
+      box(0, 396, W, 204, "rgba(0,0,0,0.86)", null, 0, 0);
       heroBars(416, v.hp, v.mp, v.max);
-      S.party.forEach((k, i) => sprite(k, 445 + i * 90, 414 - (v.by === k ? pop * 16 : 0), 84, null, t));
+      S.party.forEach((k, i) => face(k, 476 + i * 78, 430, 32, v.by === k));
       if (ev) {
-        box(10, 486, 580, 100, "#15122a", "#7d74ab", 2); text(ev.msg, 300, 536, 34, INK, "center", 550);
-      } else aboutLine(items[ui.sel] && items[ui.sel].about, 474);
+        box(10, 490, 580, 96, "#15122a", "#7d74ab", 2); text(ev.msg, 300, 538, 34, INK, "center", 550);
+      } else aboutLine(items[ui.sel] && items[ui.sel].about, 479);
       for (const f of v.fx) {                              // damage numbers
-        const at = f.on === "hero" ? { x: 130, y: 372 } : place[f.on], q = Math.min(1, p * 2.2);
-        text(String(f.n), at.x, at.y - q * 42 + (f.on === "hero" ? 24 : 0), 56, f.color);
+        const q = Math.min(1, Math.max(0, p - 0.2) * 2.4), at = f.on === "hero" ? { x: 120, y: 372 } : { x: spot[f.on].x, y: Math.max(120, spot[f.on].y - spot[f.on].tall * 0.55) };
+        if (p > 0.2 && f.n !== null) text(String(f.n), at.x, at.y - q * 46, 60, f.color, "center", 230);
       }
     },
   },
 
   win: {
     items: () => [
-      { label: "To town", about: "Keep your hero and play on", run: () => { S.opened = []; S.seen = []; S.hp = stats().hp; S.mp = stats().mp; go("town"); } },
-      { label: "New game", about: "Start over with a new hero", run: startNew }],
+      { label: "To town", about: "Your hero and the isle carry on", run: () => { S.hp = stats().hp; S.mp = stats().mp; ui.townSel = 3; go("town"); } },
+      { label: "Other end", about: "Go back and choose again", run: () => { S.screen = "dungeon"; tell("choice"); save(); } },
+      { label: "New game", about: "Start over. This erases your hero", run: () => { S.hp = stats().hp; ui.title = true; openMenu("sure"); } }],
     back() {},
     draw(t, items) {
-      g.fillStyle = "#000"; g.fillRect(0, 0, W, W);
-      for (let i = 0; i < 12; i++) {                       // rays behind the ember
-        const a = i * Math.PI / 6 + t * 0.15;
-        poly([[300, 215], [300 + Math.cos(a) * 190, 215 + Math.sin(a) * 190], [300 + Math.cos(a + 0.22) * 190, 215 + Math.sin(a + 0.22) * 190]], i % 2 ? "#5a2c12" : "#7a4416");
-      }
-      const s = 1 + Math.sin(t * 2) * 0.05;
-      poly([[300, 215 - 85 * s], [300 + 58 * s, 215], [300, 215 + 85 * s], [300 - 58 * s, 215]], "#ff7a3c", "#ffe08a", 7);
-      poly([[300, 215 - 42 * s], [300 + 26 * s, 215], [300, 215 + 42 * s], [300 - 26 * s, 215]], "#ffe08a");
-      text("YOU WIN", 300, 58, 70, GOLD);
-      text("The " + ENEMIES[BOSS].name + " has fallen", 300, 345, 32, INK);
-      text("Level " + S.level + "   Fights " + S.count.fights + "   Steps " + S.count.steps, 300, 392, 28, DIM);
-      aboutLine(items[ui.sel].about, 455);
+      const keep = S.ending === "endkeep";
+      backdrop(keep ? "hall" : "isle", 1); if (keep) embers(t, 16);
+      shadeBox(330, 480, 0.94);
+      text("THE END", 300, 74, 74, GOLD);
+      text(keep ? "The Keeper" : "The Shared Fire", 300, 134, 36, INK);
+      text("Level " + S.level + "   Fights " + S.count.fights + "   Steps " + S.count.steps, 300, 410, 28, DIM);
+      aboutLine(items[ui.sel].about, 462);
     },
   },
 };
 
+/* The picture of a blow. p runs from 0 to 1 over its message. */
+function drawBlow(look, at, p) {
+  const { x, y, size } = at;
+  g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+  if (look === "slash") {
+    const q = Math.min(1, p / 0.28), fade = Math.max(0, 1 - Math.max(0, p - 0.2) * 3.2), r = size * 0.62;
+    for (let j = 0; j < 14; j++) {
+      const a = -2.5 + (q - j * 0.045) * 2.3; if (q - j * 0.045 < 0) break;
+      const px = x - r * 0.15 + Math.cos(a) * r, py = y + r * 0.55 + Math.sin(a) * r * 1.05;
+      glow(px, py, 20 - j, "210,230,255", fade * (1 - j / 15));
+    }
+    g.strokeStyle = "rgba(240,248,255," + fade + ")"; g.lineWidth = 6; g.beginPath(); g.ellipse(x - r * 0.15, y + r * 0.55, r, r * 1.05, 0, -2.5, -2.5 + q * 2.3); g.stroke();
+  }
+  if (look === "arrow") {
+    const q = Math.min(1, p / 0.24), x0 = x > 300 || x === 300 ? 60 : 540, px = x0 + (x - x0) * q, py = 330 + (y - 330) * q;
+    if (p < 0.3) { g.strokeStyle = "#fff2cc"; g.lineWidth = 6; g.beginPath(); g.moveTo(px, py); g.lineTo(px - (x - x0) * 0.22, py - (y - 330) * 0.22); g.stroke(); glow(px, py, 26, "255,230,170", 1); }
+    else glow(x, y, size * 0.4 * (p * 2), "255,235,190", Math.max(0, 1 - (p - 0.3) * 4));
+  }
+  if (look === "fire") for (let j = 0; j < 34; j++) {
+    const q = p * 1.25 - pseudo(j) * 0.3; if (q < 0 || q > 1) continue;
+    const a = pseudo(j + 40) * 6.3, d = size * 0.42 * Math.min(1, q * 2) * pseudo(j + 80);
+    glow(x + Math.cos(a) * d, y + size * 0.2 + Math.sin(a) * d * 0.6 - q * size * 0.6, (16 + pseudo(j + 5) * 30) * (1 - q * 0.5), j % 3 ? "255,110,30" : "255,210,90", Math.sin(q * Math.PI));
+  }
+  if (look === "light") {
+    const s = Math.sin(Math.min(1, p * 1.3) * Math.PI), q = g.createLinearGradient(x - 60, 0, x + 60, 0);
+    q.addColorStop(0, "rgba(255,245,200,0)"); q.addColorStop(0.5, "rgba(255,248,215," + s * 0.9 + ")"); q.addColorStop(1, "rgba(255,245,200,0)");
+    g.fillStyle = q; g.fillRect(x - 60, 0, 120, y + size * 0.5); glow(x, y + size * 0.3, size * 0.6, "255,240,190", s);
+  }
+  if (look === "dark") for (let j = 0; j < 22; j++) {
+    const a = j * 0.9 + p * 5, d = size * 0.75 * (1 - Math.min(1, p * 1.6)) + 8 + pseudo(j) * 26;
+    glow(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, 15 + pseudo(j + 3) * 20, j % 2 ? "150,70,255" : "90,255,170", Math.max(0, 1 - Math.max(0, p - 0.55) * 2.6) * 0.8);
+  }
+  if (look === "heal") for (let j = 0; j < 20; j++) {
+    const q = p * 1.3 - pseudo(j) * 0.4; if (q < 0 || q > 1) continue;
+    glow(x - 90 + pseudo(j + 20) * 260, y - q * 130, 8 + pseudo(j + 6) * 10, "110,255,160", Math.sin(q * Math.PI));
+  }
+  g.restore();
+}
+
 const innPrice = () => Math.min(INN_PRICE, S.gold);        // never locks out a broke hero
 function sleep() {
-  if (S.hp >= stats().hp && S.mp >= stats().mp) { ui.say = "You are already rested"; sfx("no"); return; }
+  if (S.hp >= stats().hp && S.mp >= stats().mp) { ui.say = "You look rested to me."; sfx("no"); return; }
   S.gold -= innPrice(); S.hp = stats().hp; S.mp = stats().mp; save();
   ui.say = "You feel rested"; sfx("heal");
 }
-function startNew() { newGame(); ui.title = false; ui.menu = null; ui.sel = ui.townSel = 0; ui.notices = []; }
-function enterDungeon() {
-  S.x = START.x; S.y = START.y; S.dir = START_FACING; S.sinceFight = 0;
-  markSeen(); go("dungeon");
+function startNew() { newGame(); ui.title = false; ui.menu = null; ui.sel = ui.townSel = 0; ui.notices = []; newLine(); sfx("torch"); }
+/* You come back to the last lamp you lit, or to the stairs. */
+function enterDungeon(floor) {
+  S.floor = floor; S.sinceFight = 0;
+  const last = here().lit[here().lit.length - 1], at = last ? last.split(",").map(Number) : [place().start.x, place().start.y];
+  S.x = at[0]; S.y = at[1]; S.dir = last ? DIRS.findIndex(([dx, dy]) => !isWall(S.x + dx, S.y + dy)) : FLOORS[floor].facing || 0;
+  if (S.dir < 0 || isWall(S.x + DIRS[S.dir][0], S.y + DIRS[S.dir][1])) S.dir = Math.max(0, DIRS.findIndex(([dx, dy]) => !isWall(S.x + dx, S.y + dy)));
+  markSeen();
+  if (!here().entered) { here().entered = true; tell("enter" + (floor + 1)); }
+  ui.shown = ""; go("dungeon");
 }
-function leaveDungeon() { go("town"); }
-function blocked() { const [dx, dy] = DIRS[S.dir]; return isWall(S.x + dx, S.y + dy); }
+function leaveDungeon() { go("town"); ui.townSel = 0; }
+function ahead() { const [dx, dy] = DIRS[S.dir]; return [S.x + dx, S.y + dy]; }
+function blocked() { return isWall(...ahead()); }
+function facingDoor() { return tileAt(...ahead()) === "D" && !doorOpen(); }
 function turn(by) {
   ui.anim = { at: now, ms: TURN_MS, x: S.x, y: S.y, a: S.dir * Math.PI / 2, turn: by * Math.PI / 2 };
   S.dir = (S.dir + by + 4) % 4; save(); sfx("step");
+}
+function lightLamp(k) {
+  const f = here(), n = S.floor + 1;
+  f.lit.push(k); S.hp = stats().hp; S.mp = stats().mp; S.sinceFight = 0;
+  tell("lamp" + n + "_" + f.lit.length);
+  if (S.party[f.lit.length - 1]) tell("say " + S.party[f.lit.length - 1] + " " + S.floor);      // each friend speaks once a floor
+  if (doorOpen()) tell("gate");
+  ui.soundLater = "torch";
 }
 function stepForward() {
   const [dx, dy] = DIRS[S.dir];
@@ -998,14 +1750,16 @@ function stepForward() {
   S.x += dx; S.y += dy; S.count.steps++;
   markSeen(); sfx("step");
   const t = tileAt(S.x, S.y), k = S.x + "," + S.y;
-  if (t === "B") startBattle([BOSS]);
+  if (t === "B" && !here().beaten) { startBattle([FLOORS[S.floor].boss]); tell("boss" + (S.floor + 1)); }
+  else if (t === "B" && S.floor < FLOORS.length - 1) openMenu("down");
   else if (t === "S") openMenu("stairs");
-  else if (t === "T" && !S.opened.includes(k)) {
-    const c = CHESTS[Math.min(S.opened.length, CHESTS.length - 1)], got = ["+" + c.gold + " gold"];
-    S.opened.push(k); S.gold += c.gold;
+  else if (t === "L" && !here().lit.includes(k)) lightLamp(k);
+  else if (t === "T" && !here().opened.includes(k)) {
+    const list = FLOORS[S.floor].chests, c = list[Math.min(here().opened.length, list.length - 1)], got = ["+" + c.gold + " gold"];
+    here().opened.push(k); S.gold += c.gold;
     for (const it in c.items) { S.items[it] += c.items[it]; got.push("+" + c.items[it] + " " + ITEMS[it].name); }
-    notice("Treasure", got, "coin");
-  } else rollEncounter();
+    notice("Treasure", got, "chest");
+  } else if (t !== "L" && t !== "B") rollEncounter();
   save();
 }
 
@@ -1016,19 +1770,22 @@ function stepForward() {
    ===================================================================== */
 const problem = mapProblem();
 /* What is on screen. Animations and battle playback finish first. */
-function shownScreen() { return ui.title ? "title" : ui.play ? "battle" : ui.anim ? "dungeon" : S.screen; }
+function shownScreen() { return ui.title ? "title" : ui.play ? "battle" : ui.anim ? "dungeon" : S.scene && !ui.notices.length ? "scene" : S.screen; }
 
 function press(action) {
   if (problem) return;
-  ui.drawUntil = now + 500;
+  wakeAudio();
+  rest(5000);
   if (ui.anim) { ui.queued = action; return; }             // remember one press while moving
   if (ui.play) { if (action === "confirm") nextEvent(); return; }
   if (shownScreen() !== ui.shown || now - ui.fadeAt < 250) return;   // screen is still opening
   if (!ui.title && ui.notices.length) { if (action === "confirm" || action === "back") { ui.notices.shift(); sfx("pick"); } return; }
   const name = shownScreen(), scr = SCREENS[name], items = scr.items();
+  if (scr.press && scr.press(action)) return;
   if (!items.length) {                                     // walking
     if (action === "left") turn(-1);
     else if (action === "right") turn(1);
+    else if (action === "confirm" && facingDoor()) { notice("Sealed", [lampsLit(S.floor), "Light them all to open it."], "rumble"); }
     else if (action === "back" || blocked()) { openMenu("main"); sfx("pick"); }
     else stepForward();
     return;
@@ -1041,9 +1798,10 @@ function press(action) {
   sfx("pick"); it.run();
 }
 function nextEvent() {
-  const p = ui.play;
+  const p = ui.play, gone = p.list[p.i] && p.list[p.i].fx.find(f => f.died);
   p.i++; p.at = now;
-  if (p.i < p.list.length) sfx(p.list[p.i].sound); else ui.play = null;
+  if (gone) sfx(ENEMIES[p.list[p.i - 1].foes[gone.on].key].die);
+  if (p.i < p.list.length) { const e = p.list[p.i]; sfx(e.sound); if (e.fx.some(f => f.color === RED)) setTimeout(() => sfx("hurt"), 220); } else ui.play = null;
 }
 
 const KEYS = { ArrowLeft: "left", ArrowRight: "right", Enter: "confirm", Escape: "back", ArrowDown: "back" };
@@ -1073,9 +1831,13 @@ addEventListener("popstate", () => {
   press("back");
   ui.say = "Back again leaves. Your game is saved";
 });
-function wake() { ui.drawUntil = now + 500; canvas.focus({ preventScroll: true }); }
+function wake() { rest(2000); canvas.focus({ preventScroll: true }); }
 addEventListener("focus", wake);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { wake(); return; }
+  for (const a of [music.tag, ...music.leaving]) if (a) a.pause();      // quiet as soon as you look away
+  music.tag = null; music.name = ""; music.leaving = [];
+});
 
 let touch = null;
 addEventListener("touchstart", e => { touch = e.changedTouches[0]; e.preventDefault(); }, { passive: false });
@@ -1091,7 +1853,7 @@ addEventListener("touchend", e => {
 
 function drawNotice(n) {
   if (!n.heard) { n.heard = true; sfx(n.sound); }
-  g.fillStyle = "rgba(0,0,0,0.55)"; g.fillRect(0, 0, W, W);
+  g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(0, 0, W, W);
   const h = 150 + n.lines.length * 46;
   box(50, 300 - h / 2, 500, h, "#15122a", GOLD, 5, 18);
   text(n.title, 300, 300 - h / 2 + 46, 46, GOLD, "center", 460);
@@ -1104,38 +1866,45 @@ function drawOpening(kind, p) {                            // screen transitions
   if (kind === "bars") for (let i = 0; i < 10; i++) { const w = 600 * (1 - p); g.fillRect(i % 2 ? 600 - w : 0, i * 60, w, 60); }
   else { g.globalAlpha = 1 - p; g.fillRect(0, 0, W, W); g.globalAlpha = 1; }
 }
-let lastDraw = 0;
+let lastDraw = 0, lastFrame = 0;
 function frame(ms) {
   requestAnimationFrame(frame);
   now = ms;
+  tendMusic(Math.min(100, ms - lastFrame)); lastFrame = ms;
   if (ui.anim && now - ui.anim.at >= ui.anim.ms) {
-    ui.anim = null;
+    ui.anim = null; ui.stoodAt = now; rest(4000);
+    if (ui.soundLater) { sfx(ui.soundLater); ui.soundLater = ""; }
     const q = ui.queued; ui.queued = null;
-    if (q && S.screen === "dungeon" && !ui.menu && !ui.notices.length) press(q);
+    if (q && S.screen === "dungeon" && !S.scene && !ui.menu && !ui.notices.length) press(q);
   }
   if (ui.play && now - ui.play.at >= MESSAGE_MS) nextEvent();
-  if (!ui.anim && ms - lastDraw < 30) return;              // about 30 frames a second is plenty
+  // 30 frames a second while something happens, fewer while you think.
+  const busy = ui.anim || ui.play || ui.shown === "battle" || now - ui.fadeAt < 700;
+  if (!ui.anim && ms - lastDraw < (busy ? 30 : 60)) return;
   // A still screen is not redrawn, which spares the glasses' battery.
-  if (["town", "shop", "dungeon"].includes(ui.shown) && shownScreen() === ui.shown && !ui.anim && now > ui.drawUntil) return;
+  if (shownScreen() === ui.shown && !ui.anim && !ui.play && now > ui.drawUntil) return;
   lastDraw = ms;
   if (problem) { g.fillStyle = "#000"; g.fillRect(0, 0, W, W); text("Map problem", 300, 250, 48, RED); text(problem, 300, 320, 30); return; }
   const name = shownScreen();
   if (name !== ui.shown) {
-    ui.shown = name; ui.fadeAt = now; ui.drawUntil = now + 600; ui.fadeKind = name === "battle" ? "bars" : "fade"; ui.sel = name === "town" ? ui.townSel : 0;
-    if (name === "battle") sfx("fight");
-    if (name === "win") sfx("win");
+    ui.shown = name; ui.fadeAt = now; ui.fadeKind = name === "battle" ? "bars" : "fade"; ui.sel = name === "town" ? ui.townSel : name === "tavern" && ui.tavernSel ? ui.tavernSel : 0;
+    ui.tavernSel = 0; rest(name === "battle" ? 20000 : 6000);
+    if (name === "battle") sfx("rumble");
+    if (name === "win") sfx("fanfare");
+    if (name === "scene") newLine();
   }
   const scr = SCREENS[name], items = scr.items();
   ui.sel = Math.min(ui.sel, Math.max(0, items.length - 1));
   scr.draw(ms / 1000, items);
-  if (!ui.anim && items.length) drawRow(items, ui.sel);
+  if (!ui.anim && items.length && shownScreen() === name) drawRow(items, ui.sel);
   if (!ui.title && !ui.play && !ui.anim && ui.notices.length) drawNotice(ui.notices[0]);
-  drawOpening(ui.fadeKind, (now - ui.fadeAt) / (ui.fadeKind === "bars" ? 420 : 280));
+  drawOpening(ui.fadeKind, (now - ui.fadeAt) / (ui.fadeKind === "bars" ? 420 : 320));
 }
 
-if (!problem && !load()) S = { fresh: true, sound: true };
+if (!problem && !load()) S = { fresh: true, sound: "all" };
 fitCanvas();
 wake();
+readyPictures();
 requestAnimationFrame(frame);
 </script>
 </body>
