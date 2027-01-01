@@ -12,6 +12,8 @@
 
     <!-- A podcast asked for by voice, played by the app itself (PodcastPlayer). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- It goes on with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application>
         <service
