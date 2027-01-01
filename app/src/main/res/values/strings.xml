@@ -686,6 +686,7 @@
     <string name="ai_phase_speaking">Speaking on the glasses…</string>
     <string name="phone_directions">Directions to %1$s</string>
     <string name="phone_play">Play %1$s</string>
+    <string name="podcast_channel">Podcast</string>
 
     <string name="notify_apps_title">App notifications</string>
     <string name="notify_apps_loading">Listing the apps…</string>

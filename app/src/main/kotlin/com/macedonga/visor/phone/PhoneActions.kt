@@ -38,6 +38,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import java.text.Normalizer
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -55,8 +58,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * notification.
  */
 @Singleton
-class PhoneActions @Inject constructor(@ApplicationContext private val context: Context, private val spotify: SpotifySearch) : Phone {
+class PhoneActions @Inject constructor(
+    @ApplicationContext private val context: Context, private val spotify: SpotifySearch,
+    private val podcastPlayer: PodcastPlayer,
+) : Phone {
     private val pm = context.packageManager
+    internal val podcasts = Podcasts()
     private val listener = ComponentName(context, MirrorListener::class.java)
     private val prefs = context.getSharedPreferences("phone_actions", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
@@ -78,7 +85,7 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
     }
 
     override suspend fun play(query: String, app: String): PhoneDone {
-        val sessions = sessions()
+        val sessions = sessions()?.filter { it.packageName != context.packageName }
         val pkg = (if (app.isNotEmpty()) named(app, sessions) else chosen(sessions))
             ?: return PhoneDone("", if (app.isNotEmpty()) "there is no app called $app on the phone" else "no app was named and none played lately; ask which one")
         val label = label(pkg)
@@ -122,6 +129,30 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
         return open(search, PLAY_ID, context.getString(R.string.phone_play, query.ifEmpty { label }), label).copy(gaveUp = gaveUp)
     }
 
+    override suspend fun podcast(show: String, about: String): PhoneDone {
+        val name = appName(JOSH)
+        val episode = try {
+            podcasts.find(show, about)
+        } catch (e: NoPodcast) {
+            note("Podcast \"$show\": ${e.message}")
+            return PhoneDone(name, e.message)
+        }
+        val date = episode.published?.atZone(ZoneId.systemDefault())?.format(DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.ENGLISH))
+        note("Podcast: ${episode.show}, \"${episode.title}\"${date?.let { " of $it" }.orEmpty()}")
+        var minutes = 0
+        var loading = false
+        podcastPlayer.play(episode, from = { minutes = it / 60_000 }, loading = { loading = true })?.let { why ->
+            note("Podcast not playing: $why")
+            return PhoneDone(name, why)
+        }
+        return PhoneDone(
+            name,
+            playing = "${episode.show}, \"${episode.title}\"" + date?.let { ", out $it" }.orEmpty() +
+                (if (minutes > 0) ", from where it was left, $minutes min in" else "") +
+                if (loading) ". It is still loading on a weak signal and starts by itself" else "",
+        )
+    }
+
     override suspend fun control(control: MediaControl): PhoneDone {
         val sessions = sessions()
         val c = sessions?.let { s -> s.firstOrNull { it.playing() } ?: s.firstOrNull() }
@@ -144,6 +175,12 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
             MediaControl.RESTART -> t.seekTo(0)
         }
         note("${control.what} in ${c.packageName}")
+        // A podcast has no tracks: these move within it.
+        if (c.packageName == context.packageName) when (control) {
+            MediaControl.NEXT -> return PhoneDone(label(c.packageName), playing = "the podcast skips ahead ${PodcastPlayer.AHEAD_MS / 1000} seconds")
+            MediaControl.PREVIOUS -> return PhoneDone(label(c.packageName), playing = "the podcast goes back ${PodcastPlayer.BACK_MS / 1000} seconds")
+            else -> Unit
+        }
         // An app may take play and stay paused (one that plays only on screen): then it did not work.
         if (control == MediaControl.RESUME && withTimeoutOrNull(RESUME_WAIT_MS) { while (!c.playing()) delay(POLL_MS) } == null) {
             note("${c.packageName} took play and stayed ${c.playbackState?.state}")
@@ -247,10 +284,13 @@ class PhoneActions @Inject constructor(@ApplicationContext private val context: 
         if (JOSH) "; the wearer can turn it on in Settings > Phone access"
         else "; $HELPER can turn it on"
 
-    /** The media sessions of the phone's apps, newest first, without the system's own; null without notification access. */
+    /**
+     * The media sessions of the phone's apps, newest first, without the system's own; of this app only the podcast's.
+     * Null without notification access.
+     */
     private fun sessions(): List<MediaController>? = runCatching {
         context.getSystemService(MediaSessionManager::class.java).getActiveSessions(listener)
-            .filter { it.packageName != context.packageName && pm.getLaunchIntentForPackage(it.packageName) != null }
+            .filter { (it.packageName != context.packageName || it.tag == PODCAST_SESSION) && pm.getLaunchIntentForPackage(it.packageName) != null }
     }.getOrNull()
 
     /** The installed app called [name], among the ones that play media. */

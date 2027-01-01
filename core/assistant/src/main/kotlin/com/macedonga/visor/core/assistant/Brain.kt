@@ -122,7 +122,7 @@ class Brain(
     private val store: AssistantConfigStore, private val diary: Diary, private val hub: McpHub, phone: Phone, private val appTools: AppTools,
     private val chatGpt: ChatGptPlan, handset: Handset, own: Boolean = false, hearingHelp: ((HearingAsk) -> String)? = null,
 ) {
-    private val phoneTools = PhoneTools(phone)
+    private val phoneTools = PhoneTools(phone, own)
     private val handsetTools = HandsetTools(handset, own, hearingHelp) { messaging }
 
     /** The phone's notifications, for the message tools; the assistant sets it. */

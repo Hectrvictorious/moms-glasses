@@ -1371,7 +1371,7 @@ class Assistant(
         say(if (done.failure == null) "${control.what}: done in ${done.app.ifEmpty { "the phone's player" }}" else "${control.what} did not work: ${done.failure}")
         speakTurn(
             l, interaction, transcript,
-            if (done.failure == null) "Tell the wearer in two or three words that ${control.done}."
+            if (done.failure == null) "Tell the wearer in two or three words that ${control.did(done)}."
             else "Tell the wearer briefly that it did not work: ${done.failure}.",
         )
     }

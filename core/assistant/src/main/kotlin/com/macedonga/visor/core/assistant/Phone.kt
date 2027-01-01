@@ -16,6 +16,9 @@ interface Phone {
     /** [query] in the music app named [app], or in the one the wearer uses when [app] is empty; an empty query plays anything. */
     suspend fun play(query: String, app: String): PhoneDone
 
+    /** [show]'s newest episode, or its newest about [about], played by this app itself. */
+    suspend fun podcast(show: String, about: String): PhoneDone
+
     suspend fun control(control: MediaControl): PhoneDone
 
     fun nowPlaying(): NowPlaying
@@ -50,16 +53,20 @@ enum class MediaControl(val what: String, val done: String) {
 /** The line in the diary for [control] done in [done]'s app. */
 internal fun MediaControl.action(done: PhoneDone) = ToolAction(done.app, what, done.failure == null, kind = name.lowercase())
 
-/** [Phone] as tools for the model. */
-internal class PhoneTools(private val phone: Phone) {
+/** What [this] did, in words: the player's own when it has them. */
+internal fun MediaControl.did(done: PhoneDone) = done.playing.ifEmpty { this.done }
+
+/** [Phone] as tools for the model. [own]: Josh's Glasses, which plays podcasts itself. */
+class PhoneTools(private val phone: Phone, private val own: Boolean = false) {
 
     val prompt = " You can also act on the wearer's phone: directions opens the route to a place in the map app, play_media " +
-        "plays music, podcasts or radio in a phone app, media_control pauses, resumes or skips what plays, now_playing " +
+        (if (own) "plays music or radio in a phone app, play_podcast plays a podcast episode, media_control" else "plays music, podcasts or radio in a phone app, media_control") +
+        " pauses, resumes or skips what plays, now_playing " +
         "says what plays. Use them whenever the wearer asks for these, without asking first; say it was done only when the " +
         "tool says so."
 
     /** Name, description and input schema of each tool. */
-    val tools: List<Triple<String, String, JSONObject>> = listOf(
+    val tools: List<Triple<String, String, JSONObject>> = listOfNotNull(
         Triple(
             "directions", "Open the route to a place in the phone's map app, ready for the wearer to start.",
             schema(
@@ -69,13 +76,24 @@ internal class PhoneTools(private val phone: Phone) {
             ),
         ),
         Triple(
-            "play_media", "Play music, a podcast or radio in a phone app. A request to play or turn on music with no title is media_control resume when something is paused, else play_media with an empty query. Never say it plays without calling this tool; say only what its result says.",
+            "play_media", (if (own) "Play music or radio in a phone app; never a podcast, which play_podcast does." else "Play music, a podcast or radio in a phone app.") +
+                " A request to play or turn on music with no title is media_control resume when something is paused, else play_media with an empty query. Never say it plays without calling this tool; say only what its result says.",
             schema(
                 "query" to text("What to play as the wearer asked for it: a song, artist, album, playlist, genre, podcast or station. Empty for anything."),
                 "app" to text("The app the wearer named; empty for the one they use."),
                 required = "query",
             ),
         ),
+        Triple(
+            "play_podcast", "Play a podcast: its newest episode, or the newest one about something. Use it for every podcast, also when " +
+                "the wearer names a music app such as Amazon Music: those can't find an episode when asked by another app, so this " +
+                "finds it and plays it here. It goes on from where the wearer left the episode. Say only what its result says.",
+            schema(
+                "show" to text("The podcast's name alone, such as The Holy Post."),
+                "about" to text("Only when the wearer asks for a certain episode: its number, guest or subject. Empty for the newest."),
+                required = "show",
+            ),
+        ).takeIf { own },
         Triple(
             "media_control", "Pause, resume, skip or stop what plays on the phone. A request to play or turn on music with no title is resume, when music is paused. Never say it is done without calling this tool; say only what its result says.",
             schema("action" to text("What to do.", *MediaControl.entries.map { it.name.lowercase() }.toTypedArray()), required = "action"),
@@ -114,10 +132,18 @@ internal class PhoneTools(private val phone: Phone) {
                 )
             }
         }
+        "play_podcast" -> {
+            val show = input.optString("show").trim()
+            if (show.isEmpty()) ToolResult("no podcast named; ask which one", true) to null
+            else phone.podcast(show, input.optString("about").trim()).let { done ->
+                told(done) { "Playing in ${it.app}, not in a music app: ${it.playing}." } to
+                    ToolAction(done.app, "Play · $show", done.failure == null, kind = "play_media", subject = show)
+            }
+        }
         "media_control" -> {
             val control = MediaControl.entries.firstOrNull { it.name.equals(input.optString("action").trim(), ignoreCase = true) }
             if (control == null) ToolResult("unknown action", true) to null
-            else phone.control(control).let { done -> told(done) { "Done: ${control.done}." } to control.action(done) }
+            else phone.control(control).let { done -> told(done) { "Done: ${control.did(it)}." } to control.action(done) }
         }
         "now_playing" -> phone.nowPlaying().let { now ->
             val text = now.unknown ?: (if (now.playing) "Playing" else "Paused") + " in ${now.app}: " +

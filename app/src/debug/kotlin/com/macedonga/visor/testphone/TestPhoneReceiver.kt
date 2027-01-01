@@ -9,13 +9,16 @@ import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.CallAsks
 import com.macedonga.visor.core.assistant.HandsetTools
+import com.macedonga.visor.core.assistant.PhoneTools
 import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.callWords
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.mom.BluetoothNotice
 import com.macedonga.visor.onboarded
 import com.macedonga.visor.outside.KitWebApps
+import com.macedonga.visor.phone.PhoneActions
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.phone.Podcasts
 import com.macedonga.visor.phone.VoiceHealth
 import com.macedonga.visor.settings.ownWakePhrases
 import com.macedonga.visor.update.Updates
@@ -39,6 +42,7 @@ import org.json.JSONObject
  *     ... -a test.WOKE --es phrases "Hey SuperTwyla,hey muse"
  *     ... -a test.CALL --es said "call Josh"
  *     ... -a test.TOOL --es name messages --es input "{}"
+ *     ... -a test.PHONE --es name play_podcast --es input "{}" --es directory http://10.0.2.2:8001/podcasts.json
  *     ... -a test.WEB_LAUNCH --es origin https://hectrvictorious.github.io --es window landing --ez again false
  *     ... -a test.MODEL --es url http://10.0.2.2:8003/v1
  */
@@ -53,6 +57,7 @@ class TestPhoneReceiver : BroadcastReceiver() {
     @Inject lateinit var line: PhoneLine
 
     @Inject lateinit var webApps: KitWebApps
+    @Inject lateinit var phoneActions: PhoneActions
     @Inject lateinit var voiceHealth: VoiceHealth
 
     @Inject lateinit var assistant: AssistantConfigStore
@@ -139,6 +144,22 @@ class TestPhoneReceiver : BroadcastReceiver() {
                     try {
                         val result = HandsetTools(line, JOSH) { voice.get().messaging }.run(name, JSONObject(intent.getStringExtra("input") ?: "{}"))?.first
                         log.add("Test phone: tool $name ${if (result?.isError != false) "failed" else "ok"}: ${result?.text.orEmpty().replace("\n", " | ")}")
+                    } catch (e: Exception) {
+                        log.add("Test phone: tool $name failed: $e")
+                    } finally {
+                        done.finish()
+                    }
+                }
+            }
+            // The tools that play on the phone, the podcast from a pretend directory when one is given.
+            "PHONE" -> {
+                val name = intent.getStringExtra("name").orEmpty()
+                phoneActions.podcasts.directory = intent.getStringExtra("directory") ?: Podcasts.DIRECTORY
+                val done = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val result = PhoneTools(phoneActions, JOSH).run(name, JSONObject(intent.getStringExtra("input") ?: "{}"))?.first
+                        log.add("Test phone: tool $name ${if (result?.isError != false) "failed" else "ok"}: ${result?.text.orEmpty()}")
                     } catch (e: Exception) {
                         log.add("Test phone: tool $name failed: $e")
                     } finally {

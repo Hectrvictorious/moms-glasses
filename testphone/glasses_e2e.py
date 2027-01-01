@@ -767,6 +767,51 @@ def main():
     check("Claude reads the phone's notifications, whichever app they are from",
           told.startswith("ok: ") and "Ferry notice: The two o clock boat is late" in told, told or log("Visor")[-800:])
 
+    # Claude plays a podcast's newest episode itself, from a pretend directory and feed: two minutes of silence.
+    (shots / "ep.wav").write_bytes(b"RIFF" + struct.pack("<I", 36 + 1920000) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16) +
+                                 b"data" + struct.pack("<I", 1920000) + bytes(1920000))
+    item = lambda n, date: (f"<item><title>{n}: Made up</title><pubDate>{date}</pubDate>"
+                            f'<enclosure url="{at_}ep.wav?{n}" type="audio/wav" length="1"/></item>')
+    (shots / "feed.xml").write_text('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>The Holy Post</title>' +
+                                  item(2, "Wed, 23 Dec 2026 11:00:00 +0000") + item(1, "Wed, 16 Dec 2026 11:00:00 +0000") + "</channel></rss>")
+    (shots / "podcasts.json").write_text(json.dumps({"results": [
+        {"collectionName": "Holy Posture", "feedUrl": at_ + "none.xml"}, {"collectionName": "The Holy Post", "feedUrl": at_ + "feed.xml"}]}))
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+
+    def player(name, directory=at_ + "podcasts.json", **args):
+        at = mark("Visor")
+        where = ["--es", "directory", directory] if directory else []
+        adb("shell", f"am broadcast -n {UPDATES} -a test.PHONE --es name {name} --es input '{json.dumps(args)}' " + " ".join(where))
+        found = wait_log("Visor", rf"Test phone: tool {name} (.*)", 30, at)
+        return found.group(1) if found else ""
+
+    told = player("play_podcast", show="Holy Post")
+    check("Claude plays a podcast's newest episode, with the app off the screen",
+          told.startswith("ok: Playing in Josh's Glasses") and "2: Made up" in told and "December 23, 2026" in told, told or log("Visor")[-800:])
+    services = adb("shell", "dumpsys", "activity", "services", f"{PKG}/com.macedonga.visor.phone.PodcastService", check_rc=False)
+    check("and keeps it allowed to play with the phone away", "isForeground=true" in services, services[-600:])
+    told = player("now_playing")
+    check("now playing says so", told.startswith("ok: Playing in Josh's Glasses: 2: Made up by The Holy Post"), told)
+    told = player("media_control", action="next")
+    check("skip goes ahead in it", "skips ahead 30 seconds" in told, told)
+    player("media_control", action="pause")
+    told = player("now_playing")
+    check("pause pauses it", told.startswith("ok: Paused in Josh's Glasses"), told)
+    told = player("media_control", action="resume")
+    check("resume goes on", told.startswith("ok: Done") and player("now_playing").startswith("ok: Playing"), told)
+    player("media_control", action="next")
+    player("media_control", action="stop")
+    told = player("play_podcast", show="The Holy Post")
+    check("asked for again, it goes on from where it was left", "1 min in" in told, told)
+    told = player("play_podcast", show="The Holy Post", about="1")
+    check("an older episode by its number", "1: Made up" in told, told)
+    player("media_control", action="stop")
+    # The real thing, from the internet: not a check, since it hangs on other people's servers.
+    print("    the real Holy Post: " + player("play_podcast", directory=None, show="The Holy Post"), flush=True)
+    time.sleep(8)
+    print("    8 seconds on: " + player("now_playing"), flush=True)
+    player("media_control", action="stop")
+
     # 10. The Briefing as the Display simulator draws it, with the card as it stands.
     adb("shell", "am", "start", "-W", "-n", BRIEFING)
     time.sleep(5)

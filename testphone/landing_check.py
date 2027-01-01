@@ -60,7 +60,17 @@ class Handler(BaseHTTPRequestHandler):
         path = os.path.realpath(os.path.join(root, rel))
         if not path.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(path): return self.reply(404)
         kind = mimetypes.guess_type(path)[0] or 'application/octet-stream'
-        with open(path, 'rb') as fh: self.reply(200, fh.read(), kind)
+        with open(path, 'rb') as fh: body = fh.read()
+        # A player that goes on from the middle asks for the rest from there.
+        part = re.match(r'bytes=(\d+)-(\d*)$', self.headers.get('Range') or '')
+        if not part or int(part.group(1)) >= len(body): return self.reply(200, body, kind)
+        a, b = int(part.group(1)), min(int(part.group(2) or len(body) - 1), len(body) - 1)
+        self.send_response(206)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(b - a + 1))
+        self.send_header('Content-Range', f'bytes {a}-{b}/{len(body)}')
+        self.end_headers()
+        self.wfile.write(body[a:b + 1])
 
     def do_GET(self):
         W = self.server.world; u = urlparse(self.path)
